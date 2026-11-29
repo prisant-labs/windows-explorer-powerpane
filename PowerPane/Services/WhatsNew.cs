@@ -22,16 +22,16 @@ namespace PowerPane.Services
         }
 
         /// <summary>The version these lines describe, spelled as its release tag spells it after the "v".</summary>
-        public const string Version = "4.4.0";
+        public const string Version = "4.5.0";
 
         public static readonly Item[] Items =
         {
-            new Item("Keep a profile out of the profile row",
-                "Turn off Show in the profile row on a profile's page under Settings > Groups & profiles. The tray menu still lists every profile."),
-            new Item("Panes follow a light or dark switch",
-                "Switching Windows between light and dark mode no longer leaves an open pane or Settings window unreadable."),
-            new Item("Profiles stay separate",
-                "A new profile always gets its own groups folder, and removing a profile no longer switches you to a different one."),
+            new Item("Pin shortcuts",
+                "Turn on Pin shortcuts under Settings > Keyboard and mouse, then give a pinned folder Ctrl+Alt and a number from 1 to 9 with Assign shortcut in its menu."),
+            new Item("Keep a pin at the top",
+                "Right-click a pin and choose Pin to top, and it stays above the tab's other pins in every sort order."),
+            new Item("Duplicate a profile",
+                "Open a profile under Settings > Groups & profiles and press the copy button beside its name to copy every group, tab and pin into a new profile of its own."),
         };
     }
 }
