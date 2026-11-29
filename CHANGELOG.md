@@ -1,6 +1,8 @@
 # Changelog
 
-## [Unreleased]
+## [4.5.0] - 2026-11-28
+
+Pinned folders can now have keyboard shortcuts and can stay at the top of their tab, a profile can be duplicated, and a narrow Save As or Open dialog keeps its address bar when the pane attaches.
 
 ### Added
 - Pin shortcuts: up to nine pinned folders can each have a key, Ctrl+Alt and a number from 1 to 9 by default. The key sends the Explorer window or file dialog in front to that folder, or opens a new window when neither is in front. Turn it on under Settings > Keyboard and mouse > Pin shortcuts, where you can also change the prefix and see every assigned key, then use **Assign shortcut** in a folder pin's right-click menu. Each profile has its own keys, and a duplicated profile starts with a copy of them. A key follows its folder through renames, reorders and moves, and follows Edit path. It is off by default, and Settings says when Windows refuses a key because another program holds it ([#299](https://github.com/prisant-labs/windows-explorer-powerpane/issues/299)).
