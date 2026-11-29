@@ -31,7 +31,7 @@ namespace PowerPane.Services
             new Item("Keep a pin at the top",
                 "Right-click a pin and choose Pin to top, and it stays above the tab's other pins in every sort order."),
             new Item("Duplicate a profile",
-                "Press Duplicate profile under Settings > Groups & profiles to copy every group, tab and pin into a new profile of its own."),
+                "Open a profile under Settings > Groups & profiles and press the copy button beside its name to copy every group, tab and pin into a new profile of its own."),
         };
     }
 }
