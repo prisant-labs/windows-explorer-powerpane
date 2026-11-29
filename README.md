@@ -168,6 +168,13 @@ A second optional shortcut, Ctrl+Alt+Space unless you change it, opens a search 
 
 Up to nine pinned folders can each have their own key: Ctrl+Alt and a number from 1 to 9, unless you change the prefix. Pressing it sends the Explorer window or Open or Save dialog in front to that folder, the same way the quick switcher does, and with neither in front it opens a new Explorer window. Turn it on under Settings, Keyboard and mouse, Pin shortcuts, then give a folder pin its number with **Assign shortcut** in the pin's right-click menu. Each profile has its own numbers. A number stays with its folder when the pin is renamed, reordered, or moved to another tab or group, and follows the pin when Edit path points it at another folder. File pins get no number. The keys stay off until the switch is on, because each one is taken from every other program. On a keyboard where the right Alt key types extra characters, Ctrl+Alt and a number can be one of them, so choose another prefix, such as Ctrl+Shift, if you type those.
 
+**Assign shortcut** appears in a folder pin's menu only while the switch is on. Its list holds None and the nine keys, with a check mark on the key the folder has now. A key another folder already has shows that folder's name in brackets, and choosing it moves the key to this folder.
+
+To see every key, open **Assigned pin shortcuts** on the same Settings page. It lists the keys of the profile you are using, each with a button that removes it. When a key does nothing, look for one of these notes beside it:
+
+- "Windows refused this key, because another program holds it": choose another number for the folder, or change the prefix in the **Pin shortcut prefix** box.
+- "no longer pinned": the folder has no pin in this profile any more, so the key does nothing. Pin the folder again, or remove the key.
+
 ### Profiles
 
 Each profile is an independent workspace with its own groups folder, recents count, and sidebar width.
@@ -175,7 +182,7 @@ Each profile is an independent workspace with its own groups folder, recents cou
 - Switch profiles from the tray icon's right-click menu or from the profile tab row under the title
 - The profile tab row can auto-hide, sliding out when the cursor is over the header
 - A profile can stay out of the profile tab row: turn off "Show in the profile row" on its page under Groups & profiles. The row still shows the active profile, and the tray menu still lists every profile. A hidden profile leaves the row once you switch to another one. The row appears only when it would show two or more profiles
-- Manage profiles on the Settings window's Groups & profiles page, with cards for add, rename, duplicate, and remove. Duplicate makes a new profile at the end of the list with a copy of every group, tab, and pin, in a groups folder of its own, and keeps you on the profile you were using. Removing the profile you are using makes the next one in the list active, and removing any other profile keeps you where you are
+- Manage profiles on the Settings window's Groups & profiles page, with cards for add, rename, duplicate, and remove. To duplicate a profile, click its card to open its page, then press the copy button beside its name. A box offers a name such as "Work copy", and **Duplicate** makes the copy; a name another profile already has is refused with a note that says so. The copy is a new profile at the end of the list with every group, tab, and pin, in a groups folder of its own, and you stay on the profile you were using. Removing the profile you are using makes the next one in the list active, and removing any other profile keeps you where you are
 - A new profile's groups live in `%APPDATA%\PowerPane\Profiles\<name>\Groups`. When that folder is already taken, by another profile or by a folder left on disk, the new profile gets a numbered folder such as `Profiles\Work 2`, while the profile itself keeps the name you typed. Removing or renaming a profile never deletes or moves its folder, so its groups stay on disk. Each profile's folder is its `groupsPath` in `settings.json`, so two profiles that show the same groups share one folder; give one of them a new `groupsPath` to separate them
 - Move a group to another profile with a destination picker and a "Copy instead of move" checkbox, so one group can live in more than one profile
 
