@@ -8,7 +8,7 @@
 - A profile can be duplicated: open it under Settings > Groups & profiles, press **Duplicate profile**, and confirm the name, which starts as "Work copy" for a profile called Work. The new profile goes at the end of the list with a copy of every group, tab and pin, the same order and sort modes, and the same Recents count and pane width. It starts shown in the profile row, and the profile you are using stays active. The copy has a groups folder of its own, so editing one profile never changes the other. A name another profile already has is refused ([#300](https://github.com/prisant-labs/windows-explorer-powerpane/issues/300)).
 
 ### Fixed
-- A narrow Save As or Open dialog no longer loses its address bar or its Hide Folders button when the pane attaches. PowerPane could attach before the dialog was shown, while its controls were still at temporary places, and then kept putting them back there: the file list covered the address bar, and the Hide Folders button shrank to nothing. The pane now waits until the dialog is visible.
+- A narrow Save As or Open dialog no longer loses its address bar or its Hide Folders button when the pane attaches. PowerPane could attach before the dialog was shown, while its controls were still at temporary places, and then kept putting them back there: the file list covered the address bar, and the Hide Folders button shrank to nothing. The pane now waits until the dialog is visible ([#311](https://github.com/prisant-labs/windows-explorer-powerpane/issues/311)).
 
 ### Changed
 - The Backup & restore page now says that a backup holds your settings but not your groups and pins, which stay in each profile's groups folder.
