@@ -300,6 +300,15 @@ namespace PowerPane.Explorer
         {
             if (_mode == "off" || Attached(hwnd)) return;
 
+            // A dialog can take the foreground before it is shown. Until then its controls sit at
+            // placeholder places: the file area fills the whole client over the address bar, and the
+            // bottom toolbar is 0x0 at the corner. It moves them to their real places and applies the
+            // size it remembered just before it shows. An inside pane attached in that gap recorded the
+            // placeholders as the controls' own places and kept forcing them back, which hid the
+            // address bar and the Hide Folders button of a narrow Save As. The SHOW event and the
+            // sweep attach it once it is visible.
+            if (!NM.IsWindowVisible(hwnd)) return;
+
             // Claim the dialog before anything is built for it. Creating a pane pumps the message
             // queue (WPF window creation and ShowWindow both do), and the dictionaries below are only
             // written once the pane is finished, so a window event arriving mid-build used to re-enter
