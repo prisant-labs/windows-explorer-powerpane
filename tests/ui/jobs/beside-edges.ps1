@@ -150,9 +150,12 @@ Add-Type -Namespace QpSpi -Name Native -MemberDefinition @'
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint action, uint param, ref bool value, uint ini);
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint action, uint param, System.IntPtr value, uint ini);
 '@
-$dragFull = $false; [void][QpSpi.Native]::SystemParametersInfo(0x0026, 0, [ref]$dragFull, 0)   # SPI_GETDRAGFULLWINDOWS
-"show window contents while dragging: $dragFull"
-if (-not $dragFull) { [void][QpSpi.Native]::SystemParametersInfo(0x0025, 1, [IntPtr]::Zero, 2); 'turned it on for this job' }   # SPI_SETDRAGFULLWINDOWS, SPIF_SENDCHANGE
+$dragFull = $false
+$dragRead = [QpSpi.Native]::SystemParametersInfo(0x0026, 0, [ref]$dragFull, 0)   # SPI_GETDRAGFULLWINDOWS
+"show window contents while dragging: $(if ($dragRead) { $dragFull } else { 'could not read; left alone' })"
+# Change it only after a successful read, so a failed read never ends the job by turning it off.
+$dragChanged = $dragRead -and -not $dragFull
+if ($dragChanged) { [void][QpSpi.Native]::SystemParametersInfo(0x0025, 1, [IntPtr]::Zero, 2); 'turned it on for this job' }   # SPI_SETDRAGFULLWINDOWS, SPIF_SENDCHANGE
 
 # Explorer window, beside mode.
 Stop-PowerPane
@@ -186,4 +189,4 @@ if ($dpane -eq [IntPtr]::Zero) {
 "dialog pane hwnd: $dpane owner-match=$(Find-PaneFor $dlg)"
 Test-Edges 'dialog' $dlg $dpane $resetDlg
 Send-DialogKeys '{ESC}'
-if (-not $dragFull) { [void][QpSpi.Native]::SystemParametersInfo(0x0025, 0, [IntPtr]::Zero, 2) }
+if ($dragChanged) { [void][QpSpi.Native]::SystemParametersInfo(0x0025, 0, [IntPtr]::Zero, 2) }

@@ -94,21 +94,28 @@ function Test-Clickable($El) {
     return $false
 }
 
-# Scroll an element into view through the scroll pattern of its nearest scrollable ancestor. On a
-# short screen, such as the runner's 1024x768, the pane's lower sections start below the pane's
-# view, and a click at such a row's centre lands on whatever covers that point (run 46366557189).
-# A clickable element returns at once, so on a tall screen nothing changes. With no scrollable
-# ancestor it does nothing and returns $false.
+# Scroll an element into view through the scroll pattern of its nearest ancestor that scrolls
+# vertically. On a short screen, such as the runner's 1024x768, the pane's lower sections start below
+# the pane's view, and a click at such a row's centre lands on whatever covers that point (run
+# 46366557189). The climb passes ancestors that scroll only sideways, such as a group's tab strip.
+# A clickable element returns $true at once, so on a tall screen nothing changes. Otherwise it
+# returns $true once the element is clickable, or a short reason why it could not make it so. When
+# scrolling does not help, the scroller goes back to where it was, so a hit test that was wrong
+# leaves later steps the pane they expect.
 function Show-Element($El) {
     if (Test-Clickable $El) { return $true }
     $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
     $scroller = $walker.GetParent($El)
-    while ($scroller -and -not [bool]$scroller.GetCurrentPropertyValue([System.Windows.Automation.AutomationElement]::IsScrollPatternAvailableProperty)) {
+    $scroll = $null
+    while ($scroller) {
+        if ([bool]$scroller.GetCurrentPropertyValue([System.Windows.Automation.AutomationElement]::IsScrollPatternAvailableProperty)) {
+            $p = $scroller.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
+            if ($p.Current.VerticallyScrollable) { $scroll = $p; break }
+        }
         $scroller = $walker.GetParent($scroller)
     }
-    if (-not $scroller) { return $false }
-    $scroll = $scroller.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
-    if (-not $scroll.Current.VerticallyScrollable) { return $false }
+    if (-not $scroll) { return 'the centre is covered and no ancestor scrolls vertically' }
+    $startPercent = $scroll.Current.VerticalScrollPercent
     $er = $El.Current.BoundingRectangle; $sr = $scroller.Current.BoundingRectangle
     $amounts = @([System.Windows.Automation.ScrollAmount]::SmallIncrement, [System.Windows.Automation.ScrollAmount]::SmallDecrement)
     if (-not $er.IsEmpty -and $er.Y -lt $sr.Y) { [array]::Reverse($amounts) }
@@ -119,15 +126,20 @@ function Show-Element($El) {
             if (Test-Clickable $El) { Start-Sleep -Milliseconds 200; return $true }
         }
     }
-    return $false
+    try { $scroll.SetScrollPercent([System.Windows.Automation.ScrollPattern]::NoScroll, $startPercent) } catch { }
+    Start-Sleep -Milliseconds 200
+    return "still covered after scrolling '$($scroller.Current.Name)' both ways; scrolled back"
 }
 
 # Click the centre of the first element with this name, scrolling it into view first if it is out
 # of view. Returns $true if found.
 function Invoke-ClickName([string]$Name, [switch]$Right) {
     $el = Find-Element $Name
-    if (-not $el) { "not found: $Name"; return $false }
-    if (-not (Show-Element $el)) { "out of view: $Name" }
+    # Notes go to the host, never the pipeline: callers pass this function's result to a [bool]
+    # parameter, and a second output value would make it an array (run 46342889092's script error).
+    if (-not $el) { Write-Host "NOTE  not found: $Name"; return $false }
+    $shown = Show-Element $el
+    if ($shown -ne $true) { Write-Host "NOTE  clicking '$Name' at its centre anyway: $shown" }
     $r = $el.Current.BoundingRectangle
     Invoke-Click ([int]($r.X + $r.Width / 2)) ([int]($r.Y + $r.Height / 2)) -Right:$Right
     return $true

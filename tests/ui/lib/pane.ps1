@@ -117,8 +117,8 @@ function Invoke-Drag([int]$X1, [int]$Y1, [int]$X2, [int]$Y2) {
     [QpIn]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 700
 }
 function Center-Of($el) { $r = $el.Current.BoundingRectangle; @([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2)) }
-# Invoke-ClickName prints "not found" to the output stream, which turns its result into an array.
-# This wrapper returns one boolean.
+# Invoke-ClickName once printed "not found" to the output stream, which turned its result into an
+# array. It now writes its notes to the host; this wrapper still returns exactly one boolean.
 function Click-Name([string]$Name, [switch]$Right) {
     $r = @(Invoke-ClickName $Name -Right:$Right)
     [bool]($r[-1] -eq $true)
