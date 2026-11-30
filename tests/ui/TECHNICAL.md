@@ -201,6 +201,7 @@ Only `dialog-narrow-311` has a proven control. The other jobs pass on good build
 |---|---|---|
 | beside-edges | One sample 1 to 8 px off at the start of a left-edge drag, with the pane back in place after the drag | Seen in every run since the v4.2.4 runs for #235, so it is older than 4.5.0. Anything more than one sample fails. |
 | settings | The first open measured 500 to 649 ms | The first open measured 437 to 595 ms in the Sandbox across v4.0.0.1, c095d6a and v4.5.0, so the 500 ms budget sits inside the Sandbox's own spread. A real Windows 11 desktop logged 469 and 597 ms for a first open and 110 to 238 ms for later opens. 650 ms or more still fails. Confidence: medium, from about a dozen samples. |
+| settings, runner only (`ci.txt`) | The first open measured 500 to 649 ms | The runner measured 426 ms in [run 46372777890](https://github.com/prisant-labs/windows-explorer-powerpane/actions/runs/46372777890) and 535 ms in [run 46382701450](https://github.com/prisant-labs/windows-explorer-powerpane/actions/runs/46382701450), and nothing in Settings changed between them. The ceiling matches the Sandbox's but rests on the runner's own two samples. Confidence: low until more runs add samples. |
 
 AC-24's budget has an open question: it does not say whether it means the first open after start, which takes about half a second everywhere, or every open.
 
