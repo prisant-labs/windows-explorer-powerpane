@@ -286,6 +286,32 @@ namespace PowerPane.Tests
             }
         }
 
+        [Test]
+        public void AboutPage_CheckInFlight_KeepsTheButtonFocusableAndIgnoresAPress()
+        {
+            using (var f = new Fixture())
+            {
+                var page = (AboutPage)f.Page("about");
+                var pending = new List<Action<UpdateCheckResult>>();
+                page.CheckForUpdates = done => pending.Add(done);
+                var body = (DependencyObject)page.Build(f.Context());
+                var button = Descendants(body).OfType<Button>()
+                    .Single(b => AutomationProperties.GetName(b) == "Check for updates");
+
+                // The page's own check is still running: a search landing here must find a
+                // button that can take focus (#317), and a second press must not start a second check.
+                Assert.That(pending, Has.Count.EqualTo(1));
+                Assert.That(button.IsEnabled, Is.True);
+                button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                Assert.That(pending, Has.Count.EqualTo(1));
+
+                pending[0](new UpdateCheckResult { Available = false });
+                button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                Assert.That(pending, Has.Count.EqualTo(2));
+                Assert.That(button.IsEnabled, Is.True);
+            }
+        }
+
         // ---- tree walking ----------------------------------------------------
 
         private static IEnumerable<DependencyObject> Descendants(DependencyObject root)

@@ -179,15 +179,23 @@ namespace PowerPane.UI.Settings.Pages
             grid.Children.Add(text);
             grid.Children.Add(buttons);
 
+            // A press while a check is in flight does nothing. The button stays enabled for that,
+            // rather than greying out: a disabled button cannot hold keyboard focus, so the check
+            // this page starts when it opens left a search for "Check for updates" landing on
+            // nothing, and a keyboard press dropped focus to the window. An offline machine hid
+            // this, because its check fails at once (#317).
+            bool checking = false;
             Action runCheck = () =>
             {
+                if (checking) return;
+                checking = true;
                 status.Text = "Checking for updates…";
                 status.ToolTip = null;
-                checkButton.IsEnabled = false;
                 downloadButton.Visibility = Visibility.Collapsed;
 
                 checkForUpdates(r =>
                 {
+                    checking = false;
                     UpdateNotifier.RecordAboutResult(r);
 
                     // The page may have navigated away (or rebuilt) while the check was in flight;
@@ -195,7 +203,6 @@ namespace PowerPane.UI.Settings.Pages
                     // on screen now instead of the one that asked for the check.
                     if (!ctx.IsCurrent) return;
 
-                    checkButton.IsEnabled = true;
                     status.Text = StatusText(r);
                     status.ToolTip = r?.Error;
 
