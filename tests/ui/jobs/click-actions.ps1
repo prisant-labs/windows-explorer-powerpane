@@ -159,7 +159,12 @@ $target = Find-InPane 'Apollo' 5
 if ($blankRef -and $target) {
     $b = $blankRef.Current.BoundingRectangle
     $t = Center-Of $target
-    $bx = $t[0]; $by = [int]($b.Y + $b.Height + 120)
+    # 120 px below the last section header is blank pane on the Sandbox's tall screen. On the
+    # runner's 768 px screen it is off the bottom, and Windows moved the press onto the taskbar
+    # (run 46361017044), so the press stays above the work area's last 60 px there.
+    $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+    $below = [Math]::Max(8, [Math]::Min(120, ($wa.Bottom - 60) - [int]($b.Y + $b.Height)))
+    $bx = $t[0]; $by = [int]($b.Y + $b.Height + $below)
     [void][QpIn]::SetCursorPos($bx, $by); Start-Sleep -Milliseconds 200
     [QpIn]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 200
     for ($i = 1; $i -le 12; $i++) { [void][QpIn]::SetCursorPos($bx, [int]($by + ($t[1] - $by) * $i / 12)); Start-Sleep -Milliseconds 50 }

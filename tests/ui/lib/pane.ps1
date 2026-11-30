@@ -160,3 +160,26 @@ function Count-PaneName([string]$Name) {
     }
     $n
 }
+
+# Count only the elements with this name that are on screen: a rectangle that is not empty and not
+# off screen. On the runner, a check that counted every element once found one more pin mark than
+# the pane showed (run 46361017044). Each element that is not shown is noted with its top-level
+# window, so a later run can say where it lives.
+function Count-ShownPaneName([string]$Name) {
+    $root = [System.Windows.Automation.AutomationElement]::RootElement
+    $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+    $n = 0
+    foreach ($proc in @(Get-Process PowerPane -ErrorAction SilentlyContinue)) {
+        $c = New-Object System.Windows.Automation.AndCondition(
+            (New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty), $Name),
+            (New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ProcessIdProperty), $proc.Id))
+        foreach ($el in $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $c)) {
+            $r = $el.Current.BoundingRectangle
+            if (-not $el.Current.IsOffscreen -and -not $r.IsEmpty -and $r.Width -gt 0 -and $r.Height -gt 0) { $n++; continue }
+            $top = $el; $parent = $walker.GetParent($top)
+            while ($parent -and -not [System.Windows.Automation.Automation]::Compare($parent, $root)) { $top = $parent; $parent = $walker.GetParent($top) }
+            Write-Host ("NOTE  '{0}' not shown: rect {1}, offscreen {2}, top-level window '{3}' class {4} hwnd {5}" -f $Name, $r, $el.Current.IsOffscreen, $top.Current.Name, $top.Current.ClassName, $top.Current.NativeWindowHandle)
+        }
+    }
+    $n
+}

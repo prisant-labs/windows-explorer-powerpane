@@ -64,10 +64,12 @@ Check 'choose Pin to top on Kilo' (Click-Name 'Pin to top')
 Start-Sleep -Seconds 2
 Check 'Kilo is first' ((Order) -eq 'Kilo | Zephyr | Mango | Apollo | Delta') (Order)
 Check 'Kilo''s file carries the flag' (Test-Path "$workDir\005!_Kilo.lnk")
-Check 'one pin mark is shown' ((Count-PaneName 'Pinned to top') -eq 1) ("marks: " + (Count-PaneName 'Pinned to top'))
+$marks = Count-ShownPaneName 'Pinned to top'
+Check 'one pin mark is shown' ($marks -eq 1) ("marks: $marks")
 Check 'choose Pin to top on Mango' (Pin-Menu 'Mango' 'Pin to top')
 Check 'pinned pins keep stored order among themselves' ((Order) -eq 'Mango | Kilo | Zephyr | Apollo | Delta') (Order)
-Check 'two pin marks are shown' ((Count-PaneName 'Pinned to top') -eq 2)
+$marks = Count-ShownPaneName 'Pinned to top'
+Check 'two pin marks are shown' ($marks -eq 2) ("marks: $marks")
 $mark = Find-InPane 'Pinned to top' 2; $kilo = Find-InPane 'Kilo' 2
 if ($mark -and $kilo) {
     Check 'the mark sits to the right of the name' ($mark.Current.BoundingRectangle.X -gt $kilo.Current.BoundingRectangle.Right) ("mark x " + [int]$mark.Current.BoundingRectangle.X + ", name right " + [int]$kilo.Current.BoundingRectangle.Right)
