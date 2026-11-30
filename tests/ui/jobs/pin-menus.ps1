@@ -51,22 +51,39 @@ function Note-Focus {
 
 # Sends one Escape and checks that it closed the menu and gave the host its focus back. A menu still
 # open after that is closed with a click, so one step cannot leak into the next.
-function Esc([string]$Where) {
-    if (-not (Find-Element 'Move down' 1)) { "NOTE  no menu open before Escape ($Where)"; return }
+# A pin menu shows Move down; the "+" menu shows its Add entries.
+function Test-PinMenu { [bool](Find-Element 'Move down' 1) }
+function Test-AddMenu {
+    $root = [System.Windows.Automation.AutomationElement]::RootElement
+    $mc = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ControlTypeProperty), ([System.Windows.Automation.ControlType]::MenuItem)
+    foreach ($m in $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $mc)) { if ($m.Current.Name -like 'Add folder to*') { return $true } }
+    return $false
+}
+function Close-Leftover {
+    'NOTE  closing the menu with a click on the empty file list'
+    # (1400, 900) is empty file list on the Sandbox's large screen. On a smaller screen, such as
+    # the runner's 1024x768, it is off the screen, and Windows moves the click into the corner,
+    # onto the taskbar's Show desktop button, which minimized every window (run 46342889092).
+    $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+    Invoke-Click ([Math]::Min(1400, $wa.Right - 200)) ([Math]::Min(900, $wa.Bottom - 120))
+    Start-Sleep -Milliseconds 600
+}
+function Esc([string]$Where, [switch]$AddMenu) {
+    $open = if ($AddMenu) { Test-AddMenu } else { Test-PinMenu }
+    Check "a menu is open before Escape ($Where)" $open
+    if (-not $open) { return }
     [System.Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep -Milliseconds 800
-    $open = [bool](Find-Element 'Move down' 1)
+    $open = if ($AddMenu) { Test-AddMenu } else { Test-PinMenu }
     Check "one Escape closes the menu ($Where)" (-not $open)
     $now = [PmFocus]::Of($script:HostWin)
     Check "  the host's focus goes back to where it was ($Where)" ($now -eq $script:FocusBefore) "before $(Describe $script:FocusBefore), after $(Describe $now)"
-    if ($open) {
-        'NOTE  closing the menu with a click on the empty file list'
-        # (1400, 900) is empty file list on the Sandbox's large screen. On a smaller screen, such as
-        # the runner's 1024x768, it is off the screen, and Windows moves the click into the corner,
-        # onto the taskbar's Show desktop button, which minimized every window (run 46342889092).
-        $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
-        Invoke-Click ([Math]::Min(1400, $wa.Right - 200)) ([Math]::Min(900, $wa.Bottom - 120))
-        Start-Sleep -Milliseconds 600
-    }
+    if ($open) { Close-Leftover }
+}
+# After a menu command, the command itself closed the menu: check that, then close any leftover.
+function Test-CommandClosed([string]$Where) {
+    $open = Test-PinMenu
+    Check "  the command closed the menu ($Where)" (-not $open)
+    if ($open) { Close-Leftover }
 }
 function Right-Click([string]$Name) { Note-Focus; $ok = Invoke-ClickName $Name -Right; Start-Sleep -Milliseconds 700; $ok }
 function Has([string]$Name) { [bool](Find-Element $Name 3) }
@@ -137,7 +154,7 @@ Start-Sleep -Seconds 2
 $clip = Get-Clipboard
 "clipboard: $clip"
 Check '  the clipboard holds the pin path in quotes' ($clip -eq '"C:\Demo\Reference\Manuals"')
-Esc 'after a submenu action'
+Test-CommandClosed 'submenu action'
 
 '== a plain menu command =='
 Set-Clipboard -Value 'before'
@@ -150,7 +167,21 @@ Start-Sleep -Seconds 1
 Check '  Copy path worked' ((Get-Clipboard) -eq 'C:\Demo\Reference\Manuals')
 $now = [PmFocus]::Of($script:HostWin)
 Check '  the host has its focus back after the command' ($now -eq $script:FocusBefore) "before $(Describe $script:FocusBefore), after $(Describe $now)"
-Esc 'after a command'
+Test-CommandClosed 'plain command'
+
+'== the + menu, opened in code =='
+$plus = $null
+$root = [System.Windows.Automation.AutomationElement]::RootElement
+$bc = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ControlTypeProperty), ([System.Windows.Automation.ControlType]::Button)
+foreach ($b in $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $bc)) { if ($b.Current.Name -like 'Add to "*"') { $plus = $b; break } }
+Check 'found a + button' ([bool]$plus) $(if ($plus) { $plus.Current.Name })
+if ($plus) {
+    Note-Focus
+    $pr = $plus.Current.BoundingRectangle
+    Invoke-Click ([int]($pr.X + $pr.Width / 2)) ([int]($pr.Y + $pr.Height / 2)); Start-Sleep -Milliseconds 900
+    Check '  the + menu opened' (Test-AddMenu)
+    Esc '+ menu' -AddMenu
+}
 
 '== Rename takes typing =='
 Check 'right-click a folder pin' (Right-Click 'Manuals')
