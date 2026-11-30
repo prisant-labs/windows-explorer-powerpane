@@ -10,7 +10,8 @@
 # reason the runner causes, such as the small screen, stays out and is listed in TECHNICAL.md under
 # "Where each check runs". The first runs are recorded there too.
 #
-# Out until diagnosed: beside-edges, whose dialog left-edge drag fails here (run 46372777890).
+# Back pending its first runner pass: beside-edges, whose dialog left-edge drag failed in run 46372777890
+# because the dialog was already at its minimum width on the small screen (#320).
 # TECHNICAL.md says why each job that left this list after the first run is out or back.
 dialog-matrix     | jobs\dialog-matrix.ps1      | 420 | DRIFT|DIALOG CLOSED|stayed at '[^']|no dialog | ^(same|beside|off)\s.*same \(
 dialog-creep      | jobs\dialog-creep.ps1       | 120
@@ -30,3 +31,4 @@ profile-row       | jobs\profile-row.ps1        | 400
 click-actions     | jobs\click-actions.ps1      | 600
 quick-actions     | jobs\quick-actions.ps1      | 450
 theme-regress     | jobs\theme-regress.ps1      | 240
+beside-edges      | jobs\beside-edges.ps1       | 400

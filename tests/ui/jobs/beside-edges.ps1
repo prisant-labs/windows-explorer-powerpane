@@ -187,6 +187,28 @@ if ($dpane -eq [IntPtr]::Zero) {
     foreach ($h in @(Get-Process PowerPane | ForEach-Object { $_.MainWindowHandle })) { if ($h -ne [IntPtr]::Zero) { $dpane = $h } }
 }
 "dialog pane hwnd: $dpane owner-match=$(Find-PaneFor $dlg)"
+# On a screen where Fit-Rect had to shrink the dialog, the rectangle can sit at or under the Save
+# dialog's own minimum width: on the runner it was 597 px wide, the dialog would not get narrower,
+# and the left-edge drag moved nothing, so the pane never hid (#320, run 46372777890). Measure the
+# real minimum by dragging the right edge far inward, then size the dialog at least 150 px above it,
+# with room on its left for the beside pane. The large Sandbox screen keeps the fixed rectangle.
+if (($dlgRect[0] -ne 700) -or ($dlgRect[1] -ne 200) -or ($dlgRect[2] -ne 1000) -or ($dlgRect[3] -ne 700)) {
+    $m = [QpDrag]::Rect($dlg)
+    [void](Drag-Edge $dlg $dpane ($m.Right - 4) ([int](($m.Top + $m.Bottom) / 2)) -500 0)
+    $m = [QpDrag]::Rect($dlg)
+    $minW = $m.Right - $m.Left
+    $maxRight = $wa.Right - 20
+    $nx = [Math]::Max($dlgRect[0], $wa.Left + 260)
+    $nw = [Math]::Min($minW + 200, $maxRight - $nx)
+    if ($nw -lt ($minW + 150)) {
+        $nx = [Math]::Max($wa.Left + 230, $maxRight - ($minW + 150))
+        $nw = [Math]::Min($minW + 150, $maxRight - $nx)
+        "NOTE: not enough room for the pane at 260 px, so the dialog starts at x=$nx"
+    }
+    $dlgRect = @($nx, $dlgRect[1], $nw, $dlgRect[3])
+    "dialog minimum width measured $minW; dialog rect now $($dlgRect -join ',')"
+    & $resetDlg
+}
 Test-Edges 'dialog' $dlg $dpane $resetDlg
 Send-DialogKeys '{ESC}'
 if ($dragChanged) { [void][QpSpi.Native]::SystemParametersInfo(0x0025, 0, [IntPtr]::Zero, 2) }
