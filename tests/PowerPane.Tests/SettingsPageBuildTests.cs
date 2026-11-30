@@ -8,6 +8,7 @@ using System.Windows.Automation;
 using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Media;
 using NUnit.Framework;
 using PowerPane.Explorer;
 using PowerPane.Models;
@@ -309,6 +310,171 @@ namespace PowerPane.Tests
                 button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
                 Assert.That(pending, Has.Count.EqualTo(2));
                 Assert.That(button.IsEnabled, Is.True);
+            }
+        }
+
+        // ---- a search hit on a disabled or collapsed control still lands focus (#319) ----
+
+        [TestCase("desktopDockDisplay")]
+        [TestCase("desktopDockEdge")]
+        [TestCase("desktopDockHeight")]
+        public void PanePage_DockOff_SearchFocusFallsBackToTheEnabledDockToggle(string cardId)
+        {
+            using (var f = new Fixture())
+            {
+                f.Settings.Current.DesktopDock = false;
+                f.Page("pane").Build(f.Context());
+
+                var resolved = f.Cards.ResolveFocusTarget(cardId);
+
+                Assert.That(resolved, Is.Not.Null);
+                Assert.That(resolved.IsEnabled, Is.True);
+                Assert.That(resolved, Is.InstanceOf<ToggleButton>(), "the dock switch, which turns the row on");
+                Assert.That(AutomationProperties.GetName(resolved), Does.Contain("desktop dock").IgnoreCase);
+            }
+        }
+
+        [Test]
+        public void PanePage_DockOnAutoHideOff_HeightFocusFallsBackToTheAutoHideToggle()
+        {
+            using (var f = new Fixture())
+            {
+                f.Settings.Current.DesktopDock = true;
+                f.Settings.Current.DesktopDockAutoHide = false;
+                f.Page("pane").Build(f.Context());
+
+                var resolved = f.Cards.ResolveFocusTarget("desktopDockHeight");
+
+                Assert.That(resolved, Is.InstanceOf<ToggleButton>());
+                Assert.That(resolved.IsEnabled, Is.True);
+                Assert.That(AutomationProperties.GetName(resolved), Does.Contain("auto-hide").IgnoreCase);
+            }
+        }
+
+        [Test]
+        public void PanePage_DockOnAndAutoHideOn_FocusGoesToTheComboItself()
+        {
+            using (var f = new Fixture())
+            {
+                f.Settings.Current.DesktopDock = true;
+                f.Settings.Current.DesktopDockAutoHide = true;
+                f.Page("pane").Build(f.Context());
+
+                foreach (var cardId in new[] { "desktopDockDisplay", "desktopDockEdge", "desktopDockHeight" })
+                    Assert.That(f.Cards.ResolveFocusTarget(cardId), Is.InstanceOf<ComboBox>(), cardId);
+            }
+        }
+
+        [Test]
+        public void Cards_SearchTargetInACollapsedExpander_OpensTheExpanderAndFocusesTheControl()
+        {
+            var cards = new SettingsCards();
+            cards.BeginPage();
+            var expander = cards.Expander("group", "\uE713", "Group", "A collapsed group.", initiallyExpanded: false);
+            var combo = cards.Combo(new[] { new KeyValuePair<string, string>("a", "A") }, "a", v => { });
+            expander.AddChild(cards.ChildRow("Inside", combo, "A control inside the group"));
+            cards.Register("inside", combo);
+            Assert.That(expander.IsExpanded, Is.False);
+
+            var resolved = cards.ResolveFocusTarget("inside");
+
+            Assert.That(expander.IsExpanded, Is.True, "the expander opens through its own state, so the chevron follows");
+            Assert.That(resolved, Is.SameAs(combo));
+        }
+
+        [Test]
+        public void Cards_DisabledTargetWithNoController_FallsBackToAnEnabledControlNearby()
+        {
+            var cards = new SettingsCards();
+            cards.BeginPage();
+            var panel = new StackPanel();
+            var disabled = cards.Combo(new[] { new KeyValuePair<string, string>("a", "A") }, "a", v => { });
+            disabled.IsEnabled = false;
+            var sibling = cards.Combo(new[] { new KeyValuePair<string, string>("a", "A") }, "a", v => { });
+            panel.Children.Add(disabled);
+            panel.Children.Add(sibling);
+            var card = cards.Card("c", "\uE713", "Card", "One card holding both.", panel);   // the fallback never leaves the card
+
+            Assert.That(SettingsCards.ResolveFocusElement(disabled), Is.SameAs(sibling));
+        }
+
+        private static bool IsInside(DependencyObject el, DependencyObject ancestor)
+        {
+            for (var d = el; d != null; d = (d is Visual ? VisualTreeHelper.GetParent(d) : null) ?? LogicalTreeHelper.GetParent(d))
+                if (ReferenceEquals(d, ancestor)) return true;
+            return false;
+        }
+
+        [Test]
+        public void PanePage_HighContrastStyleDisabledSwatches_NeverFocusAnotherCard()
+        {
+            using (var f = new Fixture())
+            {
+                var page = f.Page("pane");
+                page.Build(f.Context());
+                var target = f.Cards.FocusTargetElement("paneColor");
+                var card = SettingsCards.OwningCard(target);
+                Assert.That(card, Is.Not.Null);
+                // Greys the whole swatch row, as high contrast does.
+                var row = target;
+                while (row != null && !(row is Panel)) row = VisualTreeHelper.GetParent(row) as FrameworkElement;
+                Assert.That(row, Is.Not.Null);
+                row.IsEnabled = false;
+
+                var resolved = f.Cards.ResolveFocusTarget("paneColor");
+
+                Assert.That(resolved == null || ReferenceEquals(SettingsCards.OwningCard(resolved), card),
+                    "focus must stay in the pane colour card or be null, never another card");
+            }
+        }
+
+        [Test]
+        public void Cards_DisabledTargetWithNoUsableControlInItsCard_ResolvesToNullNotAnotherCard()
+        {
+            var cards = new SettingsCards();
+            cards.BeginPage();
+            var other = cards.Card("other", "\uE713", "Other", "Another card.", cards.Combo(new[] { new KeyValuePair<string, string>("a", "A") }, "a", v => { }));
+            var disabled = cards.Combo(new[] { new KeyValuePair<string, string>("a", "A") }, "a", v => { });
+            disabled.IsEnabled = false;
+            var mine = cards.Card("mine", "\uE713", "Mine", "The target's card.", disabled);
+            var page = new StackPanel();
+            page.Children.Add(other);
+            page.Children.Add(mine);
+
+            Assert.That(cards.ResolveFocusTarget("mine"), Is.Null);
+        }
+
+        private static IEnumerable<string> PageIdsWithEntries()
+        {
+            return SettingsWindow.BuildPages().Where(p => p.SearchEntries.Any(e => e.CardId != null)).Select(p => p.Id);
+        }
+
+        [TestCaseSource(nameof(PageIdsWithEntries))]
+        public void Page_EverySearchEntry_ResolvesToAnEnabledFocusableElement(string id)
+        {
+            using (var f = new Fixture())
+            {
+                var page = f.Page(id);
+                page.Build(f.Context());
+
+                var bad = new List<string>();
+                foreach (var cardId in page.SearchEntries.Where(e => e.CardId != null).Select(e => e.CardId).Distinct())
+                {
+                    if (!f.Cards.HasFocusTarget(cardId)) continue;
+                    var target = f.Cards.FocusTargetElement(cardId);
+                    var el = f.Cards.ResolveFocusTarget(cardId);
+                    // Null is allowed only for a disabled target whose whole card has nothing usable (About's
+                    // Check for updates button while the check runs): the window then does nothing rather
+                    // than focus another card's control.
+                    if (el == null && !target.IsEnabled) continue;
+                    if (el == null || !el.IsEnabled || !el.Focusable) { bad.Add(cardId + " (nothing usable)"); continue; }
+                    bool ok = ReferenceEquals(el, target)
+                        || IsInside(el, target)
+                        || el is ToggleButton   // a recorded controller of the target's row
+                        || (SettingsCards.OwningCard(target) != null && ReferenceEquals(SettingsCards.OwningCard(el), SettingsCards.OwningCard(target)));
+                    if (!ok) bad.Add(cardId + " (focus left the target's card)");
+                }
+                Assert.That(bad, Is.Empty, "search entries on the " + id + " page that would leave focus nowhere");
             }
         }
 
