@@ -33,13 +33,13 @@ The suite never runs on your own desktop. It needs a desktop it is allowed to wr
 flowchart LR
     Build["A PowerPane build"] --> Choice{"Where?"}
     Choice -->|"On your PC, by hand"| Sandbox["Windows Sandbox<br/>a disposable copy of Windows<br/>16 jobs, about 35 minutes"]
-    Choice -->|"On every pull request"| Runner["GitHub-hosted runner<br/>a disposable cloud machine<br/>the ui-smoke workflow"]
+    Choice -->|"On every pull request"| Runner["GitHub-hosted runner<br/>a disposable cloud machine<br/>12 jobs, the ui-smoke workflow"]
     Sandbox --> Verdict["One verdict:<br/>SUITE: PASS or SUITE: FAIL"]
     Runner --> Verdict
 ```
 
 - **Windows Sandbox** is a feature of Windows 10 and 11 Pro and Enterprise. It starts a clean, empty copy of Windows in a window, and it throws everything away when the window closes. The suite gives the Sandbox invented folders such as `Projects\Apollo` and `Clients\Contoso`, so nothing in it is yours. Networking and the shared clipboard are turned off.
-- **A GitHub-hosted runner** is a fresh Windows Server machine that GitHub lends for one workflow run and then deletes. The `ui-smoke` workflow builds the app there and runs the jobs on that machine's desktop. A probe on 2026-11-29 showed that the pane attaches to Explorer and to a Save As dialog there.
+- **A GitHub-hosted runner** is a fresh Windows Server machine that GitHub lends for one workflow run and then deletes. The `ui-smoke` workflow builds the app there and runs the jobs on that machine's desktop. A probe on 2026-11-29 showed that the pane attaches to Explorer and to a Save As dialog there. The runner runs 12 of the 16 jobs for now. The other four failed there while passing in the Sandbox, and [TECHNICAL.md](TECHNICAL.md#where-each-check-runs) says which four and what failed.
 
 Every script in this folder checks where it is before it does anything. Anywhere other than those two places, it stops with an error.
 

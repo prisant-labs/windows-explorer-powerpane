@@ -185,6 +185,8 @@ All runs below were on 2026-11-29 in Windows Sandbox unless the row says otherwi
 | Control | c095d6a, the commit before the #311 fix | `dialog-narrow-311` fails, as it must: the dialog's bottom toolbar stayed 0x0 |
 | Timeout self-test | v4.5.0 | A job that slept past its timeout scored `TIMEOUT`, the Sandbox restarted, and the next job passed |
 | Runner probe, [run 46313181214](https://github.com/prisant-labs/windows-explorer-powerpane/actions/runs/46313181214) | v4.5.0 | A hosted runner has an interactive session with Explorer as its shell, a 1024x768 screen and Windows 11 style tabs. The pane attached to Explorer and inside a WinForms Save As. |
+| Tracked copy, from this folder | v4.5.0 | `SUITE: PASS (16 jobs)` in 35.5 minutes, with the same two known failures as the baseline |
+| First `ui-smoke` run on the runner, [run 46342889092](https://github.com/prisant-labs/windows-explorer-powerpane/actions/runs/46342889092) | v4.5.0 | `SUITE: FAIL (4 of 16 jobs)` in 28.6 minutes. Twelve jobs passed. The four that failed are listed under "Where each check runs". |
 
 Only `dialog-narrow-311` has a proven control. The other jobs pass on good builds, but nobody has yet shown that each one fails on a build with its bug. Confidence that `dialog-narrow-311` guards #311: medium, from one control run. The bug is a timing race, and in that run only the toolbar half of it showed.
 
@@ -201,9 +203,13 @@ AC-24's budget has an open question: it does not say whether it means the first 
 
 | Job | Sandbox (`suite.txt`) | Runner (`ci.txt`) |
 |---|---|---|
-| All 16 jobs | Yes | Being calibrated on pull request #316 |
+| dialog-matrix, dialog-creep, select-folder, dialog-resize, dialog-narrow-311, tabs, pin-to-top, pin-hotkeys, duplicate-profile, profile-row, click-actions, theme-regress | Yes | Yes, all passed in the first run |
+| settings | Yes | No, not yet diagnosed. In the first run, a search for "version" did not land on the About page with Check for updates focused. |
+| pin-menus | Yes | No, not yet diagnosed. In the first run, a menu reopened after Escape was not found, the file pin's menu lacked its file commands, the Quick actions submenu step hit a script error, and Copy path left the clipboard unchanged. |
+| quick-actions | Yes | No, not yet diagnosed. In the first run, the row for a missing program did not say that the program is missing. |
+| beside-edges | Yes | No, not yet diagnosed. In the first run, the pane stayed flush during every edge drag instead of hiding, and two drags left the Explorer window at about -32700, where Windows puts a minimized window. |
 
-The runner rows fill in from the first `ui-smoke` runs. A job stays out of `ci.txt` when it fails on the runner for a reason the runner causes, such as the small screen or Windows Server's dialogs, and the row here then says why.
+A job stays out of `ci.txt` when it fails on the runner and passes in the Sandbox on the same build, and its row here then says what failed. When the cause is found, the row says whether the runner or PowerPane caused it. A job comes back into `ci.txt` after it passes on the runner.
 
 ## Adding a job
 
