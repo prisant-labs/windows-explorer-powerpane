@@ -10,7 +10,11 @@ function Esc {
     [System.Windows.Forms.SendKeys]::SendWait('{ESC}{ESC}'); Start-Sleep -Milliseconds 500
     if (Find-Element 'Move down' 1) {
         'NOTE  Escape left the menu open; closing it with a click on the empty file list'
-        Invoke-Click 1400 900
+        # (1400, 900) is empty file list on the Sandbox's large screen. On a smaller screen, such as
+        # the runner's 1024x768, it is off the screen, and Windows moves the click into the corner,
+        # onto the taskbar's Show desktop button, which minimized every window (run 46342889092).
+        $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+        Invoke-Click ([Math]::Min(1400, $wa.Right - 200)) ([Math]::Min(900, $wa.Bottom - 120))
         Start-Sleep -Milliseconds 600
     } else { 'NOTE  Escape closed the menu' }
 }

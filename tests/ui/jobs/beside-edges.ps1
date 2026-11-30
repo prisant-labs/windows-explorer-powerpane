@@ -105,7 +105,7 @@ function Test-Edges([string]$Label, [IntPtr]$Win, [IntPtr]$Pane, [scriptblock]$R
         @{ n = 'bottom edge';  keep = $false; at = { param($c) @([int](($c.Left + $c.Right) / 2), ($c.Bottom - 4)) }; d = @(0, -120) },
         @{ n = 'left edge';    keep = $false; at = { param($c) @(([QpDrag]::Visible($Win).Left), [int](($c.Top + $c.Bottom) / 2)) }; d = @(120, 0) },
         @{ n = 'corner';       keep = $false; at = { param($c) @(($c.Right - 5), ($c.Bottom - 5)) }; d = @(-120, -80) },
-        @{ n = 'title bar';    keep = $false; at = { param($c) @(($c.Left + 400), ($c.Top + 20)) }; d = @(150, 60) }
+        @{ n = 'title bar';    keep = $false; at = { param($c) @(($c.Left + [Math]::Min(400, $c.Right - $c.Left - 200)), ($c.Top + 20)) }; d = @(150, 60) }
     )
     foreach ($k in $cases) {
         & $Reset
@@ -127,13 +127,28 @@ function Test-Edges([string]$Label, [IntPtr]$Win, [IntPtr]$Pane, [scriptblock]$R
     }
 }
 
+# The window rectangle each case starts from. The fixed rectangles below suit the Sandbox's large
+# screen. On a smaller one, such as the runner's 1024x768, they run off the screen: the bottom-edge
+# and corner presses then landed on the taskbar's Show desktop button and minimized the window
+# (run 46342889092). There the window gets a rectangle that fits, with room for the pane on its
+# left and for the right-edge drag, and with its title bar point clear of the caption buttons.
+$wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+function Fit-Rect([int]$X, [int]$Y, [int]$W, [int]$H) {
+    if (($X + $W + 200) -le $wa.Right -and ($Y + $H + 40) -le $wa.Bottom) { return @($X, $Y, $W, $H) }
+    $fx = $wa.Left + [int]($wa.Width * 0.3); $fy = $wa.Top + 60
+    return @($fx, $fy, ($wa.Right - $fx - 120), ($wa.Bottom - $fy - 140))
+}
+$cabRect = Fit-Rect 700 250 1300 800
+$dlgRect = Fit-Rect 700 200 1000 700
+"screen work area $($wa.Width)x$($wa.Height); explorer rect $($cabRect -join ','); dialog rect $($dlgRect -join ',')"
+
 # Explorer window, beside mode.
 Stop-PowerPane
 Set-Mode 'beside'
 Start-Process 'C:\PowerPane\PowerPane.exe'; Start-Sleep -Seconds 6
 $qp = (Get-Process PowerPane | Select-Object -First 1).Id
 $cab = Get-ExplorerWindow
-$resetCab = { [QpDrag]::ShowWindow($cab, 9) | Out-Null; [QpDrag]::SetWindowPos($cab, [IntPtr]::Zero, 700, 250, 1300, 800, 0x0004) | Out-Null; Start-Sleep -Milliseconds 1200 }
+$resetCab = { [QpDrag]::ShowWindow($cab, 9) | Out-Null; [QpDrag]::SetWindowPos($cab, [IntPtr]::Zero, $cabRect[0], $cabRect[1], $cabRect[2], $cabRect[3], 0x0004) | Out-Null; Start-Sleep -Milliseconds 1200 }
 & $resetCab
 $pane = Find-PaneFor $cab
 Test-Edges 'explorer' $cab $pane $resetCab
@@ -148,7 +163,7 @@ $qp = (Get-Process PowerPane | Select-Object -First 1).Id
 Open-SaveDialog
 $dlg = [QpIn]::FindVisibleByClass('#32770')
 "dialog pane kind: $(Get-DialogPaneKind)"
-$resetDlg = { [QpDrag]::SetWindowPos($dlg, [IntPtr]::Zero, 700, 200, 1000, 700, 0x0004) | Out-Null; Start-Sleep -Milliseconds 1500 }
+$resetDlg = { [QpDrag]::SetWindowPos($dlg, [IntPtr]::Zero, $dlgRect[0], $dlgRect[1], $dlgRect[2], $dlgRect[3], 0x0004) | Out-Null; Start-Sleep -Milliseconds 1500 }
 & $resetDlg
 $dpane = Find-PaneFor $dlg
 if ($dpane -eq [IntPtr]::Zero) {

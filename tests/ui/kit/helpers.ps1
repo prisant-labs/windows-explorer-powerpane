@@ -79,10 +79,39 @@ function Find-Element([string]$Name, [int]$TimeoutSec = 5) {
     return $null
 }
 
-# Click the centre of the first element with this name. Returns $true if found.
+# True when UI Automation gives an element no on-screen rectangle. WPF clips an element's rectangle
+# to the scroll viewer around it, so a row scrolled fully out of the pane's view has an empty one.
+function Test-NoRect($El) { $r = $El.Current.BoundingRectangle; $r.IsEmpty -or $r.Width -le 0 -or $r.Height -le 0 }
+
+# Scroll an element into view with the mouse wheel over its nearest ancestor that has a rectangle.
+# On a short screen, such as the runner's 1024x768, the pane's lower sections start out of view,
+# and a click at the centre of an empty rectangle lands nowhere. An element that already has a
+# rectangle returns at once, so on a tall screen nothing changes. Tries down first, then up.
+function Show-Element($El) {
+    if (-not (Test-NoRect $El)) { return $true }
+    $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+    $scroller = $walker.GetParent($El)
+    while ($scroller -and (Test-NoRect $scroller)) { $scroller = $walker.GetParent($scroller) }
+    if (-not $scroller) { return $false }
+    $r = $scroller.Current.BoundingRectangle
+    [void][QpIn]::SetCursorPos([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2))
+    Start-Sleep -Milliseconds 150
+    foreach ($delta in @([uint32]4294967176, [uint32]120)) {   # -120 (down) as a DWORD, then +120 (up)
+        for ($i = 0; $i -lt 15; $i++) {
+            [QpIn]::mouse_event(0x0800, 0, 0, $delta, [UIntPtr]::Zero)
+            Start-Sleep -Milliseconds 150
+            if (-not (Test-NoRect $El)) { Start-Sleep -Milliseconds 200; return $true }
+        }
+    }
+    return $false
+}
+
+# Click the centre of the first element with this name, scrolling it into view first if it is out
+# of view. Returns $true if found.
 function Invoke-ClickName([string]$Name, [switch]$Right) {
     $el = Find-Element $Name
     if (-not $el) { "not found: $Name"; return $false }
+    if (-not (Show-Element $el)) { "out of view: $Name" }
     $r = $el.Current.BoundingRectangle
     Invoke-Click ([int]($r.X + $r.Width / 2)) ([int]($r.Y + $r.Height / 2)) -Right:$Right
     return $true
