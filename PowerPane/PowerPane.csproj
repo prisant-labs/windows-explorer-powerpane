@@ -133,6 +133,7 @@
     <Compile Include="UI\FolderTreeNode.cs" />
     <Compile Include="UI\IconRequests.cs" />
     <Compile Include="UI\LazyContextMenu.cs" />
+    <Compile Include="UI\MenuKeyboardBorrow.cs" />
     <Compile Include="UI\ShellRootSection.cs" />
     <Compile Include="UI\SearchSection.cs" />
     <Compile Include="UI\RecentAppsSection.cs" />

@@ -5,6 +5,7 @@
 ### Fixed
 - Searching Settings for **Check for updates** now puts keyboard focus on that button, and pressing it with the keyboard keeps focus there. The button used to grey out while the About page's own update check ran, and a greyed-out button cannot hold focus, so focus fell back to the window. The button now stays available during a check, and a press while a check is running does nothing ([#317](https://github.com/prisant-labs/windows-explorer-powerpane/issues/317)).
 - Choosing a Settings search result whose control is greyed out or hidden inside a collapsed section now leaves keyboard focus somewhere useful. Before, the right page opened and focus went nowhere. The collapsed section now opens, and a greyed-out row such as the desktop dock's Display, Edge or Height sends focus to the switch that turns it on ([#319](https://github.com/prisant-labs/windows-explorer-powerpane/issues/319)).
+- Escape now closes a pane menu inside Explorer and inside a file dialog. Before, the menu stayed open, because Explorer's own file list still had the keyboard, and in a Save As or Open dialog the Escape cancelled the dialog instead. While one of its menus is open, the pane now borrows the keyboard, and it gives it back to the window that had it when the menu closes, or when a prompt opened from the menu closes. This covers right-click menus and the "+" menu, but not the menu that asks what to do with a dropped file ([#321](https://github.com/prisant-labs/windows-explorer-powerpane/issues/321)).
 
 ## [4.5.0] - 2026-11-28
 
