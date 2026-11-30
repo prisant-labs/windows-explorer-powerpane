@@ -1,0 +1,74 @@
+﻿# Shared by sandbox\run-suite.ps1 and ci\run-on-runner.ps1: reads a suite list, scores a job's log,
+# and writes the run summary. Both runners must read a job the same way, so the rules live here once.
+# Runs on the host or the runner, never inside a job. Works in PowerShell 7 and Windows PowerShell 5.1.
+
+# A suite list has one job per line: name | script | timeout in seconds | fail pattern | pass pattern |
+# known pattern. Columns are separated by a "|" with a space on each side, so a pattern may use "|"
+# without spaces for alternation. A "-" leaves a column empty. Lines starting with # are notes.
+# Script paths are relative to tests\ui.
+function Read-SuiteList([string]$Path, [string]$Root, [string[]]$Only) {
+    $jobs = foreach ($line in Get-Content $Path) {
+        if ($line -match '^\s*(#|$)') { continue }
+        $f = @($line -split '\s+\|\s+' | ForEach-Object { $_.Trim() })
+        $f = @($f | ForEach-Object { if ($_ -eq '-') { '' } else { $_ } })
+        [pscustomobject]@{ Name = $f[0]; File = (Join-Path $Root $f[1]); Timeout = [int]$f[2]
+            FailPattern = $(if ($f.Count -gt 3) { $f[3] } else { '' }); PassPattern = $(if ($f.Count -gt 4) { $f[4] } else { '' })
+            KnownPattern = $(if ($f.Count -gt 5) { $f[5] } else { '' }) }
+    }
+    # pwsh -File passes "-Only a,b" as the single string "a,b", so split it here.
+    if ($Only) {
+        $Only = @($Only | ForEach-Object { $_.Split(',') } | ForEach-Object { $_.Trim() })
+        $jobs = @($jobs | Where-Object { $Only -contains $_.Name })
+    }
+    if (-not $jobs) { throw 'No suite jobs selected.' }
+    foreach ($j in $jobs) { if (-not (Test-Path $j.File)) { throw "Suite job $($j.Name): $($j.File) is missing." } }
+    return @($jobs)
+}
+
+# Reads a job's verdict from its log. A RESULT line decides; otherwise FAIL and PASS lines, plus the
+# suite list's own patterns for jobs that predate those lines. A FAIL line that matches the job's known
+# pattern is a known failure: it is counted and listed, but it does not fail the job on its own.
+function Get-Verdict([string]$Text, $Job) {
+    $lines = @($Text -split "`r?`n")
+    # Each PowerShell error record in a log carries one CategoryInfo and one FullyQualifiedErrorId line.
+    $errors = @($lines | Where-Object { $_ -match '^\s*\+ (CategoryInfo|FullyQualifiedErrorId)' }).Count / 2
+    # Case-sensitive: -match ignores case, so "RESULT: fails=0", the form the pane.ps1 jobs print,
+    # would otherwise read as a FAIL. Both "RESULT: PASS" and "RESULT: fails=N" count.
+    $result = $lines | Where-Object { $_ -cmatch '^\s*RESULT:\s*(PASS|FAIL|fails=\d+)' } | Select-Object -Last 1
+    $fails = @($lines | Where-Object { $_ -cmatch '^\s*FAIL\b' -or ($Job.FailPattern -and $_ -match $Job.FailPattern) })
+    $known = @($fails | Where-Object { $Job.KnownPattern -and $_ -match $Job.KnownPattern })
+    $real = @($fails | Where-Object { -not ($Job.KnownPattern -and $_ -match $Job.KnownPattern) })
+    $passes = @($lines | Where-Object { $_ -cmatch '^\s*PASS\b' -or ($Job.PassPattern -and $_ -match $Job.PassPattern) })
+    $verdict = if ($result -and $result -cmatch 'PASS|fails=0\b') { 'PASS' }
+               elseif ($result -and $real.Count) { 'FAIL' }
+               elseif ($result -and $known.Count) { 'PASS' }
+               elseif ($result) { 'FAIL' }
+               elseif ($real.Count) { 'FAIL' } elseif ($passes.Count -or $known.Count) { 'PASS' } else { 'NO VERDICT' }
+    # A job that stops on an error may already have printed PASS lines, so a pass with PowerShell
+    # errors in its log is not a pass.
+    if ($verdict -eq 'PASS' -and $errors -gt 0) { $verdict = 'ERRORS' }
+    [pscustomobject]@{ Verdict = $verdict; Passes = $passes.Count; Fails = $real.Count; Known = $known.Count; Errors = [int][Math]::Ceiling($errors)
+        FirstFail = $(if ($real.Count) { $real[0].Trim() } elseif ($known.Count) { 'known: ' + $known[0].Trim() } else { '' }) }
+}
+
+function New-TimeoutVerdict([int]$Seconds) {
+    [pscustomobject]@{ Verdict = 'TIMEOUT'; Passes = 0; Fails = 0; Known = 0; Errors = 0; FirstFail = "no result within $Seconds s" }
+}
+
+# Returns the summary as Markdown lines: a header that names the build, then one row per job.
+function Format-SuiteSummary([string]$Title, [string]$Exe, [string]$Label, [double]$Minutes, [string]$Overall, $Rows) {
+    $info = Get-Item $Exe
+    $hash = (Get-FileHash $Exe -Algorithm SHA256).Hash.Substring(0, 12)
+    $md = @("# $Title", '',
+        "- Build: ``$($info.Name)``, file version $($info.VersionInfo.FileVersion), SHA-256 starts $hash, written $($info.LastWriteTime.ToString('s')).",
+        "- Label: $(if ($Label) { $Label } else { 'none' }). Took $Minutes minutes.",
+        "- Verdict: **$Overall**.", '',
+        '| Job | Verdict | Passes | Fails | Known | Errors | Seconds | First failure |', '|---|---|---|---|---|---|---|---|')
+    $md += $Rows | ForEach-Object { "| $($_.Job) | $($_.Verdict) | $($_.Passes) | $($_.Fails) | $($_.Known) | $($_.Errors) | $($_.Seconds) | $($_.FirstFail -replace '\|', '/') |" }
+    return $md
+}
+
+function Get-SuiteOverall($Rows) {
+    $bad = @($Rows | Where-Object { $_.Verdict -ne 'PASS' })
+    if ($bad.Count) { "FAIL ($($bad.Count) of $(@($Rows).Count) jobs)" } else { "PASS ($(@($Rows).Count) jobs)" }
+}

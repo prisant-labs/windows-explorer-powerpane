@@ -3,6 +3,7 @@ _local
 
 # Build output
 output/
+tests/ui/out/
 dist/
 Output/
 [Bb]in/

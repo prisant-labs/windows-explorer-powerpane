@@ -1,0 +1,242 @@
+# UI suite: technical reference
+
+This page is for people who run, change or extend the UI suite. [README.md](README.md) explains what the suite is for in plain English, and [AGENTS.md](AGENTS.md) holds the rules for coding agents.
+
+## Layout
+
+| Path | What it holds | Runs where |
+|---|---|---|
+| `suite.txt` | The Sandbox suite list: 16 jobs, in order, with their timeouts and patterns | Read by `sandbox/run-suite.ps1` |
+| `ci.txt` | The runner suite list, calibrated separately | Read by `ci/run-on-runner.ps1` |
+| `kit/guard.ps1` | The check that stops every kit script outside Windows Sandbox or a GitHub-hosted runner | Everywhere the kit runs |
+| `kit/world.ps1` | The demo world: invented folders, two PowerPane groups, the running app, one Explorer window, and `Reset-DemoWorld` | Sandbox and runner |
+| `kit/inside.ps1` | The Sandbox's logon script: builds the world, then runs jobs from the inbox one at a time | Sandbox |
+| `kit/build-world.ps1`, `kit/reset-world.ps1` | Build the world once, or put it back between jobs | Sandbox and runner |
+| `kit/helpers.ps1` | UI Automation and Win32 helpers: `Invoke-ClickName`, `Open-SaveDialog`, `Get-DialogPaneKind`, `Get-TabLayout`, `Save-Screen` and more | Inside jobs |
+| `kit/suite-lib.ps1` | `Check` and `Write-Result`, the result contract for new jobs | Inside jobs |
+| `lib/pane.ps1`, `lib/ux-audit.ps1` | Libraries that several jobs dot-source from `C:\PowerPaneIO\lib` | Inside jobs |
+| `jobs/*.ps1` | The 16 suite jobs, one file per suite-list name | Inside jobs |
+| `common/suite-list.ps1` | Reading a suite list, scoring a log (`Get-Verdict`) and writing the summary, shared by both runners | Host and runner |
+| `sandbox/start.ps1`, `job.ps1`, `stop.ps1` | Start a Sandbox, run one job in it, close it | Developer's PC |
+| `sandbox/run-suite.ps1` | The Sandbox suite runner | Developer's PC |
+| `ci/run-on-runner.ps1` | The runner suite runner, for `.github/workflows/ui-smoke.yml` | GitHub-hosted runner |
+| `out/` | Staged kit, exchange folder, run folders and screenshots. Git ignores it. | Developer's PC |
+
+Jobs run under Windows PowerShell 5.1, because that is the PowerShell a clean Windows ships with. The host scripts run under PowerShell 7 (`pwsh`). Job files are saved as UTF-8 with a byte-order mark, because Windows PowerShell 5.1 reads a file without one as ANSI.
+
+## The safety guard
+
+`kit/guard.ps1` throws unless one of these holds:
+
+- The user is `WDAGUtilityAccount`, the account Windows Sandbox always signs in with.
+- `GITHUB_ACTIONS` is `true` and `RUNNER_ENVIRONMENT` is `github-hosted`. GitHub sets the second variable only on the throwaway machines it provides. A self-hosted runner is somebody's real computer, so the guard refuses it too.
+
+`helpers.ps1` and `world.ps1` dot-source the guard first, and every job dot-sources `helpers.ps1`, so a job started on a developer's desktop stops before it touches anything. `ci/run-on-runner.ps1` dot-sources it as well. The host-side scripts in `sandbox/` do not need it, because they only start and talk to a Sandbox.
+
+The guard exists because `Reset-DemoWorld` deletes `%APPDATA%\PowerPane` and `%LOCALAPPDATA%\PowerPane`, stops every PowerPane process, and closes every Explorer window. On a real desktop that wipes the user's pins and settings. The repository's hard rule against running `PowerPane.exe` on a developer's desktop applies here too.
+
+## How a Sandbox run works
+
+```mermaid
+sequenceDiagram
+    participant H as run-suite.ps1 (your PC)
+    participant S as start.ps1
+    participant L as inside.ps1 (in the Sandbox)
+    participant J as A job (Windows PowerShell 5.1)
+    H->>S: stage kit, lib and the exe in tests/ui/out/stage
+    S->>L: start Windows Sandbox, logon command
+    L->>L: New-DemoWorld: folders, groups, app, Explorer
+    L-->>H: out/ready.txt
+    loop each job in suite.txt
+        H->>L: reset-world.ps1 into the inbox (not before the first job)
+        L-->>H: NN-name-reset.done
+        H->>L: the job into the inbox
+        L->>J: run it, every stream to out/NN-name.log
+        J-->>L: PASS and FAIL lines, maybe RESULT
+        L-->>H: NN-name.done
+        H->>H: Get-Verdict, move log and screenshots to the run folder
+    end
+    H->>S: stop.ps1
+    H->>H: summary.md, then SUITE: PASS or FAIL
+```
+
+The Sandbox maps two folders. `C:\PowerPaneKit` is read-only and holds the kit scripts and the app. `C:\PowerPaneIO` is writable and holds `inbox`, `out` and `lib`. The host drops a job into `inbox`, and the Sandbox's loop moves it to `out`, runs it, and writes `<name>.done` when it ends.
+
+The loop runs one job at a time, so a hung job would block every job after it. When a job passes its timeout, the runner records `TIMEOUT`, stops the Sandbox, starts a fresh one and goes on. `start.ps1` retries three times, ten seconds apart, because Windows can hold the staged folder for a few seconds after a Sandbox closes.
+
+### How a runner run differs
+
+`ci/run-on-runner.ps1` has no host and guest. It stages the same `C:\PowerPaneKit` and `C:\PowerPaneIO` folders on the runner itself, so every job and library path works unchanged. It builds the world with `kit/build-world.ps1`, then starts each job as its own `powershell.exe` process with every output stream redirected to its log, as the Sandbox loop does. A job that passes its timeout has its whole process tree killed with `taskkill /T /F`, because there is no Sandbox to restart. The runner writes `summary.md`, adds the same table to the workflow's run summary, and the workflow uploads the run folder as the `ui-smoke` artifact.
+
+## The demo world and the reset
+
+`kit/world.ps1` builds the same world at the first start and after every reset:
+
+- Folders under `C:\Demo` with invented names, such as `Projects\Apollo` and `Clients\Contoso`.
+- Two PowerPane groups: "Work", with the tabs Projects and Clients, and "Reference", with the tab Docs.
+- PowerPane, copied to `C:\PowerPane` and started from there, and one Explorer window on `C:\Demo\Projects`.
+
+`Reset-DemoWorld` runs these steps in order:
+
+1. Closes PowerPane with `--exit`, and stops it only if it has not exited after 20 seconds.
+2. Stops any other PowerPane or QuickPane copy a job started.
+3. Closes the file dialogs and small tools that jobs open, and every Explorer window. It restarts the Explorer shell if a job killed it.
+4. Puts back the theme the machine started with.
+5. Deletes the remembered file-dialog sizes (`ComDlg32\CIDSizeMRU`). A job that sizes a dialog narrow would otherwise change which attach path the next job's dialog takes.
+6. Deletes `%APPDATA%\PowerPane`, `%LOCALAPPDATA%\PowerPane` and `C:\Demo`, then builds the world again.
+
+The reset does not undo every change. High contrast, display scaling and registered hotkeys are left alone, so a job that changes one of them must undo it itself. The jobs that leave the most behind run last.
+
+## The result contract
+
+New jobs dot-source `C:\PowerPaneKit\suite-lib.ps1` and use its two functions:
+
+```powershell
+. C:\PowerPaneKit\suite-lib.ps1
+Check 'Save dialog has the inside pane' ($kind -eq 'inside') "kind=$kind"
+Write-Result
+```
+
+- `Check` prints `PASS  <what>` or `FAIL  <what>`, with the detail in brackets.
+- `Write-Result` prints exactly one last line: `RESULT: PASS`, `RESULT: FAIL <count>`, or `RESULT: FAIL 1 (no checks ran)`.
+
+Older jobs print their own `PASS` and `FAIL` lines, and the jobs built on `lib/pane.ps1` end with `RESULT: fails=<count>`. The runner accepts all of these.
+
+## The verdict
+
+`Get-Verdict` in `common/suite-list.ps1` reads a job's log and decides:
+
+```mermaid
+flowchart TD
+    Log["The job's log"] --> R{"A RESULT line?"}
+    R -->|"RESULT: PASS or fails=0"| P["PASS"]
+    R -->|"RESULT: FAIL"| K{"Only known failures?"}
+    K -->|yes| P
+    K -->|no| F["FAIL"]
+    R -->|none| L{"Any FAIL line that is not known?"}
+    L -->|yes| F
+    L -->|no| A{"Any PASS line, or a known failure?"}
+    A -->|yes| P
+    A -->|no| N["NO VERDICT"]
+    P --> E{"PowerShell error records in the log?"}
+    E -->|yes| ER["ERRORS"]
+    E -->|no| OK["PASS"]
+```
+
+- `RESULT:` is matched case-sensitively, because PowerShell's `-match` ignores case and would read `RESULT: fails=0` as a failure.
+- A `FAIL` line is a line that starts with `FAIL`, or one that matches the job's fail pattern.
+- A known failure is a `FAIL` line that matches the job's known pattern. It is counted and listed, but it does not fail the job on its own.
+- Error records are counted from their `+ CategoryInfo` and `+ FullyQualifiedErrorId` lines. A pass with errors becomes `ERRORS`, because a job that stopped on an error may already have printed some `PASS` lines.
+- The runner adds `TIMEOUT` for a job that never finished, and `-Rescore` adds `MISSING` for a job with no log.
+
+The suite passes only when every job's verdict is `PASS`. `run-suite.ps1` and `run-on-runner.ps1` exit 1 otherwise.
+
+## The suite lists
+
+`suite.txt` and `ci.txt` list one job per line, in the order the jobs run:
+
+```text
+name | script, relative to tests\ui | timeout in seconds | fail pattern | pass pattern | known pattern
+```
+
+- Columns are separated by `|` with a space on each side, so a pattern can use `|` without spaces for alternation.
+- A `-` leaves a column empty, so a later column can still be given.
+- The fail and pass patterns are for jobs that predate `PASS` and `FAIL` lines. The dialog matrix is the one job that uses them.
+- Every known pattern needs a note in the list's header that says what it is, when it was first seen, and why it is accepted. Keep each pattern as narrow as the failure, so a worse version of the same failure still fails.
+- Lines that start with `#` are notes.
+
+The two lists are calibrated separately. The runner is Windows Server 2025 with a 1024x768 screen and a network, and the Sandbox is Windows 11 with no network. A timing or a pixel offset measured in one does not carry over to the other, so `ci.txt` copies no known pattern from `suite.txt`.
+
+## The jobs
+
+| Job | What it covers |
+|---|---|
+| dialog-matrix | Each kind of file dialog under each File dialogs setting: the pane kind, the width across three opens, and a pin click opening its folder |
+| dialog-creep | A Save dialog with the inside pane keeps its width across four opens (#103) |
+| select-folder | The Select Folder dialog with the pane |
+| dialog-resize | Resizing a dialog that hosts the pane |
+| dialog-narrow-311 | A narrow Save As keeps its address bar and bottom toolbar when the pane attaches (#311) |
+| tabs | Windows 11 tabs never cover the pane, through new, switched, closed, restored and maximized tabs |
+| settings | Every Settings page, search, the keyboard walk, themes, the minimum size, and the open time (AC-24, a 500 ms budget) |
+| pin-menus | Pin menus for folders, files and dialogs, and the submenu |
+| pin-to-top | Pin to top, sorting, drags, moving to a group, and a restart (#301) |
+| pin-hotkeys | Pin shortcuts Ctrl+Alt+1 to 9 (#299) |
+| duplicate-profile | Duplicate a profile (#300) |
+| profile-row | Hiding a profile from the profile row (#296) |
+| click-actions | The click actions chosen in Settings (#269) |
+| quick-actions | Quick actions, custom commands and selection actions (#189 to #191) |
+| theme-regress | A pane colour repaints live, follows dark mode, and survives high contrast (#134) |
+| beside-edges | The beside pane during edge, corner and title-bar drags of an Explorer window and a Save dialog (#235) |
+
+Two details matter when a job fails:
+
+- **tabs.** When a tab opens or closes, Explorer lays every tab out at full width over the pane for about 15 to 30 ms, and PowerPane then moves them back. A tab change therefore passes when no tab covers the pane later than 600 ms after the key, and the layout ends clear.
+- **beside-edges.** The app and its watchdog are both processes named PowerPane, so the job looks for the pane under every PowerPane process.
+
+Left out on purpose: the Explorer-restart check for #148 needs an older build staged first, and the manual-install check needs `packaging/Install.ps1` copied in. Both stay manual.
+
+## Evidence so far
+
+All runs below were on 2026-11-29 in Windows Sandbox unless the row says otherwise.
+
+| Run | Build | Result |
+|---|---|---|
+| Baseline, from the untracked kit this folder was copied from | v4.5.0 (main at ec9fd46) | `SUITE: PASS (16 jobs)` in 33.2 minutes, with the two known failures |
+| Control | c095d6a, the commit before the #311 fix | `dialog-narrow-311` fails, as it must: the dialog's bottom toolbar stayed 0x0 |
+| Timeout self-test | v4.5.0 | A job that slept past its timeout scored `TIMEOUT`, the Sandbox restarted, and the next job passed |
+| Runner probe, [run 46313181214](https://github.com/prisant-labs/windows-explorer-powerpane/actions/runs/46313181214) | v4.5.0 | A hosted runner has an interactive session with Explorer as its shell, a 1024x768 screen and Windows 11 style tabs. The pane attached to Explorer and inside a WinForms Save As. |
+| Tracked copy, from this folder | v4.5.0 | `SUITE: PASS (16 jobs)` in 35.5 minutes, with the same two known failures as the baseline |
+| First `ui-smoke` run on the runner, [run 46342889092](https://github.com/prisant-labs/windows-explorer-powerpane/actions/runs/46342889092) | v4.5.0 | `SUITE: FAIL (4 of 16 jobs)` in 28.6 minutes. Twelve jobs passed. The four that failed are listed under "Where each check runs". |
+| Second `ui-smoke` run, [run 46361017044](https://github.com/prisant-labs/windows-explorer-powerpane/actions/runs/46361017044), with the 12 jobs that passed in the first | v4.5.0 | `SUITE: FAIL (2 of 12 jobs)` in 20.6 minutes: `pin-to-top` and `click-actions`, which had passed in the first run. Both causes are under "Where each check runs". |
+| The small-screen fixes in the Sandbox | v4.5.0 with the [#317 (Check for updates loses focus)](https://github.com/prisant-labs/windows-explorer-powerpane/issues/317) fix | `SUITE: PASS (16 jobs)` in 33.3 minutes with the two known failures, then `pin-to-top` and `click-actions` alone after their fixes, both PASS. The fixes change nothing on the Sandbox's large screen. |
+| Third `ui-smoke` run, [run 46366557189](https://github.com/prisant-labs/windows-explorer-powerpane/actions/runs/46366557189), with 15 jobs | v4.5.0 | `SUITE: FAIL (2 of 15 jobs)`: `quick-actions` and `beside-edges`. `pin-menus`, `pin-to-top` and `click-actions` passed. |
+| Fourth `ui-smoke` run, [run 46372777890](https://github.com/prisant-labs/windows-explorer-powerpane/actions/runs/46372777890), with 15 jobs | v4.5.0 | `SUITE: FAIL (1 of 15 jobs)`: `beside-edges` failed its dialog left-edge case and passed its other 11 checks. The other 14 jobs passed, so `beside-edges` leaves `ci.txt` until that case is diagnosed. |
+| The hit test and the drag setting in the Sandbox | v4.5.0 with the #317 fix | `SUITE: PASS (16 jobs)` in 34.2 minutes, with the two known failures. |
+
+Only `dialog-narrow-311` has a proven control. The other jobs pass on good builds, but nobody has yet shown that each one fails on a build with its bug. Confidence that `dialog-narrow-311` guards #311: medium, from one control run. The bug is a timing race, and in that run only the toolbar half of it showed.
+
+### Known failures
+
+| Job | Known pattern | Why it is accepted |
+|---|---|---|
+| beside-edges | One sample 1 to 8 px off at the start of a left-edge drag, with the pane back in place after the drag | Seen in every run since the v4.2.4 runs for #235, so it is older than 4.5.0. Anything more than one sample fails. |
+| settings | The first open measured 500 to 649 ms | The first open measured 437 to 595 ms in the Sandbox across v4.0.0.1, c095d6a and v4.5.0, so the 500 ms budget sits inside the Sandbox's own spread. A real Windows 11 desktop logged 469 and 597 ms for a first open and 110 to 238 ms for later opens. 650 ms or more still fails. Confidence: medium, from about a dozen samples. |
+
+AC-24's budget has an open question: it does not say whether it means the first open after start, which takes about half a second everywhere, or every open.
+
+## Where each check runs
+
+| Job | Sandbox (`suite.txt`) | Runner (`ci.txt`) |
+|---|---|---|
+| dialog-matrix, dialog-creep, select-folder, dialog-resize, dialog-narrow-311, tabs, pin-hotkeys, duplicate-profile, profile-row, theme-regress | Yes | Yes, passed in the first two runs |
+| pin-to-top | Yes | Yes. It failed only in run 2, where it counted one more pin mark than the pane showed. Runs 3 and 4 counted correctly and logged no mark that was not on screen, so the cause is unknown (low confidence). The job counts only marks that are shown, and logs any other one with its window, so a repeat says where it lives. |
+| click-actions | Yes | Yes. It failed only in run 2, where a left click after a press in blank pane space did not open. That press was 120 px below the last section header, which is off a 768 px screen, so Windows moved it onto the taskbar. This is the likely cause, not a proven one, because run 1 made the same off-screen press and passed. The press now stays inside the screen's work area, and runs 3 and 4 passed. |
+| settings | Yes | No, until [#317 (Check for updates loses focus)](https://github.com/prisant-labs/windows-explorer-powerpane/issues/317) is fixed. In the first run, a search for "version" landed on the About page with focus on the window. The cause is in PowerPane: the page's own update check disables Check for updates until it returns, and a disabled button cannot take focus. The Sandbox has no network, so its check fails at once and hides the bug. |
+| pin-menus | Yes | Yes, since the small-screen fix. In the first run, the job closed a menu with a click at (1400, 900), which is off a 1024x768 screen. Windows moved the click into the corner, onto the taskbar's Show desktop button, and every later step met a minimized Explorer. The job now clicks inside the screen's work area. |
+| quick-actions | Yes | Yes, since run 4. The Missing demo row was below the pane's visible area on the short screen. WPF still gives such a row its full rectangle, so a click at its centre landed on whatever covered that point; runs 1 to 3 failed this way. `Invoke-ClickName` now hit-tests the centre and, when something else is there, scrolls the row into view through the pane's scroll pattern. |
+| beside-edges | Yes | No, not yet diagnosed. Two runner causes are fixed: in runs 1 and 2 the fixed 1300x800 rectangle ran off the screen and the corner press hit Show desktop, so the job now fits the rectangle to the screen; in run 3 every sample read flush because the runner has "Show window contents while dragging" off, so Windows dragged an outline, and the job now turns that setting on for its run. In run 4 every Explorer case and five of the six dialog cases passed. The dialog left-edge drag still did not move the dialog. |
+
+A job stays out of `ci.txt` when it fails on the runner and passes in the Sandbox on the same build, and its row here then says what failed. When the cause is found, the row says whether the runner or PowerPane caused it. A job comes back into `ci.txt` after it passes on the runner. Most of the runner failures came from the runner's small screen or its display settings, not from PowerPane, so a job that uses fixed screen positions should take them from `[System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea`. The fourth was a PowerPane bug that only a machine with a network shows.
+
+## Adding a job
+
+1. Write the job in `jobs/<name>.ps1`, in Windows PowerShell 5.1 syntax, saved as UTF-8 with a byte-order mark. Start with `. C:\PowerPaneKit\suite-lib.ps1`, make each check with `Check`, and end with `Write-Result`.
+2. Use only the demo world's invented folders and names. A screenshot from a job is uploaded as a public artifact.
+3. Run it alone first: `pwsh -File tests/ui/sandbox/start.ps1 -Dev`, then `pwsh -File tests/ui/sandbox/job.ps1 -Name <name> -File tests/ui/jobs/<name>.ps1 -TimeoutSec 300`, then `stop.ps1`.
+4. Add a line to `suite.txt`, with a timeout about twice the job's usual run time. Put a job that changes the theme or leaves windows behind near the end.
+5. If you can, prove the job against a build that has its bug, and record that control in the "Evidence so far" table.
+6. Run the whole suite, because a job can pass alone and fail after another job.
+7. Add the job to `ci.txt` only after it has passed on the runner.
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| "A Windows Sandbox is already running" | Only one Sandbox can run at a time, and another person or session may own it. Wait, or close your own with `sandbox/stop.ps1`. |
+| "runs only inside Windows Sandbox or on a GitHub-hosted runner" | The guard stopped a kit script on a real desktop. Run the suite with `sandbox/run-suite.ps1`, which starts a Sandbox. |
+| "start attempt 1 failed", and then a pass | Windows held the staged folder for a few seconds after the last Sandbox closed. The runner retries. |
+| Every job scores `NO VERDICT` | The suite list could not be read, or the jobs printed nothing. Open a job's log. |
+| One job scores `TIMEOUT`, and later jobs pass | The job hung, and the runner restarted the Sandbox or killed the job. Its partial log is in the run folder. |
+| A job passes alone but fails in the suite | An earlier job left state the reset does not cover. Move the job earlier, or make the earlier job undo its change. |
+| A job scores `ERRORS` | The job's script hit a PowerShell error. The error records are in its log, usually near the end. |
+| A scored run needs a second look with a changed pattern | `pwsh -File tests/ui/sandbox/run-suite.ps1 -Rescore tests/ui/out/runs/<run folder>` re-reads the logs without starting a Sandbox. |
