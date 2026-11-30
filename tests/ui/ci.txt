@@ -1,0 +1,27 @@
+# The suite list that ci\run-on-runner.ps1 runs on a GitHub-hosted runner for the ui-smoke workflow.
+# Same format as suite.txt; TECHNICAL.md describes it. Script paths are relative to tests\ui.
+#
+# This list is calibrated separately from suite.txt. The runner is Windows Server 2025 with a
+# 1024x768 screen and a network, not Windows 11 in a Sandbox, so a pattern or timing measured in the
+# Sandbox does not carry over. No known pattern is copied from suite.txt: a known failure here needs
+# its own runner evidence and its own note.
+#
+# A job belongs here only after it has passed on the runner. A job that fails on the runner for a
+# reason the runner causes, such as the small screen, stays out and is listed in TECHNICAL.md under
+# "Where each check runs". The first runs are recorded there too.
+dialog-matrix     | jobs\dialog-matrix.ps1      | 420 | DRIFT|DIALOG CLOSED|stayed at '[^']|no dialog | ^(same|beside|off)\s.*same \(
+dialog-creep      | jobs\dialog-creep.ps1       | 120
+select-folder     | jobs\select-folder.ps1      | 300
+dialog-resize     | jobs\dialog-resize.ps1      | 300
+dialog-narrow-311 | jobs\dialog-narrow-311.ps1  | 150
+tabs              | jobs\tabs.ps1               | 150
+settings          | jobs\settings.ps1           | 360
+pin-menus         | jobs\pin-menus.ps1          | 300
+pin-to-top        | jobs\pin-to-top.ps1         | 600
+pin-hotkeys       | jobs\pin-hotkeys.ps1        | 600
+duplicate-profile | jobs\duplicate-profile.ps1  | 600
+profile-row       | jobs\profile-row.ps1        | 400
+click-actions     | jobs\click-actions.ps1      | 600
+quick-actions     | jobs\quick-actions.ps1      | 450
+theme-regress     | jobs\theme-regress.ps1      | 240
+beside-edges      | jobs\beside-edges.ps1       | 400

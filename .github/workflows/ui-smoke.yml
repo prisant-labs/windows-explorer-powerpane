@@ -1,0 +1,46 @@
+name: ui-smoke
+# Runs the UI suite in tests/ui on a GitHub-hosted Windows runner: it builds the app, starts it on the
+# runner's desktop against invented demo folders, and drives Explorer and file dialogs through UI
+# Automation. tests/ui/TECHNICAL.md explains the jobs and the verdicts.
+#
+# This is not a required check, and it must stay separate from ci.yml's build-and-test job, which is
+# the only check branch protection requires. Whether ui-smoke should ever become required is the
+# maintainer's decision, after its false failures have been counted.
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**/*.md', 'docs/**']
+  pull_request:
+    paths-ignore: ['**/*.md', 'docs/**']
+permissions:
+  contents: read
+# A newer push to the same pull request makes an older run pointless, and a run takes about half an hour.
+concurrency:
+  group: ui-smoke-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  ui-smoke:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 8.0.x
+      - name: Build the app
+        shell: pwsh
+        run: ./scripts/build.ps1 -Configuration Release
+      # The runner script refuses to run anywhere but a GitHub-hosted runner, because the kit deletes
+      # PowerPane's data and drives the desktop. The jobs themselves run under Windows PowerShell 5.1.
+      - name: Run the UI suite
+        shell: pwsh
+        run: ./tests/ui/ci/run-on-runner.ps1 -Exe "$env:GITHUB_WORKSPACE\PowerPane\bin\x64\Release\PowerPane.exe" -OutDir "$env:RUNNER_TEMP\ui-smoke"
+      # The screenshots show only the runner's demo folders and the app, never a developer's desktop.
+      - name: Keep the logs and screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ui-smoke
+          path: ${{ runner.temp }}/ui-smoke/
+          if-no-files-found: warn
+          retention-days: 14

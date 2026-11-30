@@ -1,0 +1,102 @@
+﻿# Runs a suite list (tests\ui\ci.txt by default) directly on a GitHub-hosted Windows runner, for the
+# ui-smoke workflow. A hosted runner is a throwaway machine with an interactive desktop, so the jobs
+# run on its desktop instead of in Windows Sandbox. The jobs, the demo world and the verdict rules are
+# the same ones the Sandbox suite uses; only the transport differs.
+#
+# Usage (from .github\workflows\ui-smoke.yml):
+#   pwsh -File tests\ui\ci\run-on-runner.ps1 -Exe PowerPane\bin\x64\Release\PowerPane.exe -OutDir $env:RUNNER_TEMP\ui-smoke
+#
+# It refuses to run anywhere but a GitHub-hosted runner, because it deletes PowerPane's data and
+# drives the desktop. Exits 1 when any job does not pass.
+param([Parameter(Mandatory)][string]$Exe, [string]$List, [string]$OutDir, [string[]]$Only, [string]$Label)
+$ErrorActionPreference = 'Stop'
+$ui = Split-Path $PSScriptRoot -Parent
+. (Join-Path $ui 'kit\guard.ps1')
+if ($env:USERNAME -eq 'WDAGUtilityAccount') { throw 'Inside Windows Sandbox, use the kit''s own job loop (sandbox\run-suite.ps1 on the host).' }
+. (Join-Path $ui 'common\suite-list.ps1')
+if (-not $List) { $List = Join-Path $ui 'ci.txt' }
+if (-not $OutDir) { $OutDir = Join-Path $env:RUNNER_TEMP 'ui-smoke' }
+$Exe = (Resolve-Path $Exe).Path
+$jobs = Read-SuiteList $List $ui $Only
+New-Item -ItemType Directory -Force $OutDir | Out-Null
+
+# Stage the same folders the Sandbox maps, so every job and library path works unchanged.
+$kit = 'C:\PowerPaneKit'
+$io = 'C:\PowerPaneIO'
+$outIo = Join-Path $io 'out'
+foreach ($d in $kit, $io) { if (Test-Path $d) { Remove-Item $d -Recurse -Force } }
+New-Item -ItemType Directory -Force (Join-Path $kit 'app'), $outIo, (Join-Path $io 'inbox'), (Join-Path $io 'lib') | Out-Null
+Copy-Item (Join-Path $ui 'kit\*.ps1') $kit
+Copy-Item (Join-Path $ui 'lib\*.ps1') (Join-Path $io 'lib')
+Copy-Item $Exe (Join-Path $kit 'app')
+if (Test-Path "$Exe.config") { Copy-Item "$Exe.config" (Join-Path $kit 'app') }
+$app = [IO.Path]::GetFileNameWithoutExtension($Exe)
+Set-Content (Join-Path $kit 'app-name.txt') $app -Encoding ASCII
+
+# Runs one script under Windows PowerShell 5.1, the host the jobs are written for, with every output
+# stream in its log, as the Sandbox's job loop does. Returns the log text, or $null on a timeout. A
+# hung job's whole process tree is killed, because no Sandbox restart can clear it here.
+function Invoke-RunnerJob([string]$Name, [string]$File, [int]$TimeoutSec) {
+    $run = Join-Path $outIo "$Name.ps1"
+    $log = Join-Path $outIo "$Name.log"
+    Copy-Item $File $run -Force
+    Remove-Item $log -ErrorAction SilentlyContinue
+    $p = Start-Process powershell.exe -PassThru -WindowStyle Hidden -ArgumentList @(
+        '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', "& '$run' *> '$log'")
+    if (-not $p.WaitForExit($TimeoutSec * 1000)) {
+        & taskkill.exe /T /F /PID $p.Id 2>&1 | Out-Null
+        return $null
+    }
+    if (Test-Path $log) { return (Get-Content $log -Raw) } else { return '' }
+}
+function Save-Shots([datetime]$Since, [string]$Prefix) {
+    Get-ChildItem $outIo -Filter *.png -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -ge $Since.AddSeconds(-2) } |
+        ForEach-Object { Move-Item $_.FullName (Join-Path $OutDir "$Prefix-$($_.Name)") -Force }
+}
+
+$os = Get-CimInstance Win32_OperatingSystem
+Add-Type -AssemblyName System.Windows.Forms
+$screen = [System.Windows.Forms.SystemInformation]::VirtualScreen
+"Runner: $($os.Caption) build $($os.BuildNumber), screen $($screen.Width)x$($screen.Height), session $((Get-Process -Id $PID).SessionId)"
+"Suite: $($jobs.Count) job(s) from $(Split-Path $List -Leaf) against $app $((Get-Item $Exe).VersionInfo.FileVersion)"
+$started = Get-Date
+
+$world = Invoke-RunnerJob '00-world' (Join-Path $ui 'kit\build-world.ps1') 180
+Set-Content (Join-Path $OutDir '00-world.log') $world
+if ($null -eq $world -or $world -notmatch 'running: True') { throw "The demo world did not start. Log: $world" }
+
+$rows = @()
+$n = 0
+foreach ($job in $jobs) {
+    $n++
+    $tag = '{0:00}-{1}' -f $n, $job.Name
+    if ($n -gt 1) {
+        $resetLog = Invoke-RunnerJob "$tag-reset" (Join-Path $ui 'kit\reset-world.ps1') 150
+        Set-Content (Join-Path $OutDir "$tag-reset.log") $(if ($null -eq $resetLog) { 'reset timed out' } else { $resetLog })
+    }
+    $t0 = Get-Date
+    "[$n/$($jobs.Count)] $($job.Name) (timeout $($job.Timeout) s)"
+    $text = Invoke-RunnerJob $tag $job.File $job.Timeout
+    $secs = [int]((Get-Date) - $t0).TotalSeconds
+    Save-Shots $t0 $tag
+    $partial = Join-Path $outIo "$tag.log"
+    if (Test-Path $partial) { Copy-Item $partial (Join-Path $OutDir "$tag.log") -Force }
+    $v = if ($null -eq $text) { New-TimeoutVerdict $job.Timeout } else { Get-Verdict $text $job }
+    "  $($v.Verdict)  passes=$($v.Passes) fails=$($v.Fails) known=$($v.Known) errors=$($v.Errors) $($secs) s $(if ($v.FirstFail) { '| ' + $v.FirstFail })"
+    $rows += [pscustomobject]@{ Job = $job.Name; Verdict = $v.Verdict; Passes = $v.Passes; Fails = $v.Fails; Known = $v.Known; Errors = $v.Errors; Seconds = $secs; FirstFail = $v.FirstFail }
+}
+
+# Keep the app's own logs with the run: they hold the attach and timing lines the jobs read.
+$logs = Join-Path $env:APPDATA "$app\Logs"
+if (Test-Path $logs) { Copy-Item $logs (Join-Path $OutDir 'app-logs') -Recurse -Force }
+
+$overall = Get-SuiteOverall $rows
+$minutes = [Math]::Round(((Get-Date) - $started).TotalMinutes, 1)
+$md = Format-SuiteSummary 'UI smoke run on a GitHub-hosted runner' $Exe $Label $minutes $overall $rows
+$md += @('', "Runner: $($os.Caption) build $($os.BuildNumber), screen $($screen.Width)x$($screen.Height).")
+$md | Set-Content (Join-Path $OutDir 'summary.md') -Encoding UTF8
+if ($env:GITHUB_STEP_SUMMARY) { $md | Add-Content $env:GITHUB_STEP_SUMMARY -Encoding UTF8 }
+''
+$rows | Format-Table Job, Verdict, Passes, Fails, Known, Errors, Seconds -AutoSize | Out-String | Write-Output
+"SUITE: $overall in $minutes min."
+if ($overall -like 'FAIL*') { exit 1 } else { exit 0 }
