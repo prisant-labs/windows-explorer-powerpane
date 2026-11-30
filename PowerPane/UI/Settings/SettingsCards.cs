@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -32,6 +33,9 @@ namespace PowerPane.UI.Settings
             _children = children;
             _chevron = chevron;
             _title = title;
+            // Lets FocusTarget find the expander that owns a child row's control from the control
+            // alone, to open it before a search hit focuses something inside (#319).
+            children.Tag = this;
         }
 
         /// <summary>The header's title text. Settable so a page can rename the card in place, e.g.
@@ -122,16 +126,168 @@ namespace PowerPane.UI.Settings
         /// their returned element's <c>Tag</c>), this unwraps it first.</summary>
         public bool FocusTarget(string cardId)
         {
-            FrameworkElement el;
-            if (cardId == null || !_focusTargets.TryGetValue(cardId, out el) || el == null) return false;
-            var target = Unwrap(el);
-            if (target.Focusable)
+            var focusEl = ResolveFocusTarget(cardId);
+            if (focusEl == null)
             {
-                target.Focus();
-                Keyboard.Focus(target);
-                return true;
+                // Nothing in the target's own card can take focus (e.g. the pane colour swatches in
+                // high contrast). Focusing anything else would land on another card's control, where
+                // an arrow key changes a setting, so only scroll the card into view (#319).
+                FrameworkElement el;
+                if (cardId != null && _focusTargets.TryGetValue(cardId, out el) && el != null)
+                    (OwningCard(Unwrap(el)) ?? Unwrap(el)).BringIntoView();
+                return false;
             }
-            return target.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
+            // A control that was just un-collapsed has no size until a layout pass has run, and
+            // BringIntoView on it would scroll to nothing (#319).
+            focusEl.UpdateLayout();
+            focusEl.BringIntoView();
+            bool focused = focusEl.Focus();
+            Keyboard.Focus(focusEl);
+            return focused || focusEl.IsKeyboardFocusWithin;
+        }
+
+        /// <summary>The element a search hit on <paramref name="cardId"/> should really focus, or
+        /// null when the id is not registered or the page has nothing usable. Opens every collapsed
+        /// expander the registered control sits in, through <see cref="ExpanderCard.IsExpanded"/> so
+        /// its chevron stays right, then picks the control itself or, when it is disabled, a stand-in
+        /// (see <see cref="ResolveFocusElement"/>). Before #319 a disabled or collapsed target took
+        /// <c>Focus()</c> silently and the search left focus nowhere.</summary>
+        internal FrameworkElement FocusTargetElement(string cardId)
+        {
+            FrameworkElement el;
+            return cardId != null && _focusTargets.TryGetValue(cardId, out el) && el != null ? Unwrap(el) : null;
+        }
+
+        internal FrameworkElement ResolveFocusTarget(string cardId)
+        {
+            FrameworkElement el;
+            if (cardId == null || !_focusTargets.TryGetValue(cardId, out el) || el == null) return null;
+            var target = Unwrap(el);
+            // Today this never runs: Navigate rebuilds the page, and a collapsed expander's search
+            // target is its own header, which is always shown. It stays for a page that registers a
+            // child row's control directly (#319).
+            for (DependencyObject d = target; d != null; d = ParentOf(d))
+            {
+                var panel = d as Panel;
+                var owner = panel?.Tag as ExpanderCard;
+                if (owner != null && panel.Visibility != Visibility.Visible) owner.IsExpanded = true;
+            }
+            return ResolveFocusElement(target);
+        }
+
+        /// <summary>Picks what to focus for <paramref name="target"/>, never leaving the target's own
+        /// card. In order: the target itself when it is enabled, visible and focusable; for an enabled
+        /// wrapper that is not itself a tab stop, its first usable descendant; the toggle that controls
+        /// the target's row, when <see cref="LinkEnabled"/> or <see cref="LinkEnabledAll"/> recorded
+        /// one, preferring a switch that is still off since turning it on enables the row (the dock's
+        /// Height needs the dock and auto-hide); then the first usable control in the target's own
+        /// card. Null when none of those exists, so the caller does nothing rather than focus another
+        /// card's control. An info button counts only when nothing else qualifies. Pure, so it is
+        /// unit-testable with no window (#319).</summary>
+        internal static FrameworkElement ResolveFocusElement(FrameworkElement target)
+        {
+            if (target == null) return null;
+            if (IsUsableFocus(target)) return target;
+
+            if (target.IsEnabled && IsShown(target))
+            {
+                var inside = FirstUsableDescendant(target);
+                if (inside != null) return inside;
+            }
+
+            for (DependencyObject d = target; d != null; d = ParentOf(d))
+            {
+                List<ToggleButton> controllers;
+                if (!(d is UIElement) || !Controllers.TryGetValue((UIElement)d, out controllers)) continue;
+                foreach (var c in controllers)
+                    if (c.IsChecked != true && IsUsableFocus(c)) return c;
+                foreach (var c in controllers)
+                    if (IsUsableFocus(c)) return c;
+            }
+
+            var card = OwningCard(target);
+            return card == null ? null : FirstUsableDescendant(card);
+        }
+
+        // The Border that CardShell made around the card containing <element>, or null for a control
+        // built outside a card.
+        internal static FrameworkElement OwningCard(DependencyObject element)
+        {
+            for (DependencyObject d = element; d != null; d = ParentOf(d))
+            {
+                var border = d as Border;
+                object marker;
+                if (border != null && CardRoots.TryGetValue(border, out marker)) return border;
+            }
+            return null;
+        }
+
+        private static readonly ConditionalWeakTable<Border, object> CardRoots = new ConditionalWeakTable<Border, object>();
+        private static readonly ConditionalWeakTable<Button, object> InfoButtons = new ConditionalWeakTable<Button, object>();
+
+        private static readonly ConditionalWeakTable<UIElement, List<ToggleButton>> Controllers =
+            new ConditionalWeakTable<UIElement, List<ToggleButton>>();
+
+        private static void RecordControllers(UIElement row, IEnumerable<ToggleButton> toggles)
+        {
+            if (row == null) return;
+            var list = Controllers.GetOrCreateValue(row);
+            foreach (var t in toggles)
+                if (!list.Contains(t)) list.Add(t);
+        }
+
+        // IsVisible is false for every element in a tree with no window, so the walk checks the
+        // Visibility of the element and each ancestor instead, which is what a collapsed expander
+        // sets and is the same answer inside a window.
+        private static bool IsUsableFocus(FrameworkElement el)
+        {
+            return el.IsEnabled && el.Focusable && IsShown(el);
+        }
+
+        private static bool IsShown(FrameworkElement el)
+        {
+            for (DependencyObject d = el; d != null; d = ParentOf(d))
+            {
+                var ui = d as UIElement;
+                if (ui != null && ui.Visibility != Visibility.Visible) return false;
+            }
+            return true;
+        }
+
+        // First usable control under root in tree order, skipping a title's info button unless it is
+        // the only choice: the button is a tab stop, but not what a search for the setting meant.
+        private static FrameworkElement FirstUsableDescendant(DependencyObject root)
+        {
+            Button infoFallback = null;
+            var found = FirstUsableDescendant(root, ref infoFallback);
+            return found ?? infoFallback;
+        }
+
+        private static FrameworkElement FirstUsableDescendant(DependencyObject root, ref Button infoFallback)
+        {
+            if (!(root is Visual)) return null;
+            int n = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < n; i++)
+            {
+                var child = VisualTreeHelper.GetChild(root, i);
+                var fe = child as FrameworkElement;
+                if (fe != null && IsUsableFocus(fe))
+                {
+                    object marker;
+                    var btn = fe as Button;
+                    if (btn == null || !InfoButtons.TryGetValue(btn, out marker)) return fe;
+                    if (infoFallback == null) infoFallback = btn;
+                }
+                var deeper = FirstUsableDescendant(child, ref infoFallback);
+                if (deeper != null) return deeper;
+            }
+            return null;
+        }
+
+        private static DependencyObject ParentOf(DependencyObject d)
+        {
+            var parent = d is Visual ? VisualTreeHelper.GetParent(d) : null;
+            return parent ?? LogicalTreeHelper.GetParent(d);
         }
 
         private static FrameworkElement Unwrap(FrameworkElement el) => el.Tag as FrameworkElement ?? el;
@@ -202,6 +358,7 @@ namespace PowerPane.UI.Settings
             };
 
             var button = Invokable(chrome, "About " + title, () => tip.IsOpen = !tip.IsOpen);
+            InfoButtons.Add(button, button);   // #319: a search hit prefers the card's real control over this
             button.Width = InfoButtonSize;
             button.Height = InfoButtonSize;
             button.HorizontalAlignment = HorizontalAlignment.Left;
@@ -615,6 +772,7 @@ namespace PowerPane.UI.Settings
         {
             var button = parentToggle?.Tag as ToggleButton ?? parentToggle as ToggleButton;
             if (button == null || rows == null) return;
+            foreach (var row in rows) RecordControllers(row, new[] { button });   // #319: search focuses this when the row is off
             Action sync = () =>
             {
                 bool on = button.IsChecked == true;
@@ -639,6 +797,7 @@ namespace PowerPane.UI.Settings
                 if (b != null) buttons.Add(b);
             }
             if (buttons.Count == 0) return;
+            foreach (var row in rows) RecordControllers(row, buttons);   // #319
             Action sync = () =>
             {
                 bool on = buttons.TrueForAll(b => b.IsChecked == true);
@@ -875,6 +1034,7 @@ namespace PowerPane.UI.Settings
                 Margin = new Thickness(0, 0, 0, 4),
                 Child = content,
             };
+            CardRoots.Add(border, border);   // #319: the boundary a search hit's focus fallback never crosses
             border.SetResourceReference(Border.BackgroundProperty, "CardBackgroundFillColorDefaultBrush");
             border.SetResourceReference(Border.BorderBrushProperty, "CardStrokeColorDefaultBrush");
             if (hoverable)

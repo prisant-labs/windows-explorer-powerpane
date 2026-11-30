@@ -4,6 +4,7 @@
 
 ### Fixed
 - Searching Settings for **Check for updates** now puts keyboard focus on that button, and pressing it with the keyboard keeps focus there. The button used to grey out while the About page's own update check ran, and a greyed-out button cannot hold focus, so focus fell back to the window. The button now stays available during a check, and a press while a check is running does nothing ([#317](https://github.com/prisant-labs/windows-explorer-powerpane/issues/317)).
+- Choosing a Settings search result whose control is greyed out or hidden inside a collapsed section now leaves keyboard focus somewhere useful. Before, the right page opened and focus went nowhere. The collapsed section now opens, and a greyed-out row such as the desktop dock's Display, Edge or Height sends focus to the switch that turns it on ([#319](https://github.com/prisant-labs/windows-explorer-powerpane/issues/319)).
 
 ## [4.5.0] - 2026-11-28
 
