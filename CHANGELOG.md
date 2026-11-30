@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- Searching Settings for **Check for updates** now puts keyboard focus on that button, and pressing it with the keyboard keeps focus there. The button used to grey out while the About page's own update check ran, and a greyed-out button cannot hold focus, so focus fell back to the window. The button now stays available during a check, and a press while a check is running does nothing ([#317](https://github.com/prisant-labs/windows-explorer-powerpane/issues/317)).
+
 ## [4.5.0] - 2026-11-28
 
 Pinned folders can now have keyboard shortcuts and can stay at the top of their tab, a profile can be duplicated, and a narrow Save As or Open dialog keeps its address bar when the pane attaches.
