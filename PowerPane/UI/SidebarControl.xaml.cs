@@ -83,12 +83,30 @@ namespace PowerPane.UI
                 ? Color.FromRgb(0x20, 0x20, 0x20)
                 : Color.FromRgb(0xF3, 0xF3, 0xF3));
 
-            AddHandler(ContextMenuOpeningEvent, new ContextMenuEventHandler((s, e) => SuppressAutoHide = true), true);
+            AddHandler(ContextMenuOpeningEvent, new ContextMenuEventHandler(OnAnyContextMenuOpening), true);
             AddHandler(ContextMenuClosingEvent, new ContextMenuEventHandler((s, e) => SuppressAutoHide = false), true);
 
             PreviewMouseWheel += OnWheel;
             Loaded += (s, e) => { Wire(); HookHWheel(); };
             Unloaded += (s, e) => { Unwire(); UnhookHWheel(); };
+        }
+
+        /// <summary>Lends this pane the keyboard while one of its menus is open, so Escape reaches the
+        /// menu inside Explorer (#321). A menu opened in code calls <see cref="MenuKeyboardBorrow.BeforeOpen"/>
+        /// itself, because it raises no ContextMenuOpening.</summary>
+        internal MenuKeyboardBorrow MenuKeyboard
+        {
+            get { return _menuKeyboard ?? (_menuKeyboard = new MenuKeyboardBorrow(this)); }
+        }
+        private MenuKeyboardBorrow _menuKeyboard;
+
+        // Handled events too, so the dock's hold is set whatever a row does with the event. This is the
+        // route's last stop, so Handled here is final: a handled opening shows no menu, and needs no
+        // keyboard.
+        private void OnAnyContextMenuOpening(object sender, ContextMenuEventArgs e)
+        {
+            SuppressAutoHide = true;
+            if (!e.Handled) MenuKeyboard.BeforeOpen(MenuKeyboardBorrow.MenuFor(e.OriginalSource as DependencyObject));
         }
 
         public void Attach(Action<string> navigate)
@@ -196,18 +214,26 @@ namespace PowerPane.UI
         /// </summary>
         internal bool FocusHostWindow()
         {
+            var src = PresentationSource.FromVisual(this) as HwndSource;
+            if (src == null || src.Handle == IntPtr.Zero) return false;
+            if (_menuKeyboard != null) _menuKeyboard.Forget();
+            return GiveKeyboardTo(src.Handle);
+        }
+
+        /// <summary>Move the keyboard to <paramref name="hwnd"/>, borrowing the foreground window's input
+        /// queue for the length of the call, as <see cref="FocusHostWindow"/> does. A menu gives Explorer's
+        /// own focused control back this way when it closes (#321).</summary>
+        internal static bool GiveKeyboardTo(IntPtr hwnd)
+        {
             try
             {
-                var src = PresentationSource.FromVisual(this) as HwndSource;
-                if (src == null || src.Handle == IntPtr.Zero) return false;
-
                 IntPtr fg = NM.GetForegroundWindow();
                 uint pid;
                 uint theirs = fg == IntPtr.Zero ? 0 : NM.GetWindowThreadProcessId(fg, out pid);
                 uint ours = NM.GetCurrentThreadId();
 
                 bool attached = theirs != 0 && theirs != ours && NM.AttachThreadInput(ours, theirs, true);
-                try { NM.SetFocus(src.Handle); }
+                try { NM.SetFocus(hwnd); }
                 finally { if (attached) NM.AttachThreadInput(ours, theirs, false); }
                 return true;
             }
@@ -674,8 +700,12 @@ namespace PowerPane.UI
             _hwheelSrc = null;
         }
 
+        private const int WM_SETFOCUS = 0x0007;
+
         private IntPtr HWheelProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
+            // The same hook hears the host hand the pane the keyboard after a prompt from a menu (#321).
+            if (msg == WM_SETFOCUS && _menuKeyboard != null) _menuKeyboard.OnPaneFocused();
             if (msg != WM_MOUSEHWHEEL) return IntPtr.Zero;
             // Positive means the wheel went right, and Windows has already applied whatever scrolling
             // direction the person set, so following the sign as given is what makes a swipe land the

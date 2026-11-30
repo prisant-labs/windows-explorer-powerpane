@@ -134,6 +134,14 @@ namespace PowerPane.Interop
         public static extern IntPtr GetParent(IntPtr hWnd);
 
         [DllImport("user32.dll")]
+        public static extern bool IsChild(IntPtr hWndParent, IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetAncestor(IntPtr hWnd, uint gaFlags);
+
+        public const uint GA_ROOT = 2;
+
+        [DllImport("user32.dll")]
         public static extern IntPtr GetForegroundWindow();
 
         // The window active on the calling thread's own message queue. WinForms' CommonDialog uses this

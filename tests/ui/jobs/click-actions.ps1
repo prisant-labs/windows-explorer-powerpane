@@ -151,6 +151,13 @@ $newProcs = @(Get-Process | Where-Object { $procsBefore -notcontains $_.Id } | F
 Note ("ctrl + click on a file (Same as left click, so Open) started: {0}" -f ($newProcs -join ', '))
 Check 'ctrl + click on a file does not navigate the window' ((Get-Location) -eq 'C:\Demo\Projects\Cascade') (Get-Location)
 Save-Screen 'c269-01b-file-open'
+# Close what that click opened. On the runner's small screen Notepad cascades over the pane, and
+# when its left edge lands left of the row names the next clicks hit Notepad instead of the pane:
+# runs 46415743995 and 46421795470 failed that way, and run 46421633541, with Notepad further
+# right, passed. OpenWith is the Sandbox's "Select an app" dialog.
+Get-Process | Where-Object { $procsBefore -notcontains $_.Id -and $_.ProcessName -in 'notepad', 'OpenWith' } |
+    Stop-Process -Force -ErrorAction SilentlyContinue
+Start-Sleep -Seconds 1
 
 # ---- 2b. a release over a row whose press began elsewhere does nothing (Codex review finding 1)
 Reset-Explorer

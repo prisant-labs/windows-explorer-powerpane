@@ -98,6 +98,9 @@ namespace PowerPane.UI
             };
             menu.PlacementTarget = plus;
             menu.Placement = PlacementMode.Bottom;
+            // The same keyboard loan as a right-click menu, so Escape closes this one too (#321).
+            var pane = SidebarControl.Owning(plus);
+            if (pane != null) pane.MenuKeyboard.BeforeOpen(menu);
             menu.IsOpen = true;
             if (onOpenChanged != null) onOpenChanged(true);
         }

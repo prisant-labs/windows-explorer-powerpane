@@ -255,8 +255,9 @@ function Send-ExplorerKeys([string]$Keys) {
     [System.Windows.Forms.SendKeys]::SendWait($Keys); Start-Sleep -Milliseconds 800
 }
 
-# Close an open PowerPane menu. Escape does not reach it, because the menu belongs to PowerPane's
-# thread while Explorer has the keyboard, so click the empty title-bar strip instead.
+# Close an open PowerPane menu with a click on the empty title-bar strip. Since #321 an inside pane's
+# menu takes the keyboard and closes on Escape, but a click also closes a menu that never got it, and
+# it sends no key that a host window could take as Cancel.
 function Close-Menu {
     $h = Get-ExplorerWindow
     if ($h -eq [IntPtr]::Zero) { return }
