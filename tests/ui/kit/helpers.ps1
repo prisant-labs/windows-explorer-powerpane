@@ -4,7 +4,7 @@
 # guard.ps1 throws anywhere else, so a job started on a developer's desktop stops here.
 . (Join-Path $PSScriptRoot 'guard.ps1')
 
-Add-Type -AssemblyName System.Drawing, System.Windows.Forms, UIAutomationClient, UIAutomationTypes
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms, WindowsBase, UIAutomationClient, UIAutomationTypes
 if (-not ('QpIn' -as [type])) {
     Add-Type -TypeDefinition @"
 using System;
@@ -79,28 +79,44 @@ function Find-Element([string]$Name, [int]$TimeoutSec = 5) {
     return $null
 }
 
-# True when UI Automation gives an element no on-screen rectangle. WPF clips an element's rectangle
-# to the scroll viewer around it, so a row scrolled fully out of the pane's view has an empty one.
-function Test-NoRect($El) { $r = $El.Current.BoundingRectangle; $r.IsEmpty -or $r.Width -le 0 -or $r.Height -le 0 }
+# True when a click at the centre of the element would reach it: the rectangle is not empty, and
+# UI Automation's hit test at that point finds the element or one of its descendants. A pane row
+# scrolled below the pane's view keeps a full rectangle in WPF, so the rectangle alone cannot say.
+function Test-Clickable($El) {
+    $r = $El.Current.BoundingRectangle
+    if ($r.IsEmpty -or $r.Width -le 0 -or $r.Height -le 0) { return $false }
+    try { $hit = [System.Windows.Automation.AutomationElement]::FromPoint((New-Object System.Windows.Point ($r.X + $r.Width / 2), ($r.Y + $r.Height / 2))) } catch { return $false }
+    $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+    for ($i = 0; $hit -and $i -lt 12; $i++) {
+        if ([System.Windows.Automation.Automation]::Compare($hit, $El)) { return $true }
+        $hit = $walker.GetParent($hit)
+    }
+    return $false
+}
 
-# Scroll an element into view with the mouse wheel over its nearest ancestor that has a rectangle.
-# On a short screen, such as the runner's 1024x768, the pane's lower sections start out of view,
-# and a click at the centre of an empty rectangle lands nowhere. An element that already has a
-# rectangle returns at once, so on a tall screen nothing changes. Tries down first, then up.
+# Scroll an element into view through the scroll pattern of its nearest scrollable ancestor. On a
+# short screen, such as the runner's 1024x768, the pane's lower sections start below the pane's
+# view, and a click at such a row's centre lands on whatever covers that point (run 46366557189).
+# A clickable element returns at once, so on a tall screen nothing changes. With no scrollable
+# ancestor it does nothing and returns $false.
 function Show-Element($El) {
-    if (-not (Test-NoRect $El)) { return $true }
+    if (Test-Clickable $El) { return $true }
     $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
     $scroller = $walker.GetParent($El)
-    while ($scroller -and (Test-NoRect $scroller)) { $scroller = $walker.GetParent($scroller) }
+    while ($scroller -and -not [bool]$scroller.GetCurrentPropertyValue([System.Windows.Automation.AutomationElement]::IsScrollPatternAvailableProperty)) {
+        $scroller = $walker.GetParent($scroller)
+    }
     if (-not $scroller) { return $false }
-    $r = $scroller.Current.BoundingRectangle
-    [void][QpIn]::SetCursorPos([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2))
-    Start-Sleep -Milliseconds 150
-    foreach ($delta in @([uint32]4294967176, [uint32]120)) {   # -120 (down) as a DWORD, then +120 (up)
-        for ($i = 0; $i -lt 15; $i++) {
-            [QpIn]::mouse_event(0x0800, 0, 0, $delta, [UIntPtr]::Zero)
-            Start-Sleep -Milliseconds 150
-            if (-not (Test-NoRect $El)) { Start-Sleep -Milliseconds 200; return $true }
+    $scroll = $scroller.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
+    if (-not $scroll.Current.VerticallyScrollable) { return $false }
+    $er = $El.Current.BoundingRectangle; $sr = $scroller.Current.BoundingRectangle
+    $amounts = @([System.Windows.Automation.ScrollAmount]::SmallIncrement, [System.Windows.Automation.ScrollAmount]::SmallDecrement)
+    if (-not $er.IsEmpty -and $er.Y -lt $sr.Y) { [array]::Reverse($amounts) }
+    foreach ($amount in $amounts) {
+        for ($i = 0; $i -lt 40; $i++) {
+            try { $scroll.ScrollVertical($amount) } catch { break }
+            Start-Sleep -Milliseconds 100
+            if (Test-Clickable $El) { Start-Sleep -Milliseconds 200; return $true }
         }
     }
     return $false

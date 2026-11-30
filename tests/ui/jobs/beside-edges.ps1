@@ -142,6 +142,18 @@ $cabRect = Fit-Rect 700 250 1300 800
 $dlgRect = Fit-Rect 700 200 1000 700
 "screen work area $($wa.Width)x$($wa.Height); explorer rect $($cabRect -join ','); dialog rect $($dlgRect -join ',')"
 
+# The cases need Windows to resize the window while the mouse moves. With "Show window contents
+# while dragging" off, as on the runner, Windows drags an outline and changes the window only at the
+# release, so the pane never needs to hide and every sample reads flush (run 46366557189). Turn it
+# on for this job, and put it back at the end.
+Add-Type -Namespace QpSpi -Name Native -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint action, uint param, ref bool value, uint ini);
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint action, uint param, System.IntPtr value, uint ini);
+'@
+$dragFull = $false; [void][QpSpi.Native]::SystemParametersInfo(0x0026, 0, [ref]$dragFull, 0)   # SPI_GETDRAGFULLWINDOWS
+"show window contents while dragging: $dragFull"
+if (-not $dragFull) { [void][QpSpi.Native]::SystemParametersInfo(0x0025, 1, [IntPtr]::Zero, 2); 'turned it on for this job' }   # SPI_SETDRAGFULLWINDOWS, SPIF_SENDCHANGE
+
 # Explorer window, beside mode.
 Stop-PowerPane
 Set-Mode 'beside'
@@ -174,3 +186,4 @@ if ($dpane -eq [IntPtr]::Zero) {
 "dialog pane hwnd: $dpane owner-match=$(Find-PaneFor $dlg)"
 Test-Edges 'dialog' $dlg $dpane $resetDlg
 Send-DialogKeys '{ESC}'
+if (-not $dragFull) { [void][QpSpi.Native]::SystemParametersInfo(0x0025, 0, [IntPtr]::Zero, 2) }
