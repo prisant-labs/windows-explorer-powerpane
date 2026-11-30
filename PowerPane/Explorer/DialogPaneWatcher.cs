@@ -401,6 +401,8 @@ namespace PowerPane.Explorer
             bool attached = theirs != ours && NM.AttachThreadInput(ours, theirs, true);
             try
             {
+                // On purpose, so a menu's pending hand-back must not take the keyboard away again (#321).
+                if (sidebar != null) sidebar.MenuKeyboard.Forget();
                 NM.SetFocus(paneHandle);
                 if (sidebar != null) sidebar.FocusSearch();
             }

@@ -216,7 +216,7 @@ namespace PowerPane.UI
         {
             var src = PresentationSource.FromVisual(this) as HwndSource;
             if (src == null || src.Handle == IntPtr.Zero) return false;
-            if (_menuKeyboard != null) _menuKeyboard.ForgetReturn();
+            if (_menuKeyboard != null) _menuKeyboard.Forget();
             return GiveKeyboardTo(src.Handle);
         }
 

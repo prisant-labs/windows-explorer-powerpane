@@ -18,6 +18,10 @@ namespace PowerPane.UI
         Leave,
         /// <summary>Give focus back to the host's window that had it before the menu opened.</summary>
         GiveBack,
+        /// <summary>The pane still has focus, but the window that had it before is gone or was never
+        /// known. Give focus to the host's top-level window, so Explorer or the dialog picks a control
+        /// itself and the keyboard does not stay stuck in the pane.</summary>
+        GiveToHost,
         /// <summary>Focus is in another top-level window, such as a Rename prompt. Give it back the next
         /// time the host hands the pane the keyboard on its own.</summary>
         GiveBackOnReturn
@@ -48,7 +52,9 @@ namespace PowerPane.UI
     /// A prompt opened from the menu takes the keyboard on purpose, and the host remembers the pane as
     /// its focused window while the prompt is up, so when the prompt closes the host hands the pane the
     /// keyboard again. That return arrives as WM_SETFOCUS on the pane, and the loan gives the keyboard
-    /// back then instead.
+    /// back then instead. That hand-back is used once, and anything that gives the pane the keyboard on
+    /// purpose, such as the search box or the jump-to-pane key, cancels it through <see cref="Forget"/>,
+    /// even after the hand-back was posted.
     /// </remarks>
     internal sealed class MenuKeyboardBorrow
     {
@@ -78,13 +84,35 @@ namespace PowerPane.UI
         /// Only while the pane still has the keyboard: a click into another of the host's controls took
         /// it on purpose. When another top-level window has it, such as a prompt the menu opened, wait
         /// for the host to hand the pane the keyboard again when that window closes.</summary>
-        internal static MenuKeyboardReturn AfterMenus(IntPtr saved, bool savedStillExists, bool focusInPane, bool focusInHostWindow)
+        /// <param name="savedUsable">The saved window is known, still exists, and still belongs to the
+        /// pane's own top-level window.</param>
+        internal static MenuKeyboardReturn AfterMenus(bool savedUsable, bool focusInPane, bool focusInHostWindow)
         {
-            if (saved == IntPtr.Zero || !savedStillExists) return MenuKeyboardReturn.Leave;
-            if (focusInPane) return MenuKeyboardReturn.GiveBack;
+            if (focusInPane) return savedUsable ? MenuKeyboardReturn.GiveBack : MenuKeyboardReturn.GiveToHost;
             if (focusInHostWindow) return MenuKeyboardReturn.Leave;
-            return MenuKeyboardReturn.GiveBackOnReturn;
+            return savedUsable ? MenuKeyboardReturn.GiveBackOnReturn : MenuKeyboardReturn.Leave;
         }
+
+        /// <summary>Whether a loan ends when the pending menus are counted: it was taken, and none of the
+        /// menus it was taken for is still open.</summary>
+        internal static bool LoanEnds(bool borrowed, int menusStillOpen)
+        {
+            return borrowed && menusStillOpen == 0;
+        }
+
+        /// <summary>Whether a posted hand-back after a prompt still runs. Only if it is still the one
+        /// pending, which <see cref="Forget"/> clears, so the search box or the jump-to-pane key keeps
+        /// the keyboard it just gave the pane; only with no new loan, while the pane has the keyboard,
+        /// and to a window that is still usable.</summary>
+        internal static bool HandBackRuns(IntPtr pending, IntPtr target, bool borrowed, bool focusInPane, bool targetUsable)
+        {
+            return target != IntPtr.Zero && pending == target && !borrowed && focusInPane && targetUsable;
+        }
+
+        /// <summary>The window a prompt's close will hand the keyboard back to, or zero.</summary>
+        internal IntPtr PendingReturn { get { return _onReturn; } }
+
+        internal void ExpectReturn(IntPtr saved) { _onReturn = saved; }
 
         /// <summary>The menu WPF will open for a right-click on <paramref name="source"/>: that of the
         /// first element up the tree with an enabled menu, which is how WPF picks its target as
@@ -121,8 +149,9 @@ namespace PowerPane.UI
                 if (!_borrowed)
                 {
                     _onReturn = IntPtr.Zero;
-                    if (!_pane.FocusHostWindow()) return;
-                    _saved = focus;
+                    // Not FocusHostWindow, which ends any loan: this is the loan.
+                    if (!SidebarControl.GiveKeyboardTo(pane)) return;
+                    _saved = InRoot(pane, focus) ? focus : IntPtr.Zero;
                     _borrowed = true;
                 }
                 _menus.Add(menu);
@@ -132,9 +161,16 @@ namespace PowerPane.UI
             catch (Exception ex) { Log.Error("lend the pane the keyboard for a menu", ex); }
         }
 
-        /// <summary>The pane is taking the keyboard on purpose, for its search box: nothing to give back
-        /// when the host next hands it over.</summary>
-        internal void ForgetReturn() { _onReturn = IntPtr.Zero; }
+        /// <summary>The pane is taking the keyboard on purpose, for its search box or the jump-to-pane
+        /// key: end the loan and any pending hand-back, so neither gives the keyboard away afterwards.</summary>
+        internal void Forget()
+        {
+            _onReturn = IntPtr.Zero;
+            _saved = IntPtr.Zero;
+            _borrowed = false;
+            foreach (var m in _menus) m.Closed -= OnMenuClosed;
+            _menus.Clear();
+        }
 
         /// <summary>The pane's window received WM_SETFOCUS. When a prompt opened from a menu has closed
         /// and the host handed the keyboard to the pane, pass it on to the window that had it before
@@ -143,14 +179,16 @@ namespace PowerPane.UI
         {
             if (_onReturn == IntPtr.Zero || _borrowed) return;
             IntPtr target = _onReturn;
-            _onReturn = IntPtr.Zero;
+            // Left pending until the posted call runs, so a Forget in between cancels it.
             _pane.Dispatcher.BeginInvoke(new Action(() =>
             {
                 try
                 {
                     IntPtr pane = PaneHandle();
-                    if (pane != IntPtr.Zero && !_borrowed && InPane(pane, HostFocus(pane)) && NM.IsWindow(target))
-                        SidebarControl.GiveKeyboardTo(target);
+                    bool runs = pane != IntPtr.Zero && HandBackRuns(_onReturn, target, _borrowed,
+                        InPane(pane, HostFocus(pane)), NM.IsWindow(target) && InRoot(pane, target));
+                    if (_onReturn == target) _onReturn = IntPtr.Zero;
+                    if (runs) SidebarControl.GiveKeyboardTo(target);
                 }
                 catch (Exception ex) { Log.Error("give the keyboard back after a prompt", ex); }
             }), DispatcherPriority.Input);
@@ -181,7 +219,7 @@ namespace PowerPane.UI
                 _menus[i].Closed -= OnMenuClosed;   // cancelled, or no menu for that spot
                 _menus.RemoveAt(i);
             }
-            if (_menus.Count > 0 || !_borrowed) return;
+            if (!LoanEnds(_borrowed, _menus.Count)) return;
 
             IntPtr saved = _saved;
             _saved = IntPtr.Zero;
@@ -191,11 +229,12 @@ namespace PowerPane.UI
                 IntPtr pane = PaneHandle();
                 if (pane == IntPtr.Zero) return;
                 IntPtr focus = HostFocus(pane);
-                bool inHost = focus != IntPtr.Zero && NM.GetAncestor(focus, NM.GA_ROOT) == NM.GetAncestor(pane, NM.GA_ROOT);
-                switch (AfterMenus(saved, NM.IsWindow(saved), InPane(pane, focus), inHost))
+                bool savedUsable = saved != IntPtr.Zero && NM.IsWindow(saved) && InRoot(pane, saved);
+                switch (AfterMenus(savedUsable, InPane(pane, focus), InRoot(pane, focus)))
                 {
                     case MenuKeyboardReturn.GiveBack: SidebarControl.GiveKeyboardTo(saved); break;
-                    case MenuKeyboardReturn.GiveBackOnReturn: _onReturn = saved; break;
+                    case MenuKeyboardReturn.GiveToHost: SidebarControl.GiveKeyboardTo(NM.GetAncestor(pane, NM.GA_ROOT)); break;
+                    case MenuKeyboardReturn.GiveBackOnReturn: ExpectReturn(saved); break;
                 }
             }
             catch (Exception ex) { Log.Error("give the keyboard back after a menu", ex); }
@@ -210,6 +249,14 @@ namespace PowerPane.UI
         private static bool InPane(IntPtr pane, IntPtr focus)
         {
             return focus != IntPtr.Zero && (focus == pane || NM.IsChild(pane, focus));
+        }
+
+        // Inside the pane's own top-level window: Explorer's window or the dialog, never another one.
+        private static bool InRoot(IntPtr pane, IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero) return false;
+            IntPtr root = NM.GetAncestor(pane, NM.GA_ROOT);
+            return root != IntPtr.Zero && (hwnd == root || NM.IsChild(root, hwnd));
         }
 
         // The focused window on the host's own GUI thread. The pane's thread shares that input queue in
