@@ -204,12 +204,12 @@ AC-24's budget has an open question: it does not say whether it means the first 
 | Job | Sandbox (`suite.txt`) | Runner (`ci.txt`) |
 |---|---|---|
 | dialog-matrix, dialog-creep, select-folder, dialog-resize, dialog-narrow-311, tabs, pin-to-top, pin-hotkeys, duplicate-profile, profile-row, click-actions, theme-regress | Yes | Yes, all passed in the first run |
-| settings | Yes | No, not yet diagnosed. In the first run, a search for "version" did not land on the About page with Check for updates focused. |
-| pin-menus | Yes | No, not yet diagnosed. In the first run, a menu reopened after Escape was not found, the file pin's menu lacked its file commands, the Quick actions submenu step hit a script error, and Copy path left the clipboard unchanged. |
-| quick-actions | Yes | No, not yet diagnosed. In the first run, the row for a missing program did not say that the program is missing. |
-| beside-edges | Yes | No, not yet diagnosed. In the first run, the pane stayed flush during every edge drag instead of hiding, and two drags left the Explorer window at about -32700, where Windows puts a minimized window. |
+| settings | Yes | No, until [#317 (Check for updates loses focus)](https://github.com/prisant-labs/windows-explorer-powerpane/issues/317) is fixed. In the first run, a search for "version" landed on the About page with focus on the window. The cause is in PowerPane: the page's own update check disables Check for updates until it returns, and a disabled button cannot take focus. The Sandbox has no network, so its check fails at once and hides the bug. |
+| pin-menus | Yes | Yes, since the small-screen fix. In the first run, the job closed a menu with a click at (1400, 900), which is off a 1024x768 screen. Windows moved the click into the corner, onto the taskbar's Show desktop button, and every later step met a minimized Explorer. The job now clicks inside the screen's work area. |
+| quick-actions | Yes | Yes, since the small-screen fix. In the first run, the Missing demo row was below the pane's visible area on the short screen. UI Automation gives a fully scrolled-out row an empty rectangle, so the click landed nowhere. `Invoke-ClickName` now scrolls such an element into view with the mouse wheel first. |
+| beside-edges | Yes | Yes, since the small-screen fix. In the first run, the job placed the window at a fixed 1300x800 rectangle that ran off the screen, so the edge presses missed the window, and the bottom-edge and corner presses hit Show desktop. The job now fits the rectangle to the screen when the fixed one does not fit, and keeps the fixed one in the Sandbox. |
 
-A job stays out of `ci.txt` when it fails on the runner and passes in the Sandbox on the same build, and its row here then says what failed. When the cause is found, the row says whether the runner or PowerPane caused it. A job comes back into `ci.txt` after it passes on the runner.
+A job stays out of `ci.txt` when it fails on the runner and passes in the Sandbox on the same build, and its row here then says what failed. When the cause is found, the row says whether the runner or PowerPane caused it. A job comes back into `ci.txt` after it passes on the runner. Three of the first four failures came from the runner's small screen, not from PowerPane, so a job that uses fixed screen positions should take them from `[System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea`. The fourth was a PowerPane bug that only a machine with a network shows.
 
 ## Adding a job
 

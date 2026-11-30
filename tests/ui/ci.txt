@@ -10,17 +10,20 @@
 # reason the runner causes, such as the small screen, stays out and is listed in TECHNICAL.md under
 # "Where each check runs". The first runs are recorded there too.
 #
-# Out until diagnosed, after the first run (46342889092) on 2026-11-29: settings, pin-menus,
-# quick-actions and beside-edges. Each passes in the Sandbox on the same build.
+# Out until fixed: settings, which found a PowerPane bug that an offline Sandbox hides (#317).
+# TECHNICAL.md says why each job that left this list after the first run is out or back.
 dialog-matrix     | jobs\dialog-matrix.ps1      | 420 | DRIFT|DIALOG CLOSED|stayed at '[^']|no dialog | ^(same|beside|off)\s.*same \(
 dialog-creep      | jobs\dialog-creep.ps1       | 120
 select-folder     | jobs\select-folder.ps1      | 300
 dialog-resize     | jobs\dialog-resize.ps1      | 300
 dialog-narrow-311 | jobs\dialog-narrow-311.ps1  | 150
 tabs              | jobs\tabs.ps1               | 150
+pin-menus         | jobs\pin-menus.ps1          | 300
 pin-to-top        | jobs\pin-to-top.ps1         | 600
 pin-hotkeys       | jobs\pin-hotkeys.ps1        | 600
 duplicate-profile | jobs\duplicate-profile.ps1  | 600
 profile-row       | jobs\profile-row.ps1        | 400
 click-actions     | jobs\click-actions.ps1      | 600
+quick-actions     | jobs\quick-actions.ps1      | 450
 theme-regress     | jobs\theme-regress.ps1      | 240
+beside-edges      | jobs\beside-edges.ps1       | 400
