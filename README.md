@@ -505,7 +505,7 @@ PowerPane/
 1. Fork the repository
 2. Create a feature branch (`git checkout -b feature/amazing-feature`)
 3. Make your changes (keep to documented Win32 and the existing C# 7.3 / .NET Framework 4.8 target)
-4. Build and test on Windows 10 or 11
+4. Build and test on Windows 10 or 11. A change to how the pane attaches, a pane section or the Settings window should also pass the UI suite in Windows Sandbox, which [tests/ui/README.md](tests/ui/README.md) explains
 5. Commit your changes (`git commit -m 'Add amazing feature'`)
 6. Push to the branch (`git push origin feature/amazing-feature`)
 7. Open a Pull Request
