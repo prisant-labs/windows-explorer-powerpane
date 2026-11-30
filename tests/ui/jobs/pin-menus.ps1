@@ -1,24 +1,74 @@
 ﻿# Checks the paths perf-pin-menus.ps1 does not: a file pin's menu, running an action from the Quick
 # actions submenu, a pin menu inside a file dialog, moving straight from one row's open menu to
 # another row's, closing with Escape and reopening, and the keyboard menu key on a focused row.
+# Since #321 an inside pane borrows the keyboard while its menu is open, so Escape is a check here, not
+# a note: one Escape closes the menu, the host's focus goes back to the window that had it before the
+# right-click, Rename still takes typing, and a Save As dialog survives the Escape that closes its
+# pane's menu. Escape is sent once, because a second one would cancel the dialog.
 #   pwsh -File tests\ui\sandbox\job.ps1 -Name pinmenucheck -File tests\ui\jobs\pin-menus.ps1 -TimeoutSec 300
 . C:\PowerPaneKit\helpers.ps1
 
-function Check([string]$What, [bool]$Ok) { '{0}  {1}' -f ($(if ($Ok) { 'PASS' } else { 'FAIL' })), $What }
-# Reports whether Escape closed the menu, then makes sure it is closed, so one step cannot leak into the next.
-function Esc {
-    [System.Windows.Forms.SendKeys]::SendWait('{ESC}{ESC}'); Start-Sleep -Milliseconds 500
-    if (Find-Element 'Move down' 1) {
-        'NOTE  Escape left the menu open; closing it with a click on the empty file list'
+function Check([string]$What, [bool]$Ok, [string]$Detail) {
+    $state = 'FAIL'; if ($Ok) { $state = 'PASS' }
+    if ($Detail) { '{0}  {1}  ({2})' -f $state, $What, $Detail } else { '{0}  {1}' -f $state, $What }
+}
+
+# The focused window on a host window's own GUI thread, which is where a key goes.
+if (-not ('PmFocus' -as [type])) {
+    Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class PmFocus {
+    [StructLayout(LayoutKind.Sequential)] struct RECT { public int L, T, R, B; }
+    [StructLayout(LayoutKind.Sequential)] struct GUITHREADINFO {
+        public int cbSize; public int flags;
+        public IntPtr hwndActive, hwndFocus, hwndCapture, hwndMenuOwner, hwndMoveSize, hwndCaret;
+        public RECT rcCaret;
+    }
+    [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint tid, ref GUITHREADINFO gi);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    public static IntPtr Of(IntPtr host) {
+        if (host == IntPtr.Zero) return IntPtr.Zero;
+        uint pid; uint tid = GetWindowThreadProcessId(host, out pid);
+        var g = new GUITHREADINFO(); g.cbSize = Marshal.SizeOf(typeof(GUITHREADINFO));
+        return GetGUIThreadInfo(tid, ref g) ? g.hwndFocus : IntPtr.Zero;
+    }
+}
+"@
+}
+function Describe([IntPtr]$h) { if ($h -eq [IntPtr]::Zero) { '(none)' } else { "0x{0:X} {1}" -f $h.ToInt64(), [QpIn]::Cls($h) } }
+
+# The window that should get the keyboard back when the menu closes: the host's focus just before the
+# right-click. Explorer replaces its file list window when it opens another folder, so read it each time.
+$script:HostWin = [IntPtr]::Zero
+$script:FocusBefore = [IntPtr]::Zero
+# A right-click while another row's menu is open keeps the first menu's loan, so the pane's own window
+# is never the one to go back to.
+function Note-Focus {
+    $f = [PmFocus]::Of($script:HostWin)
+    if (-not ([QpIn]::Cls($f)).StartsWith("HwndWrapper[$QpApp.exe;")) { $script:FocusBefore = $f }
+}
+
+# Sends one Escape and checks that it closed the menu and gave the host its focus back. A menu still
+# open after that is closed with a click, so one step cannot leak into the next.
+function Esc([string]$Where) {
+    if (-not (Find-Element 'Move down' 1)) { "NOTE  no menu open before Escape ($Where)"; return }
+    [System.Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep -Milliseconds 800
+    $open = [bool](Find-Element 'Move down' 1)
+    Check "one Escape closes the menu ($Where)" (-not $open)
+    $now = [PmFocus]::Of($script:HostWin)
+    Check "  the host's focus goes back to where it was ($Where)" ($now -eq $script:FocusBefore) "before $(Describe $script:FocusBefore), after $(Describe $now)"
+    if ($open) {
+        'NOTE  closing the menu with a click on the empty file list'
         # (1400, 900) is empty file list on the Sandbox's large screen. On a smaller screen, such as
         # the runner's 1024x768, it is off the screen, and Windows moves the click into the corner,
         # onto the taskbar's Show desktop button, which minimized every window (run 46342889092).
         $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
         Invoke-Click ([Math]::Min(1400, $wa.Right - 200)) ([Math]::Min(900, $wa.Bottom - 120))
         Start-Sleep -Milliseconds 600
-    } else { 'NOTE  Escape closed the menu' }
+    }
 }
-function Right-Click([string]$Name) { $ok = Invoke-ClickName $Name -Right; Start-Sleep -Milliseconds 700; $ok }
+function Right-Click([string]$Name) { Note-Focus; $ok = Invoke-ClickName $Name -Right; Start-Sleep -Milliseconds 700; $ok }
 function Has([string]$Name) { [bool](Find-Element $Name 3) }
 
 $Exe = 'C:\PowerPane\PowerPane.exe'
@@ -39,6 +89,7 @@ Start-Process $Exe
 Start-Sleep -Seconds 8
 Set-ExplorerMaximized
 Start-Sleep -Seconds 2
+$script:HostWin = Get-ExplorerWindow
 
 # The file list shows Apollo too, so use pins whose names appear only in the pane.
 '== folder pin, then straight to another row while its menu is open =='
@@ -47,30 +98,33 @@ Check '  it has Open in new window' (Has 'Open in new window')
 Save-Screen 'pinmenucheck-folder'
 $t = Find-Element 'Templates' 3
 $r = $t.Current.BoundingRectangle
+Note-Focus
 Invoke-Click ([int]($r.X + $r.Width / 2)) ([int]($r.Y + $r.Height / 2)) -Right
 Start-Sleep -Milliseconds 900
 $open = Has 'Open in new window'
 if (-not $open) {
-    # Windows may spend the first right-click closing the old menu. That matches a plain menu.
+    # Windows may spend the first right-click closing the old menu. That matches a plain menu. The
+    # old menu can also open over Templates, so that right-click can choose its Open entry instead.
     'first right-click only closed the old menu; right-clicking again'
+    Note-Focus
     Invoke-Click ([int]($r.X + $r.Width / 2)) ([int]($r.Y + $r.Height / 2)) -Right
     Start-Sleep -Milliseconds 900
     $open = Has 'Open in new window'
 }
 Check 'another row opens its own menu after one was open' $open
-Esc
+Esc 'second row'
 
 '== Escape, then reopen the same row =='
 Check 'reopen after Escape' (Right-Click 'Manuals')
 Check '  the menu is there again' (Has 'Move down')
-Esc
+Esc 'reopened'
 
 '== file pin =='
 Check 'right-click a file pin' (Right-Click 'notes.txt')
 Check '  it has Open file' (Has 'Open file')
 Check '  it has Open containing folder' (Has 'Open containing folder')
 Save-Screen 'pinmenucheck-file'
-Esc
+Esc 'file pin'
 
 '== an action from the Quick actions submenu =='
 Set-Clipboard -Value 'before'
@@ -83,7 +137,7 @@ Start-Sleep -Seconds 2
 $clip = Get-Clipboard
 "clipboard: $clip"
 Check '  the clipboard holds the pin path in quotes' ($clip -eq '"C:\Demo\Reference\Manuals"')
-Esc
+Esc 'after a submenu action'
 
 '== a plain menu command =='
 Set-Clipboard -Value 'before'
@@ -94,17 +148,40 @@ if ($items) { $b = $items.Current.BoundingRectangle; Invoke-Click ([int]($b.X + 
 Start-Sleep -Seconds 1
 "clipboard: $(Get-Clipboard)"
 Check '  Copy path worked' ((Get-Clipboard) -eq 'C:\Demo\Reference\Manuals')
-Esc
+$now = [PmFocus]::Of($script:HostWin)
+Check '  the host has its focus back after the command' ($now -eq $script:FocusBefore) "before $(Describe $script:FocusBefore), after $(Describe $now)"
+Esc 'after a command'
+
+'== Rename takes typing =='
+Check 'right-click a folder pin' (Right-Click 'Manuals')
+Check '  click Rename' (Invoke-ClickName 'Rename')
+Start-Sleep -Seconds 1
+[System.Windows.Forms.SendKeys]::SendWait('^a'); Start-Sleep -Milliseconds 200
+[System.Windows.Forms.SendKeys]::SendWait('Manuals renamed{ENTER}'); Start-Sleep -Seconds 2
+Check '  typing a new name renames the pin' (Has 'Manuals renamed')
+Start-Sleep -Milliseconds 600
+$now = [PmFocus]::Of($script:HostWin)
+Check '  the host has its focus back after the prompt' ($now -eq $script:FocusBefore) "before $(Describe $script:FocusBefore), after $(Describe $now)"
+if (Find-Element 'Manuals renamed' 1) {
+    [void](Invoke-ClickName 'Manuals renamed' -Right); Start-Sleep -Milliseconds 900
+    [void](Invoke-ClickName 'Rename'); Start-Sleep -Seconds 1
+    [System.Windows.Forms.SendKeys]::SendWait('^a'); Start-Sleep -Milliseconds 200
+    [System.Windows.Forms.SendKeys]::SendWait('Manuals{ENTER}'); Start-Sleep -Seconds 2
+    Check '  renamed back' (Has 'Manuals')
+}
 
 '== a file dialog =='
 Open-SaveDialog
 Start-Sleep -Seconds 4
+$dialog = [QpIn]::FindVisibleByClass('#32770')
+$script:HostWin = $dialog
 $dialogPin = Right-Click 'Borealis'
 Check 'right-click a pin in the dialog pane' $dialogPin
 Check '  it has Move down' (Has 'Move down')
 Save-Screen 'pinmenucheck-dialog'
-Esc
-[System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+Esc 'Save As dialog'
+Check '  the Save As dialog is still open after that Escape' ($dialog -ne [IntPtr]::Zero -and [QpIn]::IsWindowVisible($dialog))
+Send-DialogKeys '{ESC}'
 Start-Sleep -Seconds 1
 Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 
