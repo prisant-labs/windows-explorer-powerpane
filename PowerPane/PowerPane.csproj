@@ -144,6 +144,8 @@
     <Compile Include="UI\RowClick.cs" />
     <Compile Include="UI\SshSection.cs" />
     <Compile Include="UI\DropLineAdorner.cs" />
+    <Compile Include="UI\DropHintDrawing.cs" />
+    <Compile Include="UI\DropIntent.cs" />
     <Compile Include="UI\DragGhostAdorner.cs" />
     <Compile Include="Services\KnownFolders.cs" />
     <Compile Include="Services\WindowFolderHistory.cs" />

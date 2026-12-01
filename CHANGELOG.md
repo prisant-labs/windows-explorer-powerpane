@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Changed
+- Dropping files from Explorer onto a folder in the pane no longer moves or copies them into that folder unless you turn it on. Before, a file dropped on a pinned folder, a Recent folder or a drive left its old place without a question, and the highlighted row looked like a place to add a pin. Now a drop only adds a pin. To file items into folders by dropping them, turn on **Drop onto folders** under Settings > Pane (#328).
+- With **Drop onto folders** on, every drop onto a folder asks first, for files as well as folders: Move into, Copy into, Create shortcut inside, Pin to the group, or Cancel. The choice Explorer would have made is in bold. Turn off **Ask before moving or copying** under it to act at once with Explorer's rules (#328).
+
+### Added
+- A drag from Explorer now says what the drop will do. A blue line carries "Add to" and the group's name, a drag over a group's header or tab bar outlines the whole group, and with **Drop onto folders** on a folder that will receive the items turns amber with a label such as "Move into Reports". The top and bottom edges of a pinned folder's row show the line, so a pin can still go beside a folder (#329).
+
 ### Fixed
 - Searching Settings for **Check for updates** now puts keyboard focus on that button, and pressing it with the keyboard keeps focus there. The button used to grey out while the About page's own update check ran, and a greyed-out button cannot hold focus, so focus fell back to the window. The button now stays available during a check, and a press while a check is running does nothing ([#317](https://github.com/prisant-labs/windows-explorer-powerpane/issues/317)).
 - Choosing a Settings search result whose control is greyed out or hidden inside a collapsed section now leaves keyboard focus somewhere useful. Before, the right page opened and focus went nowhere. The collapsed section now opens, and a greyed-out row such as the desktop dock's Display, Edge or Height sends focus to the switch that turns it on ([#319](https://github.com/prisant-labs/windows-explorer-powerpane/issues/319)).

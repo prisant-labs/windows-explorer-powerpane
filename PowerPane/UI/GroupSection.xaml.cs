@@ -44,8 +44,54 @@ namespace PowerPane.UI
             Root.AllowDrop = true;
             Root.DragOver += OnRootDragOver;
             Root.Drop += OnRootDrop;
-            Root.DragLeave += (s, e) => FolderTreeNode.ClearDropHighlight();
+            // Every file-drag hint is hidden on the way down, before any handler below runs, so the
+            // one handler that takes the event draws the only hint on screen (#329): a line, a row,
+            // or a group outline, never two at once.
+            Root.PreviewDragOver += (s, e) => { if (e.Data.GetDataPresent(DataFormats.FileDrop)) HideFileDropHints(false); };
+            Root.DragLeave += (s, e) => HideFileDropHints(true);
+            // A drop raises no DragLeave, so a group outline would outlive it without this.
+            Root.PreviewDrop += (s, e) => { if (e.Data.GetDataPresent(DataFormats.FileDrop)) HideFileDropHints(true); };
             Unloaded += (s, e) => Unwire();
+        }
+
+        // ---- file-drag hints (#329) ----
+        private readonly Dictionary<string, FrameworkElement> _groupBlocks = new Dictionary<string, FrameworkElement>(StringComparer.OrdinalIgnoreCase);
+        private DropOutlineAdorner _outline;
+        private AdornerLayer _outlineLayer;
+        private FrameworkElement _outlined;
+
+        /// <summary>Hide every hint a file drag from Explorer can show in this section. The row hint
+        /// goes only when the drag leaves or ends: in PreviewDragOver the row's own handler, which runs
+        /// next, decides whether it stays.</summary>
+        private void HideFileDropHints(bool rowToo)
+        {
+            foreach (var a in _adorners.Values) a.Hide();
+            if (_outline != null) _outline.Hide();
+            if (rowToo) FolderTreeNode.ClearDropHighlight();
+        }
+
+        /// <summary>Outline a whole group in blue with an "Add to" label: a drop here adds a pin to it.</summary>
+        private void ShowGroupOutline(PinnedGroup group)
+        {
+            if (group == null) return;
+            FrameworkElement block;
+            if (!_groupBlocks.TryGetValue(group.FolderPath ?? string.Empty, out block) || block == null) return;
+            if (!ReferenceEquals(block, _outlined))
+            {
+                if (_outline != null && _outlineLayer != null)
+                {
+                    try { _outlineLayer.Remove(_outline); } catch (InvalidOperationException) { }
+                }
+                _outline = null; _outlineLayer = null; _outlined = null;
+                var layer = AdornerLayer.GetAdornerLayer(block);
+                if (layer == null) return;
+                _outline = new DropOutlineAdorner(block);
+                layer.Add(_outline);
+                _outlineLayer = layer;
+                _outlined = block;
+            }
+            FolderTreeNode.ClearDropHighlight();
+            _outline.Show(DropIntent.AddLabel(GroupStore.DisplayName(group)));
         }
 
         // The section listens for its own data so a groups change repaints just this section, and
@@ -93,7 +139,14 @@ namespace PowerPane.UI
             UpdateGhost(e);
             if (e.Data.GetDataPresent(TabFormat)) e.Effects = DragDropEffects.Move;
             // The Link cursor tells the truth here: dropping on empty space creates a shortcut pin.
-            else if (e.Data.GetDataPresent(DataFormats.FileDrop)) e.Effects = DragDropEffects.Link;
+            else if (e.Data.GetDataPresent(DataFormats.FileDrop))
+            {
+                e.Effects = DragDropEffects.Link;
+                // The pin goes to the last group, so that is the group the hint outlines (#329).
+                var groups = App.Groups != null ? App.Groups.Groups : null;
+                if (groups != null && groups.Count > 0) ShowGroupOutline(groups[groups.Count - 1]);
+                else FolderTreeNode.ClearDropHighlight();
+            }
             else e.Effects = DragDropEffects.None;
             e.Handled = true;
         }
@@ -165,6 +218,9 @@ namespace PowerPane.UI
             Wire();
             Root.Children.Clear();
             _adorners.Clear();
+            // The layer drops an adorner whose element left the tree; only the references go here.
+            _groupBlocks.Clear();
+            _outline = null; _outlineLayer = null; _outlined = null;
             if (App.Groups == null) return;
 
             var groups = App.Groups.Groups;
@@ -222,6 +278,7 @@ namespace PowerPane.UI
             block.Children.Add(header);
             block.Children.Add(items);
             Root.Children.Add(block);
+            _groupBlocks[group.FolderPath ?? string.Empty] = block; // what a file drag outlines (#329)
         }
 
         // ---- single-tab header ----
@@ -402,7 +459,11 @@ namespace PowerPane.UI
             UpdateGhost(e);
             RemoveTabPlaceholder();
             if (e.Data.GetDataPresent(GroupFormat) || e.Data.GetDataPresent(PinFormat)) e.Effects = DragDropEffects.Move;
-            else if (e.Data.GetDataPresent(DataFormats.FileDrop)) e.Effects = DragDropEffects.Link; // dropping here pins (creates a shortcut)
+            else if (e.Data.GetDataPresent(DataFormats.FileDrop))
+            {
+                e.Effects = DragDropEffects.Link; // dropping here pins (creates a shortcut)
+                ShowGroupOutline(group);
+            }
             else e.Effects = DragDropEffects.None;
         }
 
@@ -534,7 +595,11 @@ namespace PowerPane.UI
                 {
                     HideAdorner(target);
                     if (e.Data.GetDataPresent(TabFormat) || e.Data.GetDataPresent(PinFormat)) e.Effects = DragDropEffects.Move;
-                    else if (e.Data.GetDataPresent(DataFormats.FileDrop)) e.Effects = DragDropEffects.Link; // dropping here pins (creates a shortcut)
+                    else if (e.Data.GetDataPresent(DataFormats.FileDrop))
+                    {
+                        e.Effects = DragDropEffects.Link; // dropping here pins (creates a shortcut)
+                        ShowGroupOutline(group);
+                    }
                     else e.Effects = DragDropEffects.None;
                 }
                 e.Handled = true;
@@ -664,7 +729,11 @@ namespace PowerPane.UI
                 if (e.Data.GetDataPresent(TabFormat)) { e.Effects = DragDropEffects.None; return; }
                 int index; double lineY;
                 ComputeItemDrop(items, e, out index, out lineY);
-                Adorner(items).Update(lineY);
+                bool fileDrag = e.Data.GetDataPresent(DataFormats.FileDrop);
+                // A file drag from Explorer says in words that the drop adds a pin (#329); the line
+                // replaces any row hint, since a row that passed the drag on is not taking it.
+                if (fileDrag) FolderTreeNode.ClearDropHighlight();
+                Adorner(items).Update(lineY, fileDrag ? DropIntent.AddLabel(GroupStore.DisplayName(group)) : null);
                 // Reordering a pin is a move; a FileDrop between rows pins there (creates a shortcut).
                 e.Effects = e.Data.GetDataPresent(PinFormat) ? DragDropEffects.Move : DragDropEffects.Link;
             };

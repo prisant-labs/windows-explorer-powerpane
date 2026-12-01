@@ -32,4 +32,11 @@
     <!-- Text on a full accent fill. A contrast theme replaces it with HighlightText. -->
     <SolidColorBrush x:Key="TextOnAccent"         Color="#FFFFFFFF" />
 
+    <!-- A drop that will change files on disk (#329): the folder row that receives it, and its
+         label. Amber, so it never reads as the blue of a drop that only adds a pin. -->
+    <SolidColorBrush x:Key="DropIntoBackground"      Color="#40E8A33D" />
+    <SolidColorBrush x:Key="DropIntoBorder"          Color="#FFE8A33D" />
+    <SolidColorBrush x:Key="DropIntoLabelBackground" Color="#FFE8A33D" />
+    <SolidColorBrush x:Key="DropIntoLabelText"       Color="#FF1F1F1F" />
+
 </ResourceDictionary>

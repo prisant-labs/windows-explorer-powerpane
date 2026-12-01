@@ -43,6 +43,8 @@ namespace PowerPane.UI.Settings.Pages
                 yield return new SettingsSearchEntry(Id, "desktopDockEdge", "Edge", "Which screen edge the desktop dock sits on, left or right.", "left", "right", "side", "dock");
                 yield return new SettingsSearchEntry(Id, "desktopDockHeight", "Height", "How tall the auto-hide desktop dock is, as a share of the display.", "dock height", "tall", "short", "percent", "size");
                 yield return new SettingsSearchEntry(Id, "profileTabs", "Profile tabs", "The row of profile tabs under the title.", "profile tabs", "tab row");
+                yield return new SettingsSearchEntry(Id, DropIntoFoldersId, "Drop onto folders", "Dropping files onto a folder in the pane puts them into that folder on disk.", "drag", "drop", "move", "copy", "file into folder");
+                yield return new SettingsSearchEntry(Id, DropAskId, "Ask before moving or copying", "Show a menu before a drop moves or copies files into a folder.", "confirm", "drag", "drop", "move", "copy");
             }
         }
 
@@ -157,7 +159,36 @@ namespace PowerPane.UI.Settings.Pages
             cards.LinkEnabled(tabsToggle, tabsAutoHideRow);
             panel.Children.Add(tabsExpander.Root);
 
+            // ---- Drop onto folders (#328) ----
+            panel.Children.Add(BuildDropIntoFoldersCard(ctx, s));
+
             return panel;
+        }
+
+        // ---- Drop onto folders (#328) ----------------------------------------
+
+        private const string DropIntoFoldersId = "dropIntoFolders";
+        private const string DropAskId = "dropIntoFoldersAsk";
+
+        /// <summary>Whether a file dropped from Explorer onto a folder row goes into that folder on
+        /// disk, and whether the pane asks first. Off, the default, a drop only ever adds a pin. The
+        /// pane reads both on every drag, so a change here needs no rebuild.</summary>
+        private static UIElement BuildDropIntoFoldersCard(SettingsPageContext ctx, AppSettings s)
+        {
+            var cards = ctx.Cards;
+            var dropToggle = cards.Toggle(s.DropIntoFolders, on => { s.DropIntoFolders = on; ctx.Settings.Save(); });
+            var expander = cards.Expander(DropIntoFoldersId, "\uE8DE", "Drop onto folders",
+                "Dropping files onto a folder in the pane puts them into that folder on disk. Off, a drop only adds a pin.",
+                dropToggle, accessibleName: "Drop onto folders");
+            // Shown as "ask", stored inverted, so the default that asks stays out of the file.
+            var askToggle = cards.Toggle(!s.DropIntoFoldersNoAsk, on => { s.DropIntoFoldersNoAsk = !on; ctx.Settings.Save(); });
+            var askRow = cards.ChildRow("Ask before moving or copying", askToggle,
+                "Ask before moving or copying dropped files into a folder");
+            cards.Register(DropAskId, askToggle);
+            expander.AddChild(askRow);
+            // Asking only matters while a drop can change files at all.
+            cards.LinkEnabled(dropToggle, askRow);
+            return expander.Root;
         }
 
         // ---- Display picker (#146) ------------------------------------------
