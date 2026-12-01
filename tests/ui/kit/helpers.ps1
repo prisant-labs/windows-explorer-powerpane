@@ -67,9 +67,16 @@ function Invoke-Click([int]$X, [int]$Y, [switch]$Right) {
 }
 
 # Find a UI Automation element by its visible name anywhere on the desktop. Returns the first match.
+# ToolTips are skipped: a control's tooltip often carries the control's own name, such as the pane
+# gear's "Settings", and it stays in the tree after the pointer leaves. Returned first, it sent the
+# click to whatever lay under the tooltip's position, so nothing opened (#325).
 function Find-Element([string]$Name, [int]$TimeoutSec = 5) {
     $root = [System.Windows.Automation.AutomationElement]::RootElement
-    $cond = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty), $Name
+    $AE = [System.Windows.Automation.AutomationElement]
+    $byName = New-Object System.Windows.Automation.PropertyCondition ($AE::NameProperty), $Name
+    $tip = New-Object System.Windows.Automation.PropertyCondition ($AE::ControlTypeProperty), ([System.Windows.Automation.ControlType]::ToolTip)
+    $notTip = [System.Windows.Automation.NotCondition]::new($tip)
+    $cond = [System.Windows.Automation.AndCondition]::new([System.Windows.Automation.Condition[]]@($byName, $notTip))
     $deadline = (Get-Date).AddSeconds($TimeoutSec)
     do {
         $el = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
