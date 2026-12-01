@@ -92,7 +92,7 @@ The run ends with one line, such as `SUITE: PASS (16 jobs) in 33.2 min.` Above i
 | NO VERDICT | The job printed no result at all. Something stopped it early. |
 | TIMEOUT | The job ran longer than its time limit. The suite restarted the Sandbox and went on. |
 
-A row can also show a **known** failure. A known failure is understood, written down in the suite list with the reason, and narrow enough that a worse version of the same problem still fails. There are two today. One sample of the beside pane lags by a few pixels at the start of a left-edge drag, which has been true since v4.2.4. The first Settings open after start takes 500 to 649 ms in the Sandbox, against a 500 ms budget, on every build measured back to v4.0.0.1.
+A row can also show a **known** failure. A known failure is understood, written down in the suite list with the reason, and narrow enough that a worse version of the same problem still fails. There is one today: one sample of the beside pane lags by a few pixels at the start of a left-edge drag, which has been true since v4.2.4. The Settings open time used to be the second, until #325 moved its 500 ms budget to a later open, because the first open after start varies by about 200 ms in the Sandbox without any code change.
 
 ## What the suite cannot tell you
 

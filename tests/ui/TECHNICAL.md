@@ -157,7 +157,7 @@ The two lists are calibrated separately. The runner is Windows Server 2025 with 
 | dialog-resize | Resizing a dialog that hosts the pane |
 | dialog-narrow-311 | A narrow Save As keeps its address bar and bottom toolbar when the pane attaches (#311) |
 | tabs | Windows 11 tabs never cover the pane, through new, switched, closed, restored and maximized tabs |
-| settings | Every Settings page, search, the keyboard walk, themes, the minimum size, and the open time (AC-24, a 500 ms budget) |
+| settings | Every Settings page, search, the keyboard walk, themes, the minimum size, and the open time (AC-24: a later open within 500 ms, the first open within 1000 ms) |
 | pin-menus | Pin menus for folders, files and dialogs, and the submenu |
 | pin-to-top | Pin to top, sorting, drags, moving to a group, and a restart (#301) |
 | pin-hotkeys | Pin shortcuts Ctrl+Alt+1 to 9 (#299) |
@@ -200,11 +200,16 @@ Only `dialog-narrow-311` has a proven control. The other jobs pass on good build
 | Job | Known pattern | Why it is accepted |
 |---|---|---|
 | beside-edges | One sample 1 to 8 px off at the start of a left-edge drag, with the pane back in place after the drag | Seen in every run since the v4.2.4 runs for #235, so it is older than 4.5.0. Anything more than one sample fails. |
-| settings | The first open measured 500 to 649 ms | The first open measured 437 to 595 ms in the Sandbox across v4.0.0.1, c095d6a and v4.5.0, so the 500 ms budget sits inside the Sandbox's own spread. A real Windows 11 desktop logged 469 and 597 ms for a first open and 110 to 238 ms for later opens. 650 ms or more still fails. Confidence: medium, from about a dozen samples. |
-| settings, runner only (`ci.txt`) | AC-24 at any measured time | The runner measured the first open at 426 ms in [run 46372777890](https://github.com/prisant-labs/windows-explorer-powerpane/actions/runs/46372777890), 535 ms in [run 46382701450](https://github.com/prisant-labs/windows-explorer-powerpane/actions/runs/46382701450) and 3305 ms in [run 46399174132](https://github.com/prisant-labs/windows-explorer-powerpane/actions/runs/46399174132), and nothing in Settings changed between them. With no stable baseline there, the runner only reports the time, and the Sandbox keeps the 500 ms budget. Confidence: high that the spread is the runner's, from three samples of the same code. |
+| settings, runner only (`ci.txt`) | AC-24 at any measured time | The runner measured the first open at 426 ms in [run 46372777890](https://github.com/prisant-labs/windows-explorer-powerpane/actions/runs/46372777890), 535 ms in [run 46382701450](https://github.com/prisant-labs/windows-explorer-powerpane/actions/runs/46382701450) and 3305 ms in [run 46399174132](https://github.com/prisant-labs/windows-explorer-powerpane/actions/runs/46399174132), and nothing in Settings changed between them. With no stable baseline there, the runner only reports both open times (#325), and the Sandbox judges them. Confidence: high that the spread is the runner's, from three samples of the same code. |
 | beside-edges, runner (`ci.txt`) | The same one sample 1 to 8 px off at the start of the dialog's left-edge drag | Once the dialog started above its minimum width (#320), [run 46415743995](https://github.com/prisant-labs/windows-explorer-powerpane/actions/runs/46415743995) moved it by 120 px, hid the pane for 29 of 30 samples, and read one sample 4 px off, the pattern the Sandbox has shown since v4.2.4. Confidence: medium, from one runner sample. |
 
-AC-24's budget has an open question: it does not say whether it means the first open after start, which takes about half a second everywhere, or every open.
+### How AC-24 is judged
+
+AC-24 gives Settings a 500 ms budget to open. Since #325 the Sandbox judges that budget on a later open: the `settings` job closes Settings, opens it again from the gear, and reads both times from the app's log. The first open after start fails only at 1000 ms or more, which still catches a gross slowdown such as the runner's 3305 ms.
+
+- **Why not the first open.** The first open carries start-up work, and it varies by about 200 ms in the Sandbox with no code change. On 2026-11-30 the published v4.5.0 build measured 656 to 798 ms across six fresh starts, and `main` with four fixes on top measured 671 to 753 ms, 1 ms slower on the mean. The suite's earlier line at 650 ms therefore failed good builds, as it did in the release check on 2026-11-30 (673 ms). Confidence: medium, from two runs of six samples per build.
+- **Why 500 ms is fair for a later open.** A real Windows 11 desktop logged 110 to 238 ms for later opens, and 469 and 597 ms for a first open.
+- **The stale tooltip.** The same measurement found that `Find-Element` could return the gear's tooltip, also named "Settings", after the pointer had rested on the gear; the click then landed on whatever lay under the tooltip. `Find-Element` now skips ToolTip elements.
 
 ## Where each check runs
 

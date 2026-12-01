@@ -21,8 +21,9 @@ dialog-narrow-311 | jobs\dialog-narrow-311.ps1  | 150
 tabs              | jobs\tabs.ps1               | 150
 # settings: the first open measured 426, 535 and 3305 ms in runs 46372777890, 46382701450 and
 # 46399174132, with no change to Settings between them. The runner has no stable baseline for
-# that timing, so AC-24 is reported here and judged only in the Sandbox (suite.txt).
-settings          | jobs\settings.ps1           | 360 | - | - | AC-24 Settings opened under 500 ms \(measured \d+ ms\)
+# that timing, so both AC-24 opens, the first and the later one (#325), are reported here and
+# judged only in the Sandbox (suite.txt).
+settings          | jobs\settings.ps1           | 360 | - | - | AC-24 .+ \(measured \d+ ms\)
 pin-menus         | jobs\pin-menus.ps1          | 300
 pin-to-top        | jobs\pin-to-top.ps1         | 600
 pin-hotkeys       | jobs\pin-hotkeys.ps1        | 600
