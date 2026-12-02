@@ -22,16 +22,16 @@ namespace PowerPane.Services
         }
 
         /// <summary>The version these lines describe, spelled as its release tag spells it after the "v".</summary>
-        public const string Version = "4.5.0";
+        public const string Version = "4.5.1";
 
         public static readonly Item[] Items =
         {
-            new Item("Pin shortcuts",
-                "Turn on Pin shortcuts under Settings > Keyboard and mouse, then give a pinned folder Ctrl+Alt and a number from 1 to 9 with Assign shortcut in its menu."),
-            new Item("Keep a pin at the top",
-                "Right-click a pin and choose Pin to top, and it stays above the tab's other pins in every sort order."),
-            new Item("Duplicate a profile",
-                "Open a profile under Settings > Groups & profiles and press the copy button beside its name to copy every group, tab and pin into a new profile of its own."),
+            new Item("Escape closes pane menus",
+                "Escape now closes a pane menu inside Explorer, and in a Save As or Open dialog it closes the menu instead of cancelling the dialog."),
+            new Item("Settings search lands on the control",
+                "Choosing a search result inside a collapsed section opens that section, and Check for updates keeps keyboard focus."),
+            new Item("New in 4.5.0",
+                "Pinned folders can have keyboard shortcuts, a pin can stay at the top of its tab, and a profile can be duplicated."),
         };
     }
 }

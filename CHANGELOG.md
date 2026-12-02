@@ -1,6 +1,8 @@
 # Changelog
 
-## [Unreleased]
+## [4.5.1] - 2026-12-01
+
+A fix release: Escape closes a pane menu inside Explorer and inside a file dialog, and two Settings search results now leave keyboard focus where it is useful.
 
 ### Fixed
 - Searching Settings for **Check for updates** now puts keyboard focus on that button, and pressing it with the keyboard keeps focus there. The button used to grey out while the About page's own update check ran, and a greyed-out button cannot hold focus, so focus fell back to the window. The button now stays available during a check, and a press while a check is running does nothing ([#317](https://github.com/prisant-labs/windows-explorer-powerpane/issues/317)).
