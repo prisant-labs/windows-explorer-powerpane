@@ -22,16 +22,16 @@ namespace PowerPane.Services
         }
 
         /// <summary>The version these lines describe, spelled as its release tag spells it after the "v".</summary>
-        public const string Version = "4.5.1";
+        public const string Version = "4.6.0";
 
         public static readonly Item[] Items =
         {
-            new Item("Escape closes pane menus",
-                "Escape now closes a pane menu inside Explorer, and in a Save As or Open dialog it closes the menu instead of cancelling the dialog."),
-            new Item("Settings search lands on the control",
-                "Choosing a search result inside a collapsed section opens that section, and Check for updates keeps keyboard focus."),
-            new Item("New in 4.5.0",
-                "Pinned folders can have keyboard shortcuts, a pin can stay at the top of its tab, and a profile can be duplicated."),
+            new Item("Dropping onto folders is opt-in",
+                "Dropping files from Explorer onto a folder in the pane now adds a pin and leaves the files where they are. Turn on Drop onto folders under Settings > Pane to move or copy them instead."),
+            new Item("See what a drop will do",
+                "While you drag, a blue line or outline means only the pane changes, and an amber folder with its label means files will be moved or copied."),
+            new Item("New in 4.5.1",
+                "Escape closes pane menus, and a Settings search result lands on a control you can use."),
         };
     }
 }
