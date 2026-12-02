@@ -91,7 +91,16 @@ namespace PowerPane.UI
                 _outlined = block;
             }
             FolderTreeNode.ClearDropHighlight();
-            _outline.Show(DropIntent.AddLabel(GroupStore.DisplayName(group)));
+            _outline.Show(DropIntent.AddLabel(PinTargetName(group)));
+        }
+
+        /// <summary>The name a drop hint gives for where a pin will go: the tab it lands in. A group
+        /// with several tabs pins into its active tab, so its combined "Projects / Clients" name would
+        /// say less than the truth.</summary>
+        private static string PinTargetName(PinnedGroup group)
+        {
+            var tab = group != null ? group.Active : null;
+            return tab != null && !string.IsNullOrWhiteSpace(tab.Name) ? tab.Name : GroupStore.DisplayName(group);
         }
 
         // The section listens for its own data so a groups change repaints just this section, and
@@ -252,7 +261,7 @@ namespace PowerPane.UI
                 var capturedGroup = group;
                 var pinCtx = new PinDropContext
                 {
-                    GroupName = GroupStore.DisplayName(group),
+                    GroupName = PinTargetName(group), // the tab the pin lands in, as the drag hints say (#329)
                     PinHere = paths => PinPaths(capturedGroup, paths)
                 };
                 foreach (var pin in active.Items)
@@ -733,7 +742,7 @@ namespace PowerPane.UI
                 // A file drag from Explorer says in words that the drop adds a pin (#329); the line
                 // replaces any row hint, since a row that passed the drag on is not taking it.
                 if (fileDrag) FolderTreeNode.ClearDropHighlight();
-                Adorner(items).Update(lineY, fileDrag ? DropIntent.AddLabel(GroupStore.DisplayName(group)) : null);
+                Adorner(items).Update(lineY, fileDrag ? DropIntent.AddLabel(PinTargetName(group)) : null);
                 // Reordering a pin is a move; a FileDrop between rows pins there (creates a shortcut).
                 e.Effects = e.Data.GetDataPresent(PinFormat) ? DragDropEffects.Move : DragDropEffects.Link;
             };
