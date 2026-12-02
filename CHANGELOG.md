@@ -1,6 +1,8 @@
 # Changelog
 
-## [Unreleased]
+## [4.6.0] - 2026-12-01
+
+Dropping files from Explorer onto a folder in the pane no longer moves or copies them unless you turn it on, and every drag from Explorer now says what the drop will do.
 
 ### Changed
 - Dropping files from Explorer onto a folder in the pane no longer moves or copies them into that folder unless you turn it on. Before, a file dropped on a pinned folder, a Recent folder or a drive left its old place without a question, and the highlighted row looked like a place to add a pin. Now a drop only adds a pin. To file items into folders by dropping them, turn on **Drop onto folders** under Settings > Pane ([#328](https://github.com/prisant-labs/windows-explorer-powerpane/issues/328)).
