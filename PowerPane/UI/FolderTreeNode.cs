@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using PowerPane.Interop;
@@ -11,7 +12,8 @@ using PowerPane.Services;
 
 namespace PowerPane.UI
 {
-    /// <summary>Context handed to a pinned row so an ambiguous drop can offer "Pin to group".</summary>
+    /// <summary>Context handed to a pinned row and its subfolders: it marks the row as inside a group,
+    /// which pins a drop the row passes on (#328), and lets the drop menu offer "Pin to group".</summary>
     internal sealed class PinDropContext
     {
         public string GroupName;
@@ -169,7 +171,7 @@ namespace PowerPane.UI
             RowClick.Track(_row, gesture => OnClick(gesture, exists, isFile));
             if (level > 0 && onClick == null) _row.ContextMenu = BasicMenu(path, isFile);
 
-            // Items dropped from Explorer onto a real folder move/copy/link into it (or pin), below.
+            // Items dropped from Explorer onto a real folder go into it when Settings allows (#328), below.
             if (!isFile && exists && childProvider == null && onClick == null)
             {
                 _row.AllowDrop = true;
@@ -201,36 +203,97 @@ namespace PowerPane.UI
 
         // ---- external drag-drop (FileDrop from Explorer or another app) -------
 
-        // One row holds the drop highlight at a time. WPF raises DragLeave AFTER the next row's
+        // One row holds the drop hint at a time. WPF raises DragLeave AFTER the next row's
         // DragEnter (or skips it entirely when the pointer jumps rows), which used to leave every
         // row the drag passed over stuck highlighted until the mouse hovered it again. Tracking the
-        // current row centrally clears the previous row on every transition.
+        // current row centrally clears the previous row on every transition. The hint is an adorner
+        // with a label (#329), not a background change, so it says what the drop will do.
         private static Border _dropHighlightRow;
+        private static DropRowAdorner _dropHint;
+        private static AdornerLayer _dropHintLayer;
+        private static string _dropHintLabel;
 
-        private static void HighlightDropRow(Border row)
+        private static void HighlightDropRow(Border row, string label)
         {
-            if (_dropHighlightRow != null && !ReferenceEquals(_dropHighlightRow, row))
-                _dropHighlightRow.Background = Brushes.Transparent;
+            if (ReferenceEquals(_dropHighlightRow, row) && _dropHint != null
+                && string.Equals(_dropHintLabel, label, StringComparison.Ordinal)) return;
+            ClearDropHighlight();
+            if (row == null) return;
+            var layer = AdornerLayer.GetAdornerLayer(row);
+            if (layer == null) return;
+            _dropHint = new DropRowAdorner(row, label);
+            layer.Add(_dropHint);
+            _dropHintLayer = layer;
             _dropHighlightRow = row;
-            if (row != null) row.Background = UiHelpers.AppBrush("ItemActiveBackground");
+            _dropHintLabel = label;
         }
 
-        /// <summary>Clear any lingering drag-over highlight (safe to call any time).</summary>
+        /// <summary>Clear any lingering drag-over hint (safe to call any time).</summary>
         internal static void ClearDropHighlight()
         {
-            if (_dropHighlightRow != null) _dropHighlightRow.Background = Brushes.Transparent;
+            if (_dropHint != null && _dropHintLayer != null)
+            {
+                try { _dropHintLayer.Remove(_dropHint); }
+                catch (InvalidOperationException) { } // the row's pane already closed
+            }
+            _dropHint = null;
+            _dropHintLayer = null;
             _dropHighlightRow = null;
+            _dropHintLabel = null;
+        }
+
+        // Read on every drag event rather than captured when the row was built, so a change in
+        // Settings applies to the next drag with no pane rebuild (#328).
+        private static bool DropIntoFoldersOn
+        {
+            get
+            {
+                var s = App.Settings != null ? App.Settings.Current : null;
+                return s != null && s.DropIntoFolders;
+            }
+        }
+
+        private static bool AskBeforeDrop
+        {
+            get
+            {
+                var s = App.Settings != null ? App.Settings.Current : null;
+                return s == null || !s.DropIntoFoldersNoAsk;
+            }
+        }
+
+        /// <summary>What this row does with the drag at the pointer. A row with a pin context sits
+        /// inside a group, which pins at its line whatever the row passes on; only a top-level pin
+        /// has edges, because a subfolder's edges would put the group's line beside its parent.</summary>
+        private RowDropAction DropActionAt(DragEventArgs e)
+        {
+            bool inGroup = _pinContext != null;
+            var zone = DropIntent.RowZone(e.GetPosition(_row).Y, _row.ActualHeight, inGroup && _level == 0);
+            return DropIntent.RowAction(DropIntoFoldersOn, inGroup, zone);
         }
 
         private void OnFileDragOver(object sender, DragEventArgs e)
         {
             // Internal pane drags (pins, groups, tabs) bubble up to the section's handlers.
             if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+            var action = DropActionAt(e);
+            if (action == RowDropAction.PassThrough)
+            {
+                // Left unhandled, so the group draws its line and a drop there pins.
+                if (ReferenceEquals(_dropHighlightRow, _row)) ClearDropHighlight();
+                return;
+            }
+            e.Handled = true;
+            if (action == RowDropAction.Refuse)
+            {
+                e.Effects = DragDropEffects.None;
+                ClearDropHighlight();
+                return;
+            }
             var sources = e.Data.GetData(DataFormats.FileDrop) as string[];
             e.Effects = FileDropOps.ComputeEffect(e.AllowedEffects, e.KeyStates, sources, _path);
             if (e.Effects == DragDropEffects.None) ClearDropHighlight();
-            else HighlightDropRow(_row);
-            e.Handled = true;
+            else HighlightDropRow(_row, DropIntent.IntoLabel(AskBeforeDrop, e.Effects, _path));
         }
 
         private void OnFileDragLeave(object sender, DragEventArgs e)
@@ -241,57 +304,52 @@ namespace PowerPane.UI
         private void OnFileDrop(object sender, DragEventArgs e)
         {
             if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
-            e.Handled = true;
+            var action = DropActionAt(e);
             ClearDropHighlight();
+            if (action == RowDropAction.PassThrough) return; // the group pins at its line
+            e.Handled = true;
             _row.Background = Brushes.Transparent;
+            if (action == RowDropAction.Refuse) { e.Effects = DragDropEffects.None; return; }
 
             var sources = e.Data.GetData(DataFormats.FileDrop) as string[];
             if (sources == null || sources.Length == 0) return;
             var effect = FileDropOps.ComputeEffect(e.AllowedEffects, e.KeyStates, sources, _path);
+            if (effect == DragDropEffects.None) { e.Effects = DragDropEffects.None; return; }
 
-            // Files without a modifier keep Explorer's silent semantics (move on the same drive,
-            // copy across drives). A dropped FOLDER without a modifier is ambiguous: it might mean
-            // "move it into this folder" or "pin it to the sidebar", and guessing wrong moves a
-            // whole folder, so a small menu asks. Modifiers always act silently and exactly like
-            // Explorer: Ctrl copies, Shift moves, Alt (or Ctrl+Shift) creates shortcuts.
-            bool modifier = (e.KeyStates & (DragDropKeyStates.ControlKey | DragDropKeyStates.ShiftKey | DragDropKeyStates.AltKey)) != 0;
-            // A modifier always acts silently regardless of what was dropped, so the folder check
-            // only matters without one. Bounded like any other check the user waits for
-            // (PathStatus.FolderExistsWithin): a straight Directory.Exists loop here used to cost
-            // the network timeout per source, on the thread Explorer shares input with (#75).
-            bool anyFolder = false;
-            if (!modifier)
+            // With "Ask before moving or copying" on, the default, every drop asks: files and folders,
+            // with or without a modifier, because the person opted into changing files on disk and
+            // asked to confirm each change (#328). Nothing has happened yet when the drop returns, so
+            // Explorer is told so. With it off, the drop acts at once with Explorer's own rules.
+            if (AskBeforeDrop)
             {
-                bool timedOut;
-                anyFolder = PathStatus.AnyFolderWithin(sources, PathStatus.InteractiveProbeMs, out timedOut);
-            }
-
-            if (modifier || !anyFolder)
-            {
-                var eff = effect;
-                var src = sources;
-                var dest = _path;
-                WorkQueue.Post(() => FileDropOps.Perform(src, dest, eff)); // shell op off the input-attached thread
+                e.Effects = DragDropEffects.None;
+                ShowDropMenu(sources, effect);
                 return;
             }
-
-            ShowAmbiguousDropMenu(sources);
+            var eff = effect;
+            var src = sources;
+            var dest = _path;
+            WorkQueue.Post(() => FileDropOps.Perform(src, dest, eff)); // shell op off the input-attached thread
         }
 
-        private void ShowAmbiguousDropMenu(string[] sources)
+        private void ShowDropMenu(string[] sources, DragDropEffects effect)
         {
-            string leaf;
-            try { leaf = Path.GetFileName(_path.TrimEnd('\\', '/')); } catch { leaf = _path; }
-            if (string.IsNullOrEmpty(leaf)) leaf = _path;
-
+            string leaf = DropIntent.FolderLeaf(_path);
             var dest = _path;
+            var bold = DropIntent.MenuDefault(effect);
             var menu = new ContextMenu();
 
             var move = MakeItem("Move into \"" + leaf + "\"", () => WorkQueue.Post(() => FileDropOps.Perform(sources, dest, DragDropEffects.Move)));
-            move.FontWeight = FontWeights.SemiBold; // what Explorer would have done silently
+            var copy = MakeItem("Copy into \"" + leaf + "\"", () => WorkQueue.Post(() => FileDropOps.Perform(sources, dest, DragDropEffects.Copy)));
+            var link = MakeItem("Create shortcut inside \"" + leaf + "\"", () => WorkQueue.Post(() => FileDropOps.Perform(sources, dest, DragDropEffects.Link)));
+            // Bold marks what the drop would have done without the menu: Explorer's own choice from
+            // the drive and the modifier keys.
+            if (bold == DragDropEffects.Move) move.FontWeight = FontWeights.SemiBold;
+            else if (bold == DragDropEffects.Copy) copy.FontWeight = FontWeights.SemiBold;
+            else if (bold == DragDropEffects.Link) link.FontWeight = FontWeights.SemiBold;
             menu.Items.Add(move);
-            menu.Items.Add(MakeItem("Copy into \"" + leaf + "\"", () => WorkQueue.Post(() => FileDropOps.Perform(sources, dest, DragDropEffects.Copy))));
-            menu.Items.Add(MakeItem("Create shortcut inside \"" + leaf + "\"", () => WorkQueue.Post(() => FileDropOps.Perform(sources, dest, DragDropEffects.Link))));
+            menu.Items.Add(copy);
+            menu.Items.Add(link);
             if (_pinContext != null && _pinContext.PinHere != null)
                 menu.Items.Add(MakeItem("Pin to \"" + _pinContext.GroupName + "\"", () => _pinContext.PinHere(sources)));
             menu.Items.Add(new Separator());
@@ -301,6 +359,10 @@ namespace PowerPane.UI
             menu.Closed += (s, e) => SidebarControl.SuppressAutoHide = false;
             menu.PlacementTarget = _row;
             menu.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint;
+            // The same keyboard loan as a right-click menu, so Escape closes this one inside
+            // Explorer too (#321).
+            var pane = SidebarControl.Owning(_row);
+            if (pane != null) pane.MenuKeyboard.BeforeOpen(menu);
             menu.IsOpen = true;
         }
 
@@ -351,8 +413,11 @@ namespace PowerPane.UI
                 {
                     FolderTreeNode self;
                     if (!weakSelf.TryGetTarget(out self)) return; // the row's pane closed before this ran
+                    // The pin context goes down the tree, so a subfolder inside a group passes a drop
+                    // to the group while dropping onto folders is off, instead of refusing it (#328).
                     foreach (var d in ordered)
-                        self._children.Children.Add(new FolderTreeNode(Path.GetFileName(d), d, true, self._navigate, level + 1));
+                        self._children.Children.Add(new FolderTreeNode(Path.GetFileName(d), d, true, self._navigate, level + 1,
+                            false, null, self._pinContext));
                 });
             });
         }

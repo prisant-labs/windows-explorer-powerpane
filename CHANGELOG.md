@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+- Dropping files from Explorer onto a folder in the pane no longer moves or copies them into that folder unless you turn it on. Before, a file dropped on a pinned folder, a Recent folder or a drive left its old place without a question, and the highlighted row looked like a place to add a pin. Now a drop only adds a pin. To file items into folders by dropping them, turn on **Drop onto folders** under Settings > Pane ([#328](https://github.com/prisant-labs/windows-explorer-powerpane/issues/328)).
+- With **Drop onto folders** on, every drop onto a folder asks first, for files as well as folders: Move into, Copy into, Create shortcut inside, Pin to the group, or Cancel. The choice Explorer would have made is in bold. Turn off **Ask before moving or copying** under it to act at once with Explorer's rules ([#328](https://github.com/prisant-labs/windows-explorer-powerpane/issues/328)).
+
+### Added
+- A drag from Explorer now says what the drop will do. A blue line carries "Add to" and the group's name, a drag over a group's header or tab bar outlines the whole group, and with **Drop onto folders** on a folder that will receive the items turns amber with a label such as "Move into Reports". The top and bottom edges of a pinned folder's row show the line, so a pin can still go beside a folder ([#329](https://github.com/prisant-labs/windows-explorer-powerpane/issues/329)).
+
 ## [4.5.1] - 2026-12-01
 
 A fix release: Escape closes a pane menu inside Explorer and inside a file dialog, and two Settings search results now leave keyboard focus where it is useful.

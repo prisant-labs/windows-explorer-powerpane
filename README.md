@@ -90,7 +90,9 @@ The pane is a stack of sections you can show, hide, reorder, and rename:
 
 ### Native file drag
 
-Drag files from Explorer onto a pinned folder to file them. Dropping moves on the same drive and copies across drives, while Ctrl forces a copy, Shift forces a move, and Alt creates a shortcut. The operation runs through the shell, so progress, conflicts, and undo behave exactly as they do in Explorer.
+Drag files or folders from Explorer into a group to pin them. A blue line with "Add to" and the group's name shows where the pin will go, and a drop on a group's header or tab bar outlines the whole group. By default a drop only ever adds a pin: nothing on disk moves.
+
+To file items into a folder by dropping them on it, turn on **Drop onto folders** under Settings > Pane. A folder row that will take the drop turns amber, with a label that says what will happen, such as "Move into Reports". The top and bottom edges of a pinned folder's row still show the blue line, so you can pin beside a folder. **Ask before moving or copying**, on by default, opens a menu after each such drop: Move into, Copy into, Create shortcut inside, Pin to the group, or Cancel. With it off, the drop acts at once with Explorer's rules: it moves on the same drive and copies across drives, while Ctrl forces a copy, Shift forces a move, and Alt creates a shortcut. The operation runs through the shell, so progress, conflicts, and undo behave exactly as they do in Explorer.
 
 ### Desktop dock
 

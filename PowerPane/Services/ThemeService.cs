@@ -268,6 +268,12 @@ namespace PowerPane.Services
                 { "ItemHoverBackground", WithAlpha(highlight, 0x40) },
                 { "ItemActiveBackground", WithAlpha(highlight, 0x66) },
                 { "TextOnAccent", highlightText },
+                // A drop into a folder (#329) is told from a pin drop by its label: WindowText on
+                // Window, where a pin's label is HighlightText on Highlight.
+                { "DropIntoBackground", WithAlpha(highlight, 0x40) },
+                { "DropIntoBorder", windowText },
+                { "DropIntoLabelBackground", windowText },
+                { "DropIntoLabelText", window },
             };
         }
 

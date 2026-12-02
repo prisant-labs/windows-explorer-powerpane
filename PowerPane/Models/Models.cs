@@ -255,6 +255,19 @@ namespace PowerPane.Models
 
         public const string DefaultPinHotkeyModifiers = "ctrl+alt";
 
+        // Dropping files from Explorer onto a folder row puts them into that folder on disk (#328).
+        // Off by default: people drag into the pane to pin, and a row that lights up looked like a
+        // place to add a shortcut, so a file left its folder when its owner only meant to pin it.
+        // While off, a drop inside a group pins at the line and a drop on any other row is refused.
+        [DataMember(Name = "dropIntoFolders", Order = 59, EmitDefaultValue = false)]
+        public bool DropIntoFolders { get; set; }
+
+        // True skips the Move/Copy/Shortcut menu on a drop onto a folder (#328). Inverted so the
+        // default, which asks, is false: GetUninitializedObject skips field initializers, and a
+        // default-true bool would otherwise need its own OnDeserializing line and a key in every file.
+        [DataMember(Name = "dropIntoFoldersNoAsk", Order = 60, EmitDefaultValue = false)]
+        public bool DropIntoFoldersNoAsk { get; set; }
+
         // What each click gesture does on a pane row (#269). Null, or a gesture missing from the
         // list, means that gesture's default, which is the click behaviour from before this setting:
         // a settings file from an older release therefore loads with every click unchanged.

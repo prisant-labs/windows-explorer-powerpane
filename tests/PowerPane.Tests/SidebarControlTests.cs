@@ -173,7 +173,8 @@ namespace PowerPane.Tests
             "QuickSwitcher", "QuickSwitcherHotkey", // read by App.ApplyHotkeys; the switcher is its own window (#226)
             "RecentHiddenFolders", "RecentClearedTicks", // RecentFoldersService rescans on its own and raises RecentsChanged; no pane rebuild (#224)
             "ClickActions", // read by FolderTreeNode at click time, so a change applies to the next click with no rebuild (#269)
-            "PinHotkeys", "PinHotkeyModifiers" // read by App.ApplyHotkeys and the pin menu when it opens (#299)
+            "PinHotkeys", "PinHotkeyModifiers", // read by App.ApplyHotkeys and the pin menu when it opens (#299)
+            "DropIntoFolders", "DropIntoFoldersNoAsk" // read by FolderTreeNode on every drag event, so a change applies to the next drag (#328)
         };
 
         private static readonly string[] ProfileKeyFields = { "Name", "GroupsPath", "HiddenFromRow" };
