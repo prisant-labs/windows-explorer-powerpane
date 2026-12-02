@@ -788,7 +788,12 @@ namespace PowerPane.UI
                 var child = items.Children[i] as FrameworkElement;
                 if (child == null) continue;
                 double top = child.TranslatePoint(new Point(0, 0), items).Y;
-                double mid = top + child.ActualHeight / 2;
+                // An expanded pin is its row plus its subfolders. The middle of the row, not of the
+                // whole subtree, splits before from after: otherwise the lower half of the row, where
+                // a split row passes a file drag on (#329), drew the line above the pin.
+                var node = child as FolderTreeNode;
+                double rowHeight = node != null && node.Row.ActualHeight > 0 ? node.Row.ActualHeight : child.ActualHeight;
+                double mid = top + rowHeight / 2;
                 if (y < mid) { index = i; lineY = top; return; }
             }
         }
