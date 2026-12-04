@@ -75,7 +75,7 @@ namespace PowerPane.UI.Settings.Pages
                 panel.Children.Add(placeholder);
                 int rowSlot = panel.Children.Count - 1;
 
-                LoadGroups(ctx, root, groups => ReplaceChild(panel, rowSlot, ProfileCard(ctx, index, p, groups.Count)));
+                LoadOnWorker(ctx, () => GroupStore.ListGroups(root), groups => ReplaceChild(panel, rowSlot, ProfileCard(ctx, index, p, groups.Count)));
             }
 
             var addButton = new Button { Content = "Add profile" };
@@ -147,10 +147,10 @@ namespace PowerPane.UI.Settings.Pages
             expander.AddChild(loadingRow);
             panel.Children.Add(expander.Root);
 
-            LoadGroups(ctx, root, groups =>
+            LoadOnWorker(ctx, () => ListWithTabs(root), groups =>
             {
                 // The expander built above is this render's own instance; a stale callback from a
-                // page the user has since left is already filtered out by IsCurrent inside LoadGroups.
+                // page the user has since left is already filtered out by IsCurrent inside LoadOnWorker.
                 expander.AddChild(BuildGroupRows(ctx, index, p, groups));
                 loadingRow.Visibility = Visibility.Collapsed;
             });
@@ -407,7 +407,7 @@ namespace PowerPane.UI.Settings.Pages
 
         // Internal for the page-build test (#120): BuildProfile adds these rows only once the
         // background listing comes back through WorkQueue.PostUI, which never runs in a test host.
-        internal FrameworkElement BuildGroupRows(SettingsPageContext ctx, int index, Profile p, List<Tuple<string, string>> groups)
+        internal FrameworkElement BuildGroupRows(SettingsPageContext ctx, int index, Profile p, List<GroupListing> groups)
         {
             var host = new StackPanel();
             for (int i = 0; i < groups.Count; i++)
@@ -438,10 +438,15 @@ namespace PowerPane.UI.Settings.Pages
         }
 
         private FrameworkElement BuildGroupRow(SettingsPageContext ctx, int profileIndex, Profile p,
-            List<Tuple<string, string>> groups, int groupIndex)
+            List<GroupListing> groups, int groupIndex)
         {
-            string folder = groups[groupIndex].Item1;
-            string name = groups[groupIndex].Item2;
+            var listing = groups[groupIndex];
+            string folder = listing.Folder;
+            // The pane's name for the group, from its tabs, not the group folder's own name, which
+            // goes stale as tabs change: a group made as "Archive" that gained two tabs in front
+            // read "Archive" here while the pane showed "Drafts / Reports / Archive".
+            string name = listing.Label;
+            var tabs = listing.Tabs;
             string root = ctx.Settings.ExpandedGroupsPathFor(p);
 
             var slot = new StackPanel();
@@ -450,7 +455,7 @@ namespace PowerPane.UI.Settings.Pages
 
             var up = ctx.Cards.IconButton("\uE70E", "Move " + name + " up", () =>
             {
-                var order = Reordered(groups.Select(g => g.Item1).ToList(), groupIndex, -1);
+                var order = Reordered(groups.Select(g => g.Folder).ToList(), groupIndex, -1);
                 CommitReorder(ctx, profileIndex, p, root, order);
             });
             up.IsEnabled = groupIndex > 0;
@@ -458,7 +463,7 @@ namespace PowerPane.UI.Settings.Pages
 
             var down = ctx.Cards.IconButton("\uE70D", "Move " + name + " down", () =>
             {
-                var order = Reordered(groups.Select(g => g.Item1).ToList(), groupIndex, 1);
+                var order = Reordered(groups.Select(g => g.Folder).ToList(), groupIndex, 1);
                 CommitReorder(ctx, profileIndex, p, root, order);
             });
             down.Margin = new Thickness(4, 0, 0, 0);
@@ -471,7 +476,7 @@ namespace PowerPane.UI.Settings.Pages
             {
                 slot.Children.Clear();
                 if (others.Count == 0) return; // nowhere to move to; mirrors the old window having no other column to drop on
-                slot.Children.Add(BuildMoveForm(ctx, profileIndex, p, folder, name, others, slot));
+                slot.Children.Add(BuildMoveForm(ctx, profileIndex, p, folder, name, tabs, others, slot));
             });
             move.IsEnabled = others.Count > 0;
             move.Margin = new Thickness(4, 0, 0, 0);
@@ -480,7 +485,7 @@ namespace PowerPane.UI.Settings.Pages
             var del = ctx.Cards.IconButton("\uE74D", "Delete group " + name, () =>
             {
                 slot.Children.Clear();
-                slot.Children.Add(ctx.Cards.ConfirmRow("Delete group \"" + name + "\"?", "Delete",
+                slot.Children.Add(ctx.Cards.ConfirmRow(DeleteQuestion(name, tabs), "Delete",
                     onConfirm: () =>
                     {
                         WorkQueue.Post(() =>
@@ -498,8 +503,18 @@ namespace PowerPane.UI.Settings.Pages
             del.Margin = new Thickness(4, 0, 0, 0);
             actions.Children.Add(del);
 
+            var row = ctx.Cards.ChildRow(name, actions);
+            // Every tab's name can run long, and ChildRow's label neither wraps nor trims, so the
+            // label ends in an ellipsis and the tooltip holds the whole name.
+            var label = row.Children.OfType<TextBlock>().FirstOrDefault();
+            if (label != null)
+            {
+                label.TextTrimming = TextTrimming.CharacterEllipsis;
+                label.ToolTip = name;
+            }
+
             var host = new StackPanel();
-            host.Children.Add(ctx.Cards.ChildRow(name, actions));
+            host.Children.Add(row);
             host.Children.Add(slot);
             return host;
         }
@@ -525,8 +540,20 @@ namespace PowerPane.UI.Settings.Pages
         /// held: same-root without Copy checked is the only no-op, via
         /// <see cref="MoveOrCopy"/>.</summary>
         private FrameworkElement BuildMoveForm(SettingsPageContext ctx, int srcIndex, Profile srcProfile,
-            string folder, string groupName, List<Tuple<Profile, int>> others, StackPanel slot)
+            string folder, string groupName, List<string> tabs, List<Tuple<Profile, int>> others, StackPanel slot)
         {
+            // A group moves or copies whole, with every tab in it. The line says so and names the
+            // tabs, so moving "Archive" is never a surprise when Archive is one of three tabs.
+            var scope = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(16, 8, 0, 0) };
+            scope.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
+            Action<bool> sayScope = isCopy =>
+            {
+                scope.Text = MoveScope(tabs, isCopy) ?? string.Empty;
+                scope.Visibility = scope.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+                AutomationProperties_SetName(scope, scope.Text);
+            };
+            sayScope(false);
+
             var combo = new ComboBox { Width = 160, Margin = new Thickness(0, 0, 8, 0) };
             AutomationProperties_SetName(combo, "Destination profile for " + groupName);
             foreach (var o in others) combo.Items.Add(o.Item1.Name);
@@ -537,8 +564,8 @@ namespace PowerPane.UI.Settings.Pages
             var go = new Button { Content = "Move", Margin = new Thickness(0, 0, 8, 0) };
             var cancel = new Button { Content = "Cancel" };
             // The button says what it will do, so a checked box never reads as a move.
-            copy.Checked += (s, e) => go.Content = "Copy";
-            copy.Unchecked += (s, e) => go.Content = "Move";
+            copy.Checked += (s, e) => { go.Content = "Copy"; sayScope(true); };
+            copy.Unchecked += (s, e) => { go.Content = "Move"; sayScope(false); };
             go.Click += (s, e) =>
             {
                 var dest = others[combo.SelectedIndex];
@@ -567,7 +594,11 @@ namespace PowerPane.UI.Settings.Pages
             row.Children.Add(copy);
             row.Children.Add(go);
             row.Children.Add(cancel);
-            return row;
+
+            var form = new StackPanel();
+            form.Children.Add(scope);
+            form.Children.Add(row);
+            return form;
         }
 
         // ---- setters (exact mirrors of SettingsPanel.xaml.cs at 068301b) ------
@@ -617,6 +648,55 @@ namespace PowerPane.UI.Settings.Pages
 
         // ---- testable decisions (no FrameworkElement, no disk) ---------------
 
+        /// <summary>One group as a Settings row shows it: its folder, the folder's own name, and its
+        /// tabs in the pane's order.</summary>
+        internal sealed class GroupListing
+        {
+            public string Folder;
+            public string FolderName;
+            public List<string> Tabs = new List<string>();
+
+            /// <summary>The pane's name for the group, built from its tabs.</summary>
+            public string Label { get { return GroupStore.DisplayName(Tabs, FolderName); } }
+        }
+
+        /// <summary>The groups under <paramref name="expandedRoot"/>, in order, each with its tab
+        /// names. Reads the disk, so it runs on the work lane.</summary>
+        internal static List<GroupListing> ListWithTabs(string expandedRoot)
+        {
+            return GroupStore.ListGroups(expandedRoot)
+                .Select(g => new GroupListing { Folder = g.Item1, FolderName = g.Item2, Tabs = GroupStore.TabNames(g.Item1) })
+                .ToList();
+        }
+
+        /// <summary>The line above the Move form that says every tab goes with the group, or null
+        /// for a group of one tab, whose row name already says everything that moves.</summary>
+        internal static string MoveScope(IList<string> tabs, bool copy)
+        {
+            if (tabs == null || tabs.Count < 2) return null;
+            return (copy ? "Copies " : "Moves ") + AllOf(tabs.Count) + " tabs in this group: " + Series(tabs) + ".";
+        }
+
+        /// <summary>The Delete confirmation. A group of several tabs says how many tabs go with it.</summary>
+        internal static string DeleteQuestion(string name, IList<string> tabs)
+        {
+            if (tabs == null || tabs.Count < 2) return "Delete group \"" + name + "\"?";
+            return "Delete group \"" + name + "\" and " + AllOf(tabs.Count) + " of its tabs?";
+        }
+
+        /// <summary>"both" for two, "all 3" for three or more.</summary>
+        private static string AllOf(int count)
+        {
+            return count == 2 ? "both" : "all " + count;
+        }
+
+        /// <summary>"A and B", or "A, B and C".</summary>
+        private static string Series(IList<string> items)
+        {
+            if (items.Count == 1) return items[0];
+            return string.Join(", ", items.Take(items.Count - 1)) + " and " + items[items.Count - 1];
+        }
+
         /// <summary>Swaps the folder at <paramref name="index"/> with its neighbour
         /// <paramref name="delta"/> away, or returns null when that would go past either end (the
         /// caller's Move up/down buttons are disabled at the ends, but this is checked again so a
@@ -650,15 +730,15 @@ namespace PowerPane.UI.Settings.Pages
             return true;
         }
 
-        private static void LoadGroups(SettingsPageContext ctx, string root, Action<List<Tuple<string, string>>> onLoaded)
+        private static void LoadOnWorker<T>(SettingsPageContext ctx, Func<T> read, Action<T> onLoaded)
         {
             WorkQueue.Post(() =>
             {
-                var groups = GroupStore.ListGroups(root);
+                var result = read();
                 WorkQueue.PostUI(() =>
                 {
                     if (!ctx.IsCurrent) return;
-                    onLoaded(groups);
+                    onLoaded(result);
                 });
             });
         }

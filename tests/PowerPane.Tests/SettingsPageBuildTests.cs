@@ -230,7 +230,7 @@ namespace PowerPane.Tests
             {
                 var page = (GroupsPage)f.Page("groups");
                 var profile = f.Settings.Current.Profiles[0];
-                var groups = GroupStore.ListGroups(f.WorkRoot);
+                var groups = GroupsPage.ListWithTabs(f.WorkRoot);
                 Assert.That(groups, Has.Count.EqualTo(2), "fixture should list two groups");
 
                 FrameworkElement rows = null;
@@ -247,7 +247,7 @@ namespace PowerPane.Tests
             {
                 var page = (GroupsPage)f.Page("groups");
                 var profile = f.Settings.Current.Profiles[1];
-                Assert.DoesNotThrow(() => page.BuildGroupRows(f.Context(), 1, profile, new List<Tuple<string, string>>()));
+                Assert.DoesNotThrow(() => page.BuildGroupRows(f.Context(), 1, profile, new List<GroupsPage.GroupListing>()));
             }
         }
 
