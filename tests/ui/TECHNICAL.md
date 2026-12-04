@@ -6,7 +6,7 @@ This page is for people who run, change or extend the UI suite. [README.md](READ
 
 | Path | What it holds | Runs where |
 |---|---|---|
-| `suite.txt` | The Sandbox suite list: 16 jobs, in order, with their timeouts and patterns | Read by `sandbox/run-suite.ps1` |
+| `suite.txt` | The Sandbox suite list: 17 jobs, in order, with their timeouts and patterns | Read by `sandbox/run-suite.ps1` |
 | `ci.txt` | The runner suite list, calibrated separately | Read by `ci/run-on-runner.ps1` |
 | `kit/guard.ps1` | The check that stops every kit script outside Windows Sandbox or a GitHub-hosted runner | Everywhere the kit runs |
 | `kit/world.ps1` | The demo world: invented folders, two PowerPane groups, the running app, one Explorer window, and `Reset-DemoWorld` | Sandbox and runner |
@@ -160,6 +160,7 @@ The two lists are calibrated separately. The runner is Windows Server 2025 with 
 | settings | Every Settings page, search, the keyboard walk, themes, the minimum size, and the open time (AC-24: a later open within 500 ms, the first open within 1000 ms) |
 | pin-menus | Pin menus for folders, files and dialogs, and the submenu |
 | pin-to-top | Pin to top, sorting, drags, moving to a group, and a restart (#301) |
+| tab-drag | Reordering a group's tabs by drag: a tab moved right lands where the marker showed, the selected tab stays selected, a tab dropped on its own place renames nothing, the drop marker goes away when a tab is dragged off the row onto a pin, and a restart keeps the order (#333). It notes how often the drop marker showed during the drag |
 | pin-hotkeys | Pin shortcuts Ctrl+Alt+1 to 9 (#299) |
 | duplicate-profile | Duplicate a profile (#300) |
 | profile-row | Hiding a profile from the profile row (#296) |
@@ -192,8 +193,11 @@ All runs below were on 2026-11-29 in Windows Sandbox unless the row says otherwi
 | Third `ui-smoke` run, [run 46366557189](https://github.com/prisant-labs/windows-explorer-powerpane/actions/runs/46366557189), with 15 jobs | v4.5.0 | `SUITE: FAIL (2 of 15 jobs)`: `quick-actions` and `beside-edges`. `pin-menus`, `pin-to-top` and `click-actions` passed. |
 | Fourth `ui-smoke` run, [run 46372777890](https://github.com/prisant-labs/windows-explorer-powerpane/actions/runs/46372777890), with 15 jobs | v4.5.0 | `SUITE: FAIL (1 of 15 jobs)`: `beside-edges` failed its dialog left-edge case and passed its other 11 checks. The other 14 jobs passed, so `beside-edges` left `ci.txt` until that case was diagnosed (the dialog's minimum width, fixed for #320). |
 | The hit test and the drag setting in the Sandbox | v4.5.0 with the #317 fix | `SUITE: PASS (16 jobs)` in 34.2 minutes, with the two known failures. |
+| `tab-drag` control, 2026-12-04 | v4.6.0 as released | `tab-drag` fails 8 checks, as it must: Alpha moved right landed last, the selection moved to whichever tab took the selected tab's place, a tab dropped on its own place moved one step right, and the marker count dropped to 1 in 5 of 12 samples during the drag |
+| `tab-drag` on a first version of the fix, 2026-12-04 | The branch before the drop-order fix | `SUITE: FAIL (1 of 17 jobs)`: the marker stayed shown, but a tab dragged right did not move, because the drop read its position after removing the placeholder it landed on. The job caught a bug the unit tests could not |
+| The tab-drag and drive-name fixes, 2026-12-04 | The branch with the drop-order fix | `SUITE: PASS (17 jobs)` in 40.4 minutes, with the known `beside-edges` sample |
 
-Only `dialog-narrow-311` has a proven control. The other jobs pass on good builds, but nobody has yet shown that each one fails on a build with its bug. Confidence that `dialog-narrow-311` guards #311: medium, from one control run. The bug is a timing race, and in that run only the toolbar half of it showed.
+Only `dialog-narrow-311` and `tab-drag` have a proven control. The other jobs pass on good builds, but nobody has yet shown that each one fails on a build with its bug. Confidence that `dialog-narrow-311` guards #311: medium, from one control run. The bug is a timing race, and in that run only the toolbar half of it showed. Confidence that `tab-drag` guards the tab reorder: high for the order and the selection, which failed on every check in the control; medium for the marker check, which samples UI Automation during the drag.
 
 ### Known failures
 
@@ -222,6 +226,7 @@ AC-24 gives Settings a 500 ms budget to open. Since #325 the Sandbox judges that
 | pin-menus | Yes | Yes, since the small-screen fix. In the first run, the job closed a menu with a click at (1400, 900), which is off a 1024x768 screen. Windows moved the click into the corner, onto the taskbar's Show desktop button, and every later step met a minimized Explorer. The job now clicks inside the screen's work area. |
 | quick-actions | Yes | Yes, since run 4. The Missing demo row was below the pane's visible area on the short screen. WPF still gives such a row its full rectangle, so a click at its centre landed on whatever covered that point; runs 1 to 3 failed this way. `Invoke-ClickName` now hit-tests the centre and, when something else is there, scrolls the row into view through the pane's scroll pattern. |
 | beside-edges | Yes | Back on `ci.txt` for [#320 (beside-edges dialog case on the runner)](https://github.com/prisant-labs/windows-explorer-powerpane/issues/320), pending its first runner pass. Three runner causes are fixed: in runs 1 and 2 the fixed 1300x800 rectangle ran off the screen and the corner press hit Show desktop, so the job now fits the rectangle to the screen; in run 3 every sample read flush because the runner has "Show window contents while dragging" off, so Windows dragged an outline, and the job now turns that setting on for its run. In run 4 every Explorer case and five of the six dialog cases passed, but the dialog left-edge drag did not move the dialog. The cause was the dialog's minimum width on the small screen, a harness cause and not a PowerPane bug: the fitted 597 px rectangle was already at the Save dialog's minimum, so the dialog could not get narrower. The job now measures that minimum and sizes the dialog at least 150 px above it, on a small screen only. |
+| tab-drag | Yes | Not yet. Added on 2026-12-04; it joins `ci.txt` after it passes on the runner, as "Adding a job" says |
 
 A job stays out of `ci.txt` when it fails on the runner and passes in the Sandbox on the same build, and its row here then says what failed. When the cause is found, the row says whether the runner or PowerPane caused it. A job comes back into `ci.txt` after it passes on the runner. Most of the runner failures came from the runner's small screen or its display settings, not from PowerPane, so a job that uses fixed screen positions should take them from `[System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea`. The fourth was a PowerPane bug that only a machine with a network shows.
 

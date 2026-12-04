@@ -351,7 +351,16 @@ namespace PowerPane.UI
             };
             scroller.AllowDrop = true;
             scroller.DragOver += (s, e) => OnTabBarDragOver(bar, group, e);
-            scroller.DragLeave += (s, e) => RemoveTabPlaceholder();
+            // WPF raises DragLeave each time the pointer crosses from one tab to the next inside the
+            // row, and when the placeholder appears under it, so the placeholder blinked out between
+            // DragOvers (#333). Only a pointer that has really left the row takes it away. The cursor
+            // is read from Windows: DragLeave's own position is measured from the wrong element (WPF
+            // passes the new target's point with the old target, and (0,0) when the drag leaves the
+            // window), so it can read as inside the row after the pointer has left.
+            scroller.DragLeave += (s, e) =>
+            {
+                if (!CursorIsOver(scroller)) RemoveTabPlaceholder();
+            };
             scroller.Drop += (s, e) => OnTabBarDrop(bar, group, e);
             Grid.SetColumn(scroller, 1);
             grid.Children.Add(scroller);
@@ -479,8 +488,12 @@ namespace PowerPane.UI
         private void OnTabBarDrop(StackPanel bar, PinnedGroup group, DragEventArgs e)
         {
             e.Handled = true;
-            RemoveTabPlaceholder();
+            // Measure before the placeholder goes. The pointer is usually over the placeholder at the
+            // drop, so it is the drop's target, and a position read from a removed target is not
+            // where the pointer is: every drop to the right then counted as a drop on the tab's own
+            // place and did nothing. ComputeTabIndex already allows for the placeholder.
             int index = ComputeTabIndex(bar, e);
+            RemoveTabPlaceholder();
             if (e.Data.GetDataPresent(TabFormat))
             {
                 var tr = e.Data.GetData(TabFormat) as TabRef;
@@ -490,20 +503,68 @@ namespace PowerPane.UI
             OnGroupDrop(group, e);
         }
 
+        // The gap among the row's tabs, dragged tab included, that the pointer is over. Tabs are measured
+        // where they sit without the placeholder: it pushes the tabs after it to the right, and measuring
+        // them there moved the target, which moved the placeholder back, so it flipped between two
+        // places near a tab's middle (#333).
         private int ComputeTabIndex(System.Windows.Controls.Panel bar, DragEventArgs e)
         {
             double x = e.GetPosition(bar).X;
-            int idx = 0;
+            var lefts = new List<double>();
+            var widths = new List<double>();
+            double shift = 0;
             foreach (var child in bar.Children)
             {
                 var fe = child as FrameworkElement;
                 if (fe == null) continue;
                 var t = fe.Tag as string;
-                if (t != "tab") continue; // skip the placeholder
-                double left = fe.TranslatePoint(new Point(0, 0), bar).X;
-                if (x > left + fe.ActualWidth / 2) idx++; else break;
+                if (t == "ph") { shift = fe.ActualWidth + fe.Margin.Left + fe.Margin.Right; continue; }
+                if (t != "tab") continue;
+                lefts.Add(fe.TranslatePoint(new Point(0, 0), bar).X - shift);
+                widths.Add(fe.ActualWidth);
+            }
+            return TabGapAt(x, lefts, widths);
+        }
+
+        /// <summary>The gap, from 0 before the first tab to the tab count after the last, that x falls in:
+        /// the number of tabs whose middle lies left of x. lefts and widths describe the tabs in order,
+        /// laid out without the drag placeholder.</summary>
+        internal static int TabGapAt(double x, IList<double> lefts, IList<double> widths)
+        {
+            int idx = 0;
+            for (int i = 0; i < lefts.Count; i++)
+            {
+                if (x > lefts[i] + widths[i] / 2) idx++; else break;
             }
             return idx;
+        }
+
+        /// <summary>Turns a gap counted with the dragged tab still in the row into an index in the row
+        /// without it, which is what the reorder inserts into. A gap to the right of the tab's old place
+        /// is one less once the tab is lifted out; without this, a tab moved right landed one place too
+        /// far (#333).</summary>
+        internal static int TabIndexWithoutSource(int gap, int sourceIndex)
+        {
+            return sourceIndex >= 0 && sourceIndex < gap ? gap - 1 : gap;
+        }
+
+        internal static bool IsInside(Point p, Size size)
+        {
+            return p.X >= 0 && p.Y >= 0 && p.X < size.Width && p.Y < size.Height;
+        }
+
+        // False when the cursor cannot be read or the element is not on screen, so a doubtful
+        // DragLeave still removes the placeholder, as it always did.
+        private static bool CursorIsOver(FrameworkElement element)
+        {
+            try
+            {
+                PowerPane.Interop.NativeMethods.POINT pt;
+                if (!PowerPane.Interop.NativeMethods.GetCursorPos(out pt)) return false;
+                if (PresentationSource.FromVisual(element) == null) return false;
+                return IsInside(element.PointFromScreen(new Point(pt.X, pt.Y)), element.RenderSize);
+            }
+            catch { return false; }
         }
 
         private void ShowTabPlaceholder(StackPanel bar, int index, string name)
@@ -547,6 +608,9 @@ namespace PowerPane.UI
             if (src.Item2 == null) return;
             if (ReferenceEquals(src.Item1, destGroup))
             {
+                int from = destGroup.Tabs.IndexOf(src.Item2);
+                index = TabIndexWithoutSource(index, from);
+                if (index == from) return; // dropped where it was: nothing to rename or rebuild
                 var ordered = destGroup.Tabs.Where(t => !ReferenceEquals(t, src.Item2)).ToList();
                 if (index < 0) index = 0;
                 if (index > ordered.Count) index = ordered.Count;
