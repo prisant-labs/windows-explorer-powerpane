@@ -1411,13 +1411,19 @@ namespace PowerPane.Services
             return path;
         }
 
-        private static string SafeLeaf(string targetPath)
+        /// <summary>The name a new pin for targetPath gets: its last path part, with the characters a
+        /// file name cannot hold taken out. A drive root has no last part, so D:\ gives "D". The
+        /// name must be clean here, because AddPinAtIndex builds its final file name from it without
+        /// UniqueLink: "D:" made "003_D:.lnk", the rename failed, and the next scan recovered the
+        /// shortcut as "Recovered" (#332).</summary>
+        internal static string SafeLeaf(string targetPath)
         {
             try
             {
-                var trimmed = targetPath.TrimEnd('\\', '/');
+                var trimmed = (targetPath ?? string.Empty).TrimEnd('\\', '/');
                 var leaf = Path.GetFileName(trimmed);
                 if (string.IsNullOrEmpty(leaf)) leaf = trimmed;
+                leaf = Sanitize(leaf);
                 return string.IsNullOrEmpty(leaf) ? "Folder" : leaf;
             }
             catch { return "Folder"; }

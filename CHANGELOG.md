@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- A drive dragged into a tab, such as `D:\` from This PC, is now named for its drive letter. Before, a drive dropped at a place in a tab became a pin named "Recovered": its name kept the colon, which a file name cannot hold, so the pin's shortcut could not take its name. Pins already named "Recovered" still open the right drive, and renaming them fixes them ([#332](https://github.com/prisant-labs/windows-explorer-powerpane/issues/332)).
+
 ## [4.6.0] - 2026-12-01
 
 Dropping files from Explorer onto a folder in the pane no longer moves or copies them unless you turn it on, and every drag from Explorer now says what the drop will do.

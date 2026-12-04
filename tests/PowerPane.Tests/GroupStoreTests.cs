@@ -593,6 +593,46 @@ namespace PowerPane.Tests
             }
         }
 
+        // ---- a new pin's name (#332) ------------------------------------------------------------
+        // A drive root has no last path part. Its name kept the colon, which no file name may hold, so a
+        // drive dropped at a position in a tab became a pin named "Recovered".
+
+        [TestCase(@"D:\", "D")]
+        [TestCase(@"D:", "D")]
+        [TestCase(@"C:\Demo\Projects", "Projects")]
+        [TestCase(@"C:\Demo\Projects\", "Projects")]
+        [TestCase(@"\\demo-server\share\", "share")]
+        [TestCase(@"C:\Demo\notes.txt", "notes.txt")]
+        [TestCase("", "Folder")]
+        [TestCase(null, "Folder")]
+        public void SafeLeaf_GivesANameAFileCanHold(string target, string expected)
+        {
+            Assert.That(GroupStore.SafeLeaf(target), Is.EqualTo(expected));
+        }
+
+        [Test]
+        public void AddPinAtIndex_ADriveRoot_IsNamedForTheDrive()
+        {
+            using (var f = new TwoProfiles())
+            {
+                f.Store.ScanOnce();
+                var tab = f.Store.Groups.First(g => g.Name == "Alpha").Tabs[0];
+                var first = MakeFolder(f.Temp, "Apollo");
+                f.Store.AddPins(tab, new[] { first });
+                tab = f.Store.Groups.First(g => g.Name == "Alpha").Tabs[0];
+
+                // The drive the test's own folder is on. Only a shortcut to it is written, in the
+                // test's folder; the drive itself is not touched.
+                var root = Path.GetPathRoot(f.Temp.Path);
+                f.Store.AddPinAtIndex(tab, root, 0);
+
+                var names = f.Store.Groups.First(g => g.Name == "Alpha").Tabs[0].Items.Select(i => i.DisplayName).ToList();
+                var drive = root.TrimEnd('\\').TrimEnd(':');
+                Assert.That(names, Is.EqualTo(new[] { drive, "Apollo" }));
+                Assert.That(Directory.GetFiles(Path.Combine(f.GroupA, "01_Main"), "~*"), Is.Empty, "no shortcut is left under a temporary name");
+            }
+        }
+
         [Test]
         public void AddTab_SelectTrue_ThenAddPin_LandsInNewTab()
         {
