@@ -836,9 +836,26 @@ namespace PowerPane.Services
                         Path.Combine(parent, (i + 1).ToString("00") + "_" + t.Name)));
                 }
                 TwoPhaseRename(plan, isDir: true);
+                // The selection is kept by index, so without this the tab that lands in the selected
+                // tab's old place became the selected tab after every reorder (#333). Ask the scan
+                // to select the selected tab at its new folder, as "Add tab" does (#253).
+                var keep = SelectedTabDestination(group, plan);
+                if (keep != null) RequestSelect(keep, DateTime.UtcNow);
             }
             catch (Exception ex) { Log.Error("ReorderTabs failed", ex); }
             ScanOnce(); RaiseChanged();
+        }
+
+        /// <summary>The folder the group's selected tab moves to in a reorder plan of (from, temp, to)
+        /// renames, or null when no tab is selected or the plan does not move it. Paths compare
+        /// ignoring case, as the scan's do.</summary>
+        internal static string SelectedTabDestination(PinnedGroup group, IList<Tuple<string, string, string>> plan)
+        {
+            var active = group != null ? group.Active : null;
+            if (active == null || plan == null) return null;
+            foreach (var step in plan)
+                if (string.Equals(step.Item1, active.FolderPath, StringComparison.OrdinalIgnoreCase)) return step.Item3;
+            return null;
         }
 
         // Move a tab into another group as a tab (optionally at an index).

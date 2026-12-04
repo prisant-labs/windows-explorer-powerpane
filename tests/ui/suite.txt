@@ -33,6 +33,7 @@ tabs              | jobs\tabs.ps1               | 150
 settings          | jobs\settings.ps1           | 360
 pin-menus         | jobs\pin-menus.ps1          | 300
 pin-to-top        | jobs\pin-to-top.ps1         | 600
+tab-drag          | jobs\tab-drag.ps1           | 300
 pin-hotkeys       | jobs\pin-hotkeys.ps1        | 600
 duplicate-profile | jobs\duplicate-profile.ps1  | 600
 profile-row       | jobs\profile-row.ps1        | 400

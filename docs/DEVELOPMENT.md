@@ -46,7 +46,7 @@ The tests live in `tests/PowerPane.Tests`, an SDK-style `net48` NUnit project. I
 The unit tests cannot see Explorer, tabs or file dialogs, so `tests/ui/` holds a UI regression suite that runs the real app against invented demo folders. It runs only in Windows Sandbox or on a GitHub-hosted runner, because it deletes PowerPane's data and drives the desktop, and every script in it refuses to run anywhere else.
 
 ```powershell
-pwsh -File tests/ui/sandbox/run-suite.ps1 -Dev   # 16 jobs in Windows Sandbox, about 35 minutes
+pwsh -File tests/ui/sandbox/run-suite.ps1 -Dev   # 17 jobs in Windows Sandbox, about 40 minutes
 ```
 
 Run it before every release and after any change in `Explorer/`, `Interop/`, a pane section, `GroupStore`, or the Settings window. It needs Windows 10 or 11 Pro or Enterprise with the Windows Sandbox feature on. [tests/ui/README.md](../tests/ui/README.md) explains the suite in plain English, and [tests/ui/TECHNICAL.md](../tests/ui/TECHNICAL.md) covers the result format, the suite lists and how to add a job.

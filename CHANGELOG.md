@@ -4,6 +4,9 @@
 
 ### Fixed
 - A drive dragged into a tab, such as `D:\` from This PC, is now named for its drive letter. Before, a drive dropped at a place in a tab became a pin named "Recovered": its name kept the colon, which a file name cannot hold, so the pin's shortcut could not take its name. Pins already named "Recovered" still open the right drive, and renaming them fixes them ([#332](https://github.com/prisant-labs/windows-explorer-powerpane/issues/332)).
+- Reordering tabs by drag no longer changes which tab is selected. Before, the selection stayed in the same place, so dropping a tab at the front of the row selected it and changed the folders shown below ([#333](https://github.com/prisant-labs/windows-explorer-powerpane/issues/333)).
+- A tab dragged to the right now lands where the drop marker shows. Before, it landed one place further right, so the first of three tabs dragged between the other two ended up last ([#333](https://github.com/prisant-labs/windows-explorer-powerpane/issues/333)).
+- The drop marker in the tab row now stays shown while a tab is dragged across the row. Before, it vanished and came back as the pointer crossed from one tab to the next ([#333](https://github.com/prisant-labs/windows-explorer-powerpane/issues/333)).
 
 ## [4.6.0] - 2026-12-01
 
