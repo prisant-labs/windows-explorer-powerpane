@@ -44,3 +44,5 @@ The suite passes only when its last line reads `SUITE: PASS`. A run that ends in
 ## Reporting a run
 
 Give the build (file version and the SHA-256 prefix from `summary.md`), the `SUITE:` line, every job that did not pass with its first failure, every known failure that appeared, and the run folder. Say which claims you checked in the logs and which you took from the summary.
+
+For a `beside-edges` miss, give the case, the offset, and whether the offset equals one drag step. A one-step offset is the delayed hide that TECHNICAL.md's "The first sample of a hide case" explains. Runner job logs are UTF-16, so convert them before searching, for example with `iconv -f UTF-16 -t UTF-8`.
