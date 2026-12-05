@@ -40,6 +40,18 @@ namespace PowerPane.Services
         private Timer _debounce;
         private readonly object _gate = new object();
         private readonly CoalescedPost _rescan;
+        // Temporary names a scan found and left alone, with the UTC time each was first seen (#338).
+        // Only ScanCore touches it, under _scanLock.
+        private readonly Dictionary<string, DateTime> _tempsSeen = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+        private Timer _recheck;
+
+        /// <summary>The clock RecoverTemps reads. Tests replace it to step past TempGrace (#338).</summary>
+        internal Func<DateTime> Clock = () => DateTime.UtcNow;
+
+        /// <summary>Asks for one more scan after the delay, when a scan left a temporary name waiting.
+        /// Defaults to a timer that requests a rescan; tests replace it so no scan runs after their
+        /// folder is gone (#338).</summary>
+        internal Action<TimeSpan> ScheduleRecheck;
 
         private readonly Action<string> _info;
         private readonly Action<Action> _post;
@@ -61,6 +73,19 @@ namespace PowerPane.Services
             // A field initializer cannot call an instance method (CS0236), so this is built here
             // instead of alongside _debounce and _gate above.
             _rescan = new CoalescedPost(() => { ScanOnce(); RaiseChanged(); }, WorkQueue.Post);
+            ScheduleRecheck = RecheckLater;
+        }
+
+        // Without this second scan, a name stranded by a crash would wait for some unrelated change
+        // in the folder, and the pin picker, which has no watcher, would never recover it (#338).
+        private void RecheckLater(TimeSpan delay)
+        {
+            lock (_gate)
+            {
+                if (_recheck == null)
+                    _recheck = new Timer(_ => _rescan.Request(), null, Timeout.Infinite, Timeout.Infinite);
+            }
+            _recheck.Change(delay, Timeout.InfiniteTimeSpan);
         }
 
         public string Root { get { return _settings.ExpandedGroupsPath; } }
@@ -219,15 +244,25 @@ namespace PowerPane.Services
             {
                 root = Root;
                 Directory.CreateDirectory(root);
-                RecoverTemps(root);
+                if (RecoverTemps(root, _tempsSeen, Clock()))
+                    ScheduleRecheck(TempGrace + TimeSpan.FromMilliseconds(500));
 
                 foreach (var dir in Directory.GetDirectories(root))
                 {
+                    // A temporary name still waiting belongs to a reorder that may be running in
+                    // another process. Listing it would show the raw name, and an edit built on it
+                    // would rename that process's entry out from under it (#338).
+                    if (IsTempName(Path.GetFileName(dir))) continue;
                     int order; string name;
                     Split(Path.GetFileName(dir), out order, out name);
                     var group = new PinnedGroup { Name = name, FolderPath = dir, Order = order };
 
-                    var subdirs = Directory.GetDirectories(dir);
+                    var all = Directory.GetDirectories(dir);
+                    var subdirs = all.Where(d => !IsTempName(Path.GetFileName(d))).ToArray();
+                    // Every tab is mid-reorder. Read as an empty group, it would get an implicit tab,
+                    // and loose shortcuts would be moved into a new first tab, so skip it until the
+                    // reorder finishes or the entries are recovered.
+                    if (subdirs.Length == 0 && all.Length > 0) continue;
                     var loose = Directory.GetFiles(dir, "*.lnk");
 
                     if (subdirs.Length == 0 && loose.Length > 0)
@@ -446,6 +481,7 @@ namespace PowerPane.Services
                     continue;
                 }
                 if (!fi.Extension.Equals(".lnk", StringComparison.OrdinalIgnoreCase)) continue;
+                if (IsTempName(fi.Name)) continue;   // a pin still being written or reordered (#338)
                 int o; bool top; string disp;
                 SplitPin(Path.GetFileNameWithoutExtension(fi.Name), out o, out top, out disp);
                 pins.Add(new PinnedFolder { DisplayName = disp, LinkPath = fi.FullName, Order = o, PinnedToTop = top, AddedUtc = fi.CreationTimeUtc });
@@ -523,31 +559,71 @@ namespace PowerPane.Services
             return dir;
         }
 
-        // Bring back anything stranded under a temp name by a reorder that died halfway (crash,
-        // locked folder, antivirus). Recovered entries sort to the end but keep their contents.
-        private static void RecoverTemps(string root)
+        /// <summary>How long a temporary name must stay in place before a scan renames it to
+        /// "Recovered" (#338). A reorder or a new pin normally finishes within milliseconds. The pin
+        /// picker is a separate process with its own store, and no lock spans the two, so a scan in one
+        /// could find the other's reorder halfway through. Only a name still there this long after a
+        /// scan first saw it is taken as stranded.</summary>
+        internal static readonly TimeSpan TempGrace = TimeSpan.FromSeconds(5);
+
+        /// <summary>True for the temporary names a reorder (~ord~) or a new pin (~new~) uses.</summary>
+        internal static bool IsTempName(string name)
         {
+            return name != null
+                && (name.StartsWith("~ord~", StringComparison.OrdinalIgnoreCase)
+                    || name.StartsWith("~new~", StringComparison.OrdinalIgnoreCase));
+        }
+
+        /// <summary>Bring back anything stranded under a temporary name by a reorder that died halfway
+        /// (crash, locked folder, antivirus). Recovered entries sort to the end but keep their contents.
+        /// A temporary name is renamed only when an earlier scan saw it at least TempGrace before
+        /// <paramref name="now"/>; seen records first sightings and drops names that are gone, because
+        /// a rename keeps an entry's old timestamps and the disk cannot tell its age (#338). Returns
+        /// true when a name is left waiting, so the caller schedules another scan.</summary>
+        internal static bool RecoverTemps(string root, IDictionary<string, DateTime> seen, DateTime now)
+        {
+            bool waiting = false;
+            bool listed = false;
+            var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            // Renamed at once only when a scan has seen it long enough; otherwise remembered.
+            Action<string, string, bool> consider = (path, destBase, isDir) =>
+            {
+                found.Add(path);
+                DateTime first;
+                if (!seen.TryGetValue(path, out first)) { seen[path] = now; waiting = true; return; }
+                if (now - first < TempGrace) { waiting = true; return; }
+                // A rename that fails is retried by the next scan, but does not keep rescanning:
+                // a name that stays locked would otherwise rescan every pin every few seconds.
+                if (TryRename(path, destBase, isDir)) seen.Remove(path);
+            };
             try
             {
                 foreach (var dir in Directory.GetDirectories(root, "~ord~*"))
-                    TryRename(dir, Path.Combine(root, "99_Recovered"), isDir: true);
+                    consider(dir, Path.Combine(root, "99_Recovered"), true);
                 foreach (var group in Directory.GetDirectories(root))
                 {
                     foreach (var sub in Directory.GetDirectories(group, "~ord~*"))
-                        TryRename(sub, Path.Combine(group, "99_Recovered"), isDir: true);
+                        consider(sub, Path.Combine(group, "99_Recovered"), true);
                     foreach (var tabDir in Directory.GetDirectories(group))
                     {
                         foreach (var f in Directory.GetFiles(tabDir, "~ord~*.lnk"))
-                            TryRename(f, Path.Combine(tabDir, "999_Recovered.lnk"), isDir: false);
+                            consider(f, Path.Combine(tabDir, "999_Recovered.lnk"), false);
                         foreach (var f in Directory.GetFiles(tabDir, "~new~*.lnk"))
-                            TryRename(f, Path.Combine(tabDir, "999_Recovered.lnk"), isDir: false);
+                            consider(f, Path.Combine(tabDir, "999_Recovered.lnk"), false);
                     }
                 }
+                listed = true;
             }
             catch (Exception ex) { Log.Error("recover temps", ex); }
+            // Forget names that are gone, such as a reorder that finished or a groups folder left by a
+            // profile switch. After a listing that failed partway, keep them all, since a name missing
+            // from it may still be there.
+            if (listed)
+                foreach (var key in seen.Keys.Where(k => !found.Contains(k)).ToList()) seen.Remove(key);
+            return waiting;
         }
 
-        private static void TryRename(string src, string destBase, bool isDir)
+        private static bool TryRename(string src, string destBase, bool isDir)
         {
             try
             {
@@ -560,8 +636,9 @@ namespace PowerPane.Services
                     dest = Path.Combine(dir, name + " (" + (++n) + ")" + ext);
                 if (isDir) Directory.Move(src, dest); else File.Move(src, dest);
                 Log.Info("recovered stranded temp '" + src + "' -> '" + dest + "'");
+                return true;
             }
-            catch (Exception ex) { Log.Error("recover temp '" + src + "'", ex); }
+            catch (Exception ex) { Log.Error("recover temp '" + src + "'", ex); return false; }
         }
 
         private static void Materialize(string groupDir, string name, string[] looseLnks)
@@ -1691,6 +1768,7 @@ namespace PowerPane.Services
         {
             try { _watcher?.Dispose(); } catch { }
             try { _debounce?.Dispose(); } catch { }
+            try { _recheck?.Dispose(); } catch { }
         }
     }
 }

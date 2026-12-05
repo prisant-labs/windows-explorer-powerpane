@@ -1084,6 +1084,63 @@ namespace PowerPane.Tests
         }
 
         [Test]
+        public void ScanOnce_HidesWaitingTemporaryNames_AndRecoversThemOnTheRecheck()
+        {
+            // A scan in the pin picker's process could find the tray's reorder halfway through (#338).
+            using (var f = new TwoProfiles())
+            {
+                var now = new System.DateTime(2026, 12, 5, 12, 0, 0, System.DateTimeKind.Utc);
+                var rechecks = new List<System.TimeSpan>();
+                f.Store.Clock = () => now;
+                f.Store.ScheduleRecheck = rechecks.Add;
+                Directory.CreateDirectory(Path.Combine(f.GroupA, "~ord~tab"));
+                Touch(MainDir(f), "~new~pin.lnk");
+
+                f.Store.ScanOnce();
+
+                var alpha = f.Store.Groups[0];
+                Assert.That(alpha.Tabs.Select(t => t.Name), Is.EqualTo(new[] { "Main", "Second" }));
+                Assert.That(alpha.Tabs[0].Items, Is.Empty);
+                Assert.That(rechecks.Count, Is.EqualTo(1));
+                Assert.That(rechecks[0], Is.GreaterThan(GroupStore.TempGrace));
+
+                now += GroupStore.TempGrace;
+                f.Store.ScanOnce();
+
+                alpha = f.Store.Groups[0];
+                Assert.That(alpha.Tabs.Select(t => t.Name), Is.EqualTo(new[] { "Main", "Second", "Recovered" }));
+                Assert.That(alpha.Tabs[0].Items.Select(p => p.DisplayName), Is.EqualTo(new[] { "Recovered" }));
+                Assert.That(rechecks.Count, Is.EqualTo(1));
+            }
+        }
+
+        [Test]
+        public void ScanOnce_SkipsAGroupWhoseEveryTabIsWaiting_WithoutGivingItAnImplicitTab()
+        {
+            // Read as an empty group, it would show an implicit tab, and a first write would create a
+            // second tab folder beside the one being renamed (#338).
+            using (var f = new TwoProfiles())
+            {
+                var now = new System.DateTime(2026, 12, 5, 12, 0, 0, System.DateTimeKind.Utc);
+                f.Store.Clock = () => now;
+                f.Store.ScheduleRecheck = _ => { };
+                var gamma = Path.Combine(f.RootA, "02_Gamma");
+                Directory.Move(Path.Combine(gamma, "01_Main"), Path.Combine(gamma, "~ord~tab"));
+
+                f.Store.ScanOnce();
+
+                Assert.That(f.Store.Groups.Select(g => g.Name), Is.EqualTo(new[] { "Alpha" }));
+                Assert.That(Directory.GetDirectories(gamma).Select(Path.GetFileName), Is.EqualTo(new[] { "~ord~tab" }));
+
+                now += GroupStore.TempGrace;
+                f.Store.ScanOnce();
+
+                Assert.That(f.Store.Groups.Select(g => g.Name), Is.EqualTo(new[] { "Alpha", "Gamma" }));
+                Assert.That(f.Store.Groups[1].Tabs.Select(t => t.Name), Is.EqualTo(new[] { "Recovered" }));
+            }
+        }
+
+        [Test]
         public void SetPinSort_Name_WritesTheMarkerAndLeavesFileNames()
         {
             using (var f = new TwoProfiles())
