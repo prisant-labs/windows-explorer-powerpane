@@ -25,6 +25,11 @@ namespace PowerPane.Services
 
         public event Action Pressed;
 
+        /// <summary>True when the shortcut is on and readable, but Windows refused it because another
+        /// program holds that combination (#309). False when it registered, is off, or could not be
+        /// read, which the log reports instead.</summary>
+        public bool Refused { get; private set; }
+
         private sealed class Sink : NativeWindow
         {
             public Action<Message> OnMessage;
@@ -58,6 +63,7 @@ namespace PowerPane.Services
         public void Apply(bool enabled, string spec)
         {
             Unregister();
+            Refused = false;
             if (!enabled) return;
 
             uint mods; uint vk;
@@ -69,6 +75,7 @@ namespace PowerPane.Services
             }
 
             _registered = NM.RegisterHotKey(_sink.Handle, _id, mods, vk);
+            Refused = !_registered;
             if (!_registered)
                 Log.Event("shortcut", "the " + _purpose + " shortcut \"" + spec +
                     "\" is already taken by another program or shortcut, so it was not registered.");

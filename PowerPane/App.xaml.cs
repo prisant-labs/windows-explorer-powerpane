@@ -244,9 +244,15 @@ namespace PowerPane
         /// program holds that combination (#299). The Keyboard page shows them.</summary>
         internal static List<int> PinHotkeysRefused { get; private set; } = new List<int>();
 
-        /// <summary>Raised after the pin shortcuts are applied, so an open Keyboard page can show
-        /// which keys Windows refused.</summary>
-        internal static event Action PinHotkeysApplied;
+        /// <summary>Whether Windows refused the keyboard navigation shortcut, or the quick switcher
+        /// shortcut, at the last apply, because another program holds it (#309). The Keyboard page
+        /// says so on each shortcut's card.</summary>
+        internal static bool KeyboardNavRefused { get; private set; }
+        internal static bool QuickSwitcherRefused { get; private set; }
+
+        /// <summary>Raised after every shortcut is applied, so an open Keyboard page can show which
+        /// keys Windows refused.</summary>
+        internal static event Action HotkeysApplied;
 
         /// <summary>Re-read the keyboard settings and register or drop each shortcut. It runs after
         /// every save, which includes a profile switch, so the active profile's pin keys follow.</summary>
@@ -258,16 +264,18 @@ namespace PowerPane
             // older shortcuts register; otherwise a shortcut set to it stayed off until the next save.
             if (_pinHotkeys != null) _pinHotkeys.Apply(false, null, null);
             _hotkeys.Apply(s.KeyboardNav, s.KeyboardNavHotkey);
+            KeyboardNavRefused = _hotkeys.Refused;
             if (_switcherHotkey != null) _switcherHotkey.Apply(s.QuickSwitcher, s.QuickSwitcherHotkey);
+            QuickSwitcherRefused = _switcherHotkey != null && _switcherHotkey.Refused;
             if (_pinHotkeys != null)
             {
                 var profile = s.ActiveProfile;
                 var entries = profile == null ? null : profile.PinHotkeys;
                 var slots = entries == null ? new List<int>() : entries.Where(e => e != null).Select(e => e.Slot).Distinct().ToList();
                 PinHotkeysRefused = _pinHotkeys.Apply(s.PinHotkeys, s.PinHotkeyModifiers, slots);
-                var h = PinHotkeysApplied;
-                if (h != null) h();
             }
+            var h = HotkeysApplied;
+            if (h != null) h();
         }
 
         /// <summary>Send the window in front to the folder that holds this pin shortcut (#299). The

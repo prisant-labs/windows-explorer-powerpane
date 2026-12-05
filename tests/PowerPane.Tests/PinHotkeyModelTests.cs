@@ -218,6 +218,59 @@ namespace PowerPane.Tests
             Assert.That(KeyboardPage.PinListSignature(s, none), Is.Not.EqualTo(before), "another profile");
         }
 
+        // ---- the two older shortcuts (#309) ------------------------------------
+
+        [Test]
+        public void KeyboardPage_ShortcutDescription_LeadsWithTheRefusedNote()
+        {
+            const string text = "Modifiers joined with +, ending in a key.";
+            Assert.That(KeyboardPage.ShortcutDescription(text, false), Is.EqualTo(text));
+            Assert.That(KeyboardPage.ShortcutDescription(text, true),
+                Is.EqualTo("Windows refused this key, because another program holds it. " + text));
+        }
+
+        [Test]
+        public void KeyboardPage_RefusedNote_UsesTheSameWordsAsPinShortcuts()
+        {
+            Assert.That(KeyboardPage.ShortcutDescription("x", true), Does.StartWith(KeyboardPage.PinShortcutNote(false, true)));
+        }
+
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        public void KeyboardPage_PageSignature_ChangesWhenAShortcutIsRefusedOrRegisters(bool nav, bool switcher)
+        {
+            var s = AppSettings.CreateDefault();
+            s.KeyboardNav = true;
+            s.QuickSwitcher = true;
+            var none = new List<int>();
+            string clear = KeyboardPage.PageSignature(s, none, false, false);
+
+            string refused = KeyboardPage.PageSignature(s, none, nav, switcher);
+            Assert.That(refused, Is.Not.EqualTo(clear), "a refusal adds the note");
+            Assert.That(KeyboardPage.PageSignature(s, none, false, false), Is.EqualTo(clear), "the note goes once the key registers");
+        }
+
+        [Test]
+        public void KeyboardPage_PageSignature_IgnoresARefusalWhileTheShortcutIsOff()
+        {
+            var s = AppSettings.CreateDefault();
+            s.KeyboardNav = false;
+            s.QuickSwitcher = false;
+            var none = new List<int>();
+            Assert.That(KeyboardPage.PageSignature(s, none, true, true), Is.EqualTo(KeyboardPage.PageSignature(s, none, false, false)));
+        }
+
+        [Test]
+        public void KeyboardPage_PageSignature_StillFollowsThePinList()
+        {
+            var s = AppSettings.CreateDefault();
+            s.PinHotkeys = true;
+            s.Profiles = new List<Profile> { new Profile { Name = "Work", PinHotkeys = Entries(1, Apollo) } };
+            s.ActiveProfileIndex = 0;
+            string before = KeyboardPage.PageSignature(s, new List<int>(), false, false);
+            Assert.That(KeyboardPage.PageSignature(s, new[] { 1 }, false, false), Is.Not.EqualTo(before));
+        }
+
         // ---- settings round trip ---------------------------------------------
 
         private static AppSettings RoundTrip(AppSettings s, out string json)
