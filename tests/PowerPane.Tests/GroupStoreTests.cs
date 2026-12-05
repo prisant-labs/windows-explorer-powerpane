@@ -1653,5 +1653,57 @@ namespace PowerPane.Tests
                 Assert.That(FileNames(MainDir(f)), Is.EqualTo(new[] { "002!_Borealis.lnk", "003_Contoso.lnk" }));
             }
         }
+
+        // ---- a tab sent to another profile (#341) ------------------------------
+
+        [Test]
+        public void SendTabToProfile_Move_TakesTheTabOutOfThisProfile()
+        {
+            using (var f = new TwoProfiles())
+            {
+                f.Store.ScanOnce();
+                var alpha = f.Store.Groups.Single(g => g.Name == "Alpha");
+                var second = alpha.Tabs.Single(t => t.Name == "Second");
+
+                f.Store.SendTabToProfile(alpha, second, f.RootB, copy: false);
+
+                Assert.That(f.Store.Groups.Single(g => g.Name == "Alpha").Tabs.Select(t => t.Name), Is.EqualTo(new[] { "Main" }));
+                Assert.That(Directory.Exists(Path.Combine(f.RootB, "02_Second", "01_Second")), Is.True);
+            }
+        }
+
+        [Test]
+        public void SendTabToProfile_Copy_KeepsTheTabHere()
+        {
+            using (var f = new TwoProfiles())
+            {
+                f.Store.ScanOnce();
+                var alpha = f.Store.Groups.Single(g => g.Name == "Alpha");
+                var second = alpha.Tabs.Single(t => t.Name == "Second");
+
+                f.Store.SendTabToProfile(alpha, second, f.RootB, copy: true);
+
+                Assert.That(f.Store.Groups.Single(g => g.Name == "Alpha").Tabs.Select(t => t.Name), Is.EqualTo(new[] { "Main", "Second" }));
+                Assert.That(Directory.Exists(Path.Combine(f.RootB, "02_Second", "01_Second")), Is.True);
+            }
+        }
+
+        [Test]
+        public void SendTabToProfile_AfterAProfileSwitch_DoesNothing()
+        {
+            // The tab was read from profile A; once B is active it is stale and must not move (#75).
+            using (var f = new TwoProfiles())
+            {
+                f.Store.ScanOnce();
+                var alpha = f.Store.Groups.Single(g => g.Name == "Alpha");
+                var second = alpha.Tabs.Single(t => t.Name == "Second");
+                f.SwitchToB();
+                var before = f.Tree();
+
+                f.Store.SendTabToProfile(alpha, second, Path.Combine(f.Temp.Path, "ProfileC"), copy: false);
+
+                Assert.That(f.Tree(), Is.EqualTo(before));
+            }
+        }
     }
 }

@@ -908,6 +908,116 @@ namespace PowerPane.Services
             return created;
         }
 
+        /// <summary>Moves or copies a tab into another profile's groups folder, where it becomes a
+        /// new group of one tab at the end of that profile's list (#341). The other profile is not
+        /// active, so only this store rescans.</summary>
+        public void SendTabToProfile(PinnedGroup group, PinnedTab tab, string destExpandedRoot, bool copy)
+        {
+            if (group == null || tab == null || string.IsNullOrWhiteSpace(destExpandedRoot)) return;
+            if (StaleGroup(group.FolderPath) || Stale(tab.FolderPath)) return;
+            try { TabToRoot(group.FolderPath, tab.FolderPath, tab.Name, destExpandedRoot, copy, null, null); }
+            catch (Exception ex) { Log.Error((copy ? "copy" : "move") + " a tab to another profile", ex); }
+            ScanOnce(); RaiseChanged();
+        }
+
+        /// <summary>The disk work behind <see cref="SendTabToProfile"/>. Makes a group named for the
+        /// tab in <paramref name="destRoot"/> and moves or copies the tab folder into it as its first
+        /// tab, with every pin and marker file. A tab with no folder of its own (a group's implicit
+        /// empty tab) arrives as an empty tab. A move between drives copies and then removes the
+        /// original through <paramref name="removeSource"/>, the Recycle Bin by default, because a
+        /// folder cannot be renamed across volumes. A move that empties its group removes the empty
+        /// group folder, as deleting a group's last tab drops the group. A failure removes the half-made
+        /// group and leaves the original tab alone. Returns the new group folder, or null when nothing
+        /// was done: an empty path, a missing tab, or a destination that is the tab's own groups
+        /// folder. <paramref name="sameVolume"/> and <paramref name="removeSource"/> are for tests.</summary>
+        internal static string TabToRoot(string groupFolder, string tabFolder, string tabName, string destRoot, bool copy,
+            Func<string, string, bool> sameVolume, Action<string> removeSource)
+        {
+            if (string.IsNullOrWhiteSpace(groupFolder) || string.IsNullOrWhiteSpace(tabFolder) || string.IsNullOrWhiteSpace(destRoot)) return null;
+            if (!Directory.Exists(tabFolder)) return null;
+            string sourceRoot = Path.GetDirectoryName(groupFolder.TrimEnd('\\'));
+            if (string.IsNullOrEmpty(sourceRoot)) return null;
+            if (string.Equals(SettingsStore.FullForCompare(sourceRoot), SettingsStore.FullForCompare(destRoot), StringComparison.OrdinalIgnoreCase))
+                return null;   // the same groups folder: the tab is already in that profile
+
+            bool implicitTab = string.Equals(tabFolder.TrimEnd('\\'), groupFolder.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+            string name = Sanitize(tabName);
+            if (string.IsNullOrWhiteSpace(name)) name = "Tab";
+
+            Directory.CreateDirectory(destRoot);
+            var newGroup = UniqueDir(destRoot, NextOrderInRoot(destRoot), name);
+            var newTab = Path.Combine(newGroup, "01_" + name);
+            Directory.CreateDirectory(newGroup);
+            bool moved = false;
+            try
+            {
+                if (implicitTab) Directory.CreateDirectory(newTab);
+                else if (copy) CopyDir(tabFolder, newTab);
+                else if ((sameVolume ?? SameVolume)(tabFolder, destRoot)) { Directory.Move(tabFolder, newTab); moved = true; }
+                else { CopyDir(tabFolder, newTab); moved = true; (removeSource ?? Recycle)(tabFolder); }
+            }
+            catch
+            {
+                // Only the half-made group is removed, never the original: a same-drive move that
+                // threw did not happen, and a copy leaves the original where it was.
+                if (!moved)
+                {
+                    try { if (Directory.Exists(newGroup)) Directory.Delete(newGroup, true); }
+                    catch (Exception cleanup) { Log.Error("remove a half-made group", cleanup); }
+                }
+                throw;
+            }
+
+            // A move that took a group's last tab leaves an empty group folder behind. A plain
+            // Directory.Delete refuses a folder that still holds anything, so nothing else can go.
+            if (!copy)
+            {
+                try { if (Directory.Exists(groupFolder) && !Directory.EnumerateFileSystemEntries(groupFolder).Any()) Directory.Delete(groupFolder, false); }
+                catch (Exception ex) { Log.Error("remove an emptied group folder", ex); }
+            }
+            return newGroup;
+        }
+
+        /// <summary>Whether two paths are on the same volume, judged by their roots, so a folder can be
+        /// renamed from one to the other.</summary>
+        internal static bool SameVolume(string a, string b)
+        {
+            try
+            {
+                return string.Equals(Path.GetPathRoot(SettingsStore.FullForCompare(a)), Path.GetPathRoot(SettingsStore.FullForCompare(b)),
+                    StringComparison.OrdinalIgnoreCase);
+            }
+            catch { return false; }
+        }
+
+        /// <summary>The profiles a tab can be sent to from the active profile (#341): every other
+        /// profile, in order, except one whose groups folder is the active profile's own, where the
+        /// tab already is.</summary>
+        internal static List<Profile> ProfileTargets(IList<Profile> profiles, int activeIndex, Func<Profile, string> rootOf)
+        {
+            var list = new List<Profile>();
+            if (profiles == null || rootOf == null) return list;
+            // A profile whose folder cannot be read as a path is never a target: a tab sent there
+            // would land nowhere the person could find it.
+            Func<Profile, string> root = x =>
+            {
+                try { var r = rootOf(x); return string.IsNullOrWhiteSpace(r) ? null : SettingsStore.FullForCompare(r); }
+                catch { return null; }
+            };
+            string activeRoot = activeIndex >= 0 && activeIndex < profiles.Count && profiles[activeIndex] != null
+                ? root(profiles[activeIndex]) : null;
+            for (int i = 0; i < profiles.Count; i++)
+            {
+                var p = profiles[i];
+                if (p == null || i == activeIndex) continue;
+                string r = root(p);
+                if (string.IsNullOrEmpty(r)) continue;
+                if (activeRoot != null && string.Equals(r, activeRoot, StringComparison.OrdinalIgnoreCase)) continue;
+                list.Add(p);
+            }
+            return list;
+        }
+
         // ---- pins ------------------------------------------------------------
         // Pins may target folders or files; both are stored as ordinary .lnk shortcuts.
         public void AddPin(PinnedGroup group, string targetPath)
