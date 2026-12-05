@@ -67,16 +67,18 @@ function Expand-MenuItem([string]$Name) {
     }
     return $false
 }
-# Right-click a tab, open one of the two profile submenus, and choose a profile.
+# Right-click a tab, open one of the two profile submenus, and choose a profile. Returns exactly one
+# boolean: the screenshot's "saved" line goes to the host, because a second value in the output stream
+# turned the result into an array that Check could not take, and the check then counted nothing.
 function Send-Tab([string]$Tab, [string]$Submenu, [string]$ProfileName, [string]$Shot) {
     $el = Find-InPane $Tab 3
     if (-not $el) { Note "tab not found: $Tab"; return $false }
     Click-Element $el -Right; Start-Sleep -Milliseconds 700
-    if (-not (Expand-MenuItem $Submenu)) { Note "submenu not found: $Submenu"; Close-AllMenus; return $false }
-    Save-ExplorerWindow $Shot
-    $ok = Click-MenuItem $ProfileName
+    if (-not (Expand-MenuItem $Submenu)) { Note "submenu not found: $Submenu"; Close-AllMenus | Out-Host; return $false }
+    Save-ExplorerWindow $Shot | Out-Host
+    $ok = @(Click-MenuItem $ProfileName)
     Start-Sleep -Seconds 3
-    $ok
+    return [bool]($ok[-1] -eq $true)
 }
 
 Stop-Pane
