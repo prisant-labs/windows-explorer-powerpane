@@ -22,16 +22,16 @@ namespace PowerPane.Services
         }
 
         /// <summary>The version these lines describe, spelled as its release tag spells it after the "v".</summary>
-        public const string Version = "4.6.0";
+        public const string Version = "4.6.1";
 
         public static readonly Item[] Items =
         {
-            new Item("Dropping onto folders is opt-in",
-                "Dropping files from Explorer onto a folder in the pane now adds a pin and leaves the files where they are. Turn on Drop onto folders under Settings > Pane to move or copy them instead."),
-            new Item("See what a drop will do",
-                "While you drag, a blue line or outline means only the pane changes, and an amber folder with its label means files will be moved or copied."),
-            new Item("New in 4.5.1",
-                "Escape closes pane menus, and a Settings search result lands on a control you can use."),
+            new Item("Drives keep their name",
+                "A drive such as D: dragged from This PC into a tab is now named for its letter, not \"Recovered\"."),
+            new Item("Tab drags land where shown",
+                "Dragging a tab keeps the same tab selected, lands where the marker shows, and the marker no longer blinks."),
+            new Item("New in 4.6.0",
+                "Dropping files onto a folder in the pane adds a pin unless Drop onto folders is on, and a drag says what the drop will do."),
         };
     }
 }

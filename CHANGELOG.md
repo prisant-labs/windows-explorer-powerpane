@@ -1,6 +1,8 @@
 # Changelog
 
-## [Unreleased]
+## [4.6.1] - 2026-12-04
+
+A fix release: a drive dragged into a tab keeps its name, and reordering tabs by drag keeps the selection and lands where the marker shows.
 
 ### Fixed
 - A drive dragged into a tab, such as `D:\` from This PC, is now named for its drive letter. Before, a drive dropped at a place in a tab became a pin named "Recovered": its name kept the colon, which a file name cannot hold, so the pin's shortcut could not take its name. Pins already named "Recovered" still open the right drive, and renaming them fixes them ([#332](https://github.com/prisant-labs/windows-explorer-powerpane/issues/332)).
