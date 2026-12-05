@@ -12,7 +12,7 @@ Before this suite, the UI checks were separate scripts that someone ran by hand,
 
 ## What the suite checks
 
-The suite has 17 jobs, and the runner runs 16 of them. Each job covers one area and makes many separate checks.
+The suite has 17 jobs, and the runner runs all of them. Each job covers one area and makes many separate checks.
 
 | Area | What a person would notice if it broke |
 |---|---|
@@ -20,6 +20,7 @@ The suite has 17 jobs, and the runner runs 16 of them. Each job covers one area 
 | Windows 11 tabs | A new or closed Explorer tab covers the pane. |
 | Settings | A Settings page is missing, search finds nothing, the keyboard cannot reach a control, or the window opens slowly. |
 | Pins | A pin's menu, its "pin to top" order, or its Ctrl+Alt+number shortcut stops working. |
+| Reordering tabs | A tab dragged to a new place lands somewhere other than where the marker showed, a different tab ends up selected, or the drop marker blinks while you drag. |
 | Profiles | Duplicating a profile, or hiding one from the profile row, goes wrong. |
 | Clicks and quick actions | A click, middle-click or Ctrl+click on a pinned folder does the wrong thing, or a quick action or custom command fails. |
 | Themes | The pane's colour does not follow dark mode or high contrast. |
@@ -33,13 +34,13 @@ The suite never runs on your own desktop. It needs a desktop it is allowed to wr
 flowchart LR
     Build["A PowerPane build"] --> Choice{"Where?"}
     Choice -->|"On your PC, by hand"| Sandbox["Windows Sandbox<br/>a disposable copy of Windows<br/>17 jobs, about 40 minutes"]
-    Choice -->|"On every pull request"| Runner["GitHub-hosted runner<br/>a disposable cloud machine<br/>16 jobs, the ui-smoke workflow"]
+    Choice -->|"On every pull request"| Runner["GitHub-hosted runner<br/>a disposable cloud machine<br/>17 jobs, the ui-smoke workflow"]
     Sandbox --> Verdict["One verdict:<br/>SUITE: PASS or SUITE: FAIL"]
     Runner --> Verdict
 ```
 
 - **Windows Sandbox** is a feature of Windows 10 and 11 Pro and Enterprise. It starts a clean, empty copy of Windows in a window, and it throws everything away when the window closes. The suite gives the Sandbox invented folders such as `Projects\Apollo` and `Clients\Contoso`, so nothing in it is yours. Networking and the shared clipboard are turned off.
-- **A GitHub-hosted runner** is a fresh Windows Server machine that GitHub lends for one workflow run and then deletes. The `ui-smoke` workflow builds the app there and runs the jobs on that machine's desktop. A probe on 2026-11-29 showed that the pane attaches to Explorer and to a Save As dialog there. The runner runs 16 of the 17 jobs; `tab-drag` joins it after its first pass there. [TECHNICAL.md](TECHNICAL.md#where-each-check-runs) says how each job was calibrated there.
+- **A GitHub-hosted runner** is a fresh Windows Server machine that GitHub lends for one workflow run and then deletes. The `ui-smoke` workflow builds the app there and runs the jobs on that machine's desktop. A probe on 2026-11-29 showed that the pane attaches to Explorer and to a Save As dialog there. The runner runs all 17 jobs; `tab-drag`, the newest, joined it on 2026-12-05 after its first pass there. [TECHNICAL.md](TECHNICAL.md#where-each-check-runs) says how each job was calibrated there.
 
 Every script in this folder checks where it is before it does anything. Anywhere other than those two places, it stops with an error.
 
