@@ -230,7 +230,7 @@ namespace PowerPane.Tests
             {
                 var page = (GroupsPage)f.Page("groups");
                 var profile = f.Settings.Current.Profiles[0];
-                var groups = GroupStore.ListGroups(f.WorkRoot);
+                var groups = GroupsPage.ListWithTabs(f.WorkRoot);
                 Assert.That(groups, Has.Count.EqualTo(2), "fixture should list two groups");
 
                 FrameworkElement rows = null;
@@ -241,13 +241,38 @@ namespace PowerPane.Tests
         }
 
         [Test]
+        public void GroupsPage_MoveForm_NamesEveryTabOfAGroupOfSeveral()
+        {
+            // The group folder is still called Archive, but the pane shows its three tabs, and a
+            // move takes all three, so the row and the Move form must both say so.
+            using (var f = new Fixture())
+            {
+                string group = Path.Combine(f.WorkRoot, "03_Archive");
+                Directory.CreateDirectory(Path.Combine(group, "01_Drafts"));
+                Directory.CreateDirectory(Path.Combine(group, "02_Reports"));
+                Directory.CreateDirectory(Path.Combine(group, "03_Archive"));
+
+                var page = (GroupsPage)f.Page("groups");
+                var rows = page.BuildGroupRows(f.Context(), 0, f.Settings.Current.Profiles[0], GroupsPage.ListWithTabs(f.WorkRoot));
+                var move = Descendants(rows).OfType<Button>()
+                    .Single(b => AutomationProperties.GetName(b) == "Move group Drafts / Reports / Archive to another profile");
+
+                move.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+
+                Assert.That(Descendants(rows).OfType<TextBlock>().Select(t => t.Text),
+                    Has.Member("Moves all 3 tabs in this group: Drafts, Reports and Archive."));
+                Assert.That(UnnamedControls(rows), Is.Empty, "controls with no accessible name in the open Move form");
+            }
+        }
+
+        [Test]
         public void GroupsPage_GroupRows_BuildWithNoGroups()
         {
             using (var f = new Fixture())
             {
                 var page = (GroupsPage)f.Page("groups");
                 var profile = f.Settings.Current.Profiles[1];
-                Assert.DoesNotThrow(() => page.BuildGroupRows(f.Context(), 1, profile, new List<Tuple<string, string>>()));
+                Assert.DoesNotThrow(() => page.BuildGroupRows(f.Context(), 1, profile, new List<GroupsPage.GroupListing>()));
             }
         }
 

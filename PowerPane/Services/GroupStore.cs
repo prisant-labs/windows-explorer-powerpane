@@ -252,8 +252,7 @@ namespace PowerPane.Services
                             LoadPins(sub, tab);
                             group.Tabs.Add(tab);
                         }
-                        group.Tabs = group.Tabs.OrderBy(t => t.Order)
-                            .ThenBy(t => t.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+                        group.Tabs = OrderTabs(group.Tabs);
 
                         if (loose.Length > 0)
                         {
@@ -620,9 +619,30 @@ namespace PowerPane.Services
         // ---- group display name ----------------------------------------------
         public static string DisplayName(PinnedGroup g)
         {
-            if (g == null) return "";
-            if (g.Tabs.Count == 1) return g.Tabs[0].Name;
-            return string.Join(" / ", g.Tabs.Select(t => t.Name));
+            if (g == null || g.Tabs.Count == 0) return "";
+            return DisplayName(g.Tabs.Select(t => t.Name).ToList(), g.Name);
+        }
+
+        /// <summary>A group's name as the pane shows it, from its tab names in the pane's order:
+        /// the one tab's name, or every tab's name joined by " / ". A group with no tab folders yet
+        /// shows one implicit tab named for the group folder, so <paramref name="groupName"/> stands
+        /// in. The Settings window names its group rows this way too, because the group folder's own
+        /// name is set when the group is made and goes stale as tabs are added, renamed or
+        /// reordered.</summary>
+        internal static string DisplayName(IList<string> tabNames, string groupName)
+        {
+            if (tabNames == null || tabNames.Count == 0) return groupName ?? "";
+            if (tabNames.Count == 1) return tabNames[0];
+            return string.Join(" / ", tabNames);
+        }
+
+        /// <summary>Puts tabs in the order the pane shows them: by stored order, then by name. The
+        /// scan and <see cref="TabNames"/> share it, so Settings lists a group's tabs in the same
+        /// order as the pane.</summary>
+        internal static List<PinnedTab> OrderTabs(IEnumerable<PinnedTab> tabs)
+        {
+            return tabs.OrderBy(t => t.Order)
+                .ThenBy(t => t.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
         }
 
         // ---- active tab ------------------------------------------------------
@@ -1154,6 +1174,25 @@ namespace PowerPane.Services
             }
             catch (Exception ex) { Log.Error("ListGroups failed", ex); }
             return list;
+        }
+
+        /// <summary>The names of a group folder's tabs, in the order the pane shows them, read the
+        /// way the scan reads them. Empty when the group has no tab folders yet. This reads the disk,
+        /// so call it on the work lane.</summary>
+        public static List<string> TabNames(string groupFolder)
+        {
+            var tabs = new List<PinnedTab>();
+            try
+            {
+                if (string.IsNullOrEmpty(groupFolder) || !Directory.Exists(groupFolder)) return new List<string>();
+                foreach (var sub in Directory.GetDirectories(groupFolder))
+                {
+                    int o; string n; Split(Path.GetFileName(sub), out o, out n);
+                    tabs.Add(new PinnedTab { Name = n, FolderPath = sub, Order = o });
+                }
+            }
+            catch (Exception ex) { Log.Error("TabNames failed", ex); }
+            return OrderTabs(tabs).Select(t => t.Name).ToList();
         }
 
         /// <summary>Create a new group folder (with a first tab) under any expanded root.</summary>

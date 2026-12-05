@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- Settings > Groups & profiles now names each group the way the pane does, by its tabs, such as "Drafts / Reports / Archive". Before, it showed the name the group had when it was made, so a group could be listed under the name of one tab, often not the first, and moving or deleting it took tabs the row never mentioned. Moving or copying a group of several tabs now says that every tab goes with it and names them, and deleting one says how many tabs it holds ([#339](https://github.com/prisant-labs/windows-explorer-powerpane/issues/339)).
+
 ## [4.6.1] - 2026-12-04
 
 A fix release: a drive dragged into a tab keeps its name, and reordering tabs by drag keeps the selection and lands where the marker shows.
