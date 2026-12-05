@@ -87,13 +87,57 @@ namespace PowerPane.UI.Settings.Pages
             };
 
             panel.Children.Add(ctx.Cards.Card(ShortcutCardId, Glyph, "Shortcut",
-                "Modifiers joined with +, ending in a key, e.g. ctrl+shift+Q. At least one modifier is required.",
+                ShortcutDescription("Modifiers joined with +, ending in a key, e.g. ctrl+shift+Q. At least one modifier is required.",
+                    s.KeyboardNav && App.KeyboardNavRefused),
                 box, "Keyboard navigation shortcut"));
 
             BuildQuickSwitcher(ctx, panel);
             BuildPinShortcuts(ctx, panel);
             BuildClicks(ctx, panel);
+            WatchHotkeys(ctx, panel);
             return panel;
+        }
+
+        /// <summary>A shortcut card's description, led by the note pin shortcuts use when Windows
+        /// refused the key because another program holds it (#309). The note goes once the key
+        /// registers, because the page is built again after every apply that changes it.</summary>
+        internal static string ShortcutDescription(string description, bool refused)
+        {
+            return refused ? RefusedNote + ". " + description : description;
+        }
+
+        private const string RefusedNote = "Windows refused this key, because another program holds it";
+
+        /// <summary>The keys are applied after every save, so the page can go stale while it is open:
+        /// a profile switch, a number assigned from a pin's menu, a new prefix, or a refusal that
+        /// arrives after the page was built. Rebuild only when what the page shows changed, because a
+        /// rebuild of the window takes focus from the control someone just used.</summary>
+        private static void WatchHotkeys(SettingsPageContext ctx, StackPanel panel)
+        {
+            var settings = ctx.Settings;
+            string seen = PageSignature(settings.Current, App.PinHotkeysRefused, App.KeyboardNavRefused, App.QuickSwitcherRefused);
+            Action onApplied = null;
+            onApplied = () =>
+            {
+                if (!ctx.IsCurrent) { App.HotkeysApplied -= onApplied; return; }
+                if (PageSignature(settings.Current, App.PinHotkeysRefused, App.KeyboardNavRefused, App.QuickSwitcherRefused) == seen) return;
+                App.HotkeysApplied -= onApplied;
+                ctx.Rebuild();
+            };
+            // A closed window leaves its page current, so the static event would keep the whole window
+            // alive. Unloaded fires when the window closes and when a rebuild replaces this page.
+            App.HotkeysApplied += onApplied;
+            panel.Unloaded += (x, e) => App.HotkeysApplied -= onApplied;
+            panel.Loaded += (x, e) => { App.HotkeysApplied -= onApplied; App.HotkeysApplied += onApplied; };
+        }
+
+        /// <summary>What the page shows that an apply can change, as one string: the pin shortcut list
+        /// (<see cref="PinListSignature"/>) and whether each of the two older shortcuts carries the
+        /// refused note. A refusal counts only while its shortcut is on (#309).</summary>
+        internal static string PageSignature(Models.AppSettings s, IEnumerable<int> pinRefused, bool navRefused, bool switcherRefused)
+        {
+            if (s == null) return string.Empty;
+            return PinListSignature(s, pinRefused) + "|nav=" + (s.KeyboardNav && navRefused) + "|switcher=" + (s.QuickSwitcher && switcherRefused);
         }
 
         private const string FolderClicksCardId = "clicks-folder";
@@ -165,7 +209,8 @@ namespace PowerPane.UI.Settings.Pages
                 }
             };
             panel.Children.Add(ctx.Cards.Card(SwitcherShortcutCardId, SwitcherGlyph, "Quick switcher shortcut",
-                "Modifiers joined with +, ending in a key, e.g. ctrl+alt+Space. Pick a combination other programs do not use, because PowerPane takes it from all of them.",
+                ShortcutDescription("Modifiers joined with +, ending in a key, e.g. ctrl+alt+Space. Pick a combination other programs do not use, because PowerPane takes it from all of them.",
+                    s.QuickSwitcher && App.QuickSwitcherRefused),
                 box, "Quick switcher shortcut"));
         }
 
@@ -244,25 +289,6 @@ namespace PowerPane.UI.Settings.Pages
                 list.AddChild(ctx.Cards.ChildRow(label, remove, removeName));
             }
             panel.Children.Add(list.Root);
-
-            // The keys are applied after every save, so the list can go stale while this page is open:
-            // a profile switch, a number assigned from a pin's menu, a new prefix, or a refusal that
-            // arrives after the page was built. Rebuild only when what the list shows changed, because
-            // a rebuild of the window takes focus from the control someone just used.
-            string seen = PinListSignature(s, refused);
-            Action onApplied = null;
-            onApplied = () =>
-            {
-                if (!ctx.IsCurrent) { App.PinHotkeysApplied -= onApplied; return; }
-                if (PinListSignature(settings.Current, App.PinHotkeysRefused) == seen) return;
-                App.PinHotkeysApplied -= onApplied;
-                ctx.Rebuild();
-            };
-            // A closed window leaves its page current, so the static event would keep the whole window
-            // alive. Unloaded fires when the window closes and when a rebuild replaces this page.
-            App.PinHotkeysApplied += onApplied;
-            panel.Unloaded += (x, e) => App.PinHotkeysApplied -= onApplied;
-            panel.Loaded += (x, e) => { App.PinHotkeysApplied -= onApplied; App.PinHotkeysApplied += onApplied; };
         }
 
         /// <summary>What the assigned pin shortcut list shows, as one string: the active profile, the
@@ -286,7 +312,7 @@ namespace PowerPane.UI.Settings.Pages
         internal static string PinShortcutNote(bool orphaned, bool refused)
         {
             if (orphaned) return "no longer pinned";
-            if (refused) return "Windows refused this key, because another program holds it";
+            if (refused) return RefusedNote;
             return null;
         }
 
