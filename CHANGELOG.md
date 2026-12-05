@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- Settings > Groups & profiles now names each group the way the pane does, by its tabs, such as "Drafts / Reports / Archive". Before, it showed the name the group had when it was made, so a group could be listed under the name of one tab, often not the first, and moving or deleting it took tabs the row never mentioned. Moving or copying a group of several tabs now says that every tab goes with it and names them, and deleting one says how many tabs it holds ([#339](https://github.com/prisant-labs/windows-explorer-powerpane/issues/339)).
+
 ## [4.6.1] - 2026-12-04
 
 A fix release: a drive dragged into a tab keeps its name, and reordering tabs by drag keeps the selection and lands where the marker shows.
@@ -9,7 +14,6 @@ A fix release: a drive dragged into a tab keeps its name, and reordering tabs by
 - Reordering tabs by drag no longer changes which tab is selected. Before, the selection stayed in the same place, so dropping a tab at the front of the row selected it and changed the folders shown below ([#333](https://github.com/prisant-labs/windows-explorer-powerpane/issues/333)).
 - A tab dragged to the right now lands where the drop marker shows. Before, it landed one place further right, so the first of three tabs dragged between the other two ended up last ([#333](https://github.com/prisant-labs/windows-explorer-powerpane/issues/333)).
 - The drop marker in the tab row now stays shown while a tab is dragged across the row. Before, it vanished and came back as the pointer crossed from one tab to the next ([#333](https://github.com/prisant-labs/windows-explorer-powerpane/issues/333)).
-- Settings > Groups & profiles now names each group the way the pane does, by its tabs, such as "Drafts / Reports / Archive". Before, it showed the name the group had when it was made, so a group could be listed under the name of one tab, often not the first, and moving or deleting it took tabs the row never mentioned. Moving or copying a group of several tabs now says that every tab goes with it and names them, and deleting one says how many tabs it holds.
 
 ## [4.6.0] - 2026-12-01
 
