@@ -966,20 +966,33 @@ namespace PowerPane.UI
             menu.Items.Add(Item("Make tab its own group", () => App.Groups.PostEdit(store => store.MoveTabToNewGroup(group, tab))));
             // Sends this one tab to another profile, where it becomes a group of its own (#341).
             // Settings moves whole groups, which took tabs nobody meant to move (#339).
-            menu.Items.Add(BuildProfileSubmenu("Move to profile", root => App.Groups.PostEdit(store => store.SendTabToProfile(group, tab, root, false))));
-            menu.Items.Add(BuildProfileSubmenu("Copy to profile", root => App.Groups.PostEdit(store => store.SendTabToProfile(group, tab, root, true))));
+            var moveTo = new MenuItem { Header = "Move to profile" };
+            var copyTo = new MenuItem { Header = "Copy to profile" };
+            Action<string> move = root => App.Groups.PostEdit(store => store.SendTabToProfile(group, tab, root, false));
+            Action<string> copy = root => App.Groups.PostEdit(store => store.SendTabToProfile(group, tab, root, true));
+            // The tab row is built with the pane, so the profile lists are filled again each time the
+            // menu opens: a profile added, renamed or given another folder since then is current.
+            Action fill = () =>
+            {
+                FillProfileSubmenu(moveTo, App.Settings, move);
+                FillProfileSubmenu(copyTo, App.Settings, copy);
+            };
+            fill();
+            menu.Opened += (s, e) => fill();
+            menu.Items.Add(moveTo);
+            menu.Items.Add(copyTo);
             menu.Items.Add(new Separator());
             menu.Items.Add(Item("Delete tab", () => ConfirmDeleteTab(group, tab)));
             return menu;
         }
 
-        /// <summary>A submenu with one entry per profile a tab can go to, greyed out when there is
-        /// none. Each entry's groups folder is read when the menu is built, from settings in memory,
-        /// so choosing it touches no disk on the UI thread.</summary>
-        private static MenuItem BuildProfileSubmenu(string header, Action<string> send)
+        /// <summary>Fills a submenu with one entry per profile a tab can go to (#341), or one greyed
+        /// "No other profile" entry when there is none, so the submenu can still open and be filled
+        /// again later. Each entry's groups folder comes from settings in memory, so choosing it
+        /// touches no disk on the UI thread.</summary>
+        internal static void FillProfileSubmenu(MenuItem item, SettingsStore settings, Action<string> send)
         {
-            var item = new MenuItem { Header = header };
-            var settings = App.Settings;
+            item.Items.Clear();
             if (settings != null)
             {
                 var s = settings.Current;
@@ -989,8 +1002,7 @@ namespace PowerPane.UI
                     item.Items.Add(Item(AddMenuLabels.EscapeAccessKeys(p.Name), () => send(root)));
                 }
             }
-            if (item.Items.Count == 0) item.IsEnabled = false;
-            return item;
+            if (item.Items.Count == 0) item.Items.Add(new MenuItem { Header = "No other profile", IsEnabled = false });
         }
 
         // The "Sort pins" submenu for one tab (#241). The pane rebuilds on GroupsChanged, so the
