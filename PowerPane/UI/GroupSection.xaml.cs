@@ -964,9 +964,33 @@ namespace PowerPane.UI
             menu.Items.Add(Item("Move tab left", () => App.Groups.PostEdit(store => store.MoveTab(group, tab, -1))));
             menu.Items.Add(Item("Move tab right", () => App.Groups.PostEdit(store => store.MoveTab(group, tab, +1))));
             menu.Items.Add(Item("Make tab its own group", () => App.Groups.PostEdit(store => store.MoveTabToNewGroup(group, tab))));
+            // Sends this one tab to another profile, where it becomes a group of its own (#341).
+            // Settings moves whole groups, which took tabs nobody meant to move (#339).
+            menu.Items.Add(BuildProfileSubmenu("Move to profile", root => App.Groups.PostEdit(store => store.SendTabToProfile(group, tab, root, false))));
+            menu.Items.Add(BuildProfileSubmenu("Copy to profile", root => App.Groups.PostEdit(store => store.SendTabToProfile(group, tab, root, true))));
             menu.Items.Add(new Separator());
             menu.Items.Add(Item("Delete tab", () => ConfirmDeleteTab(group, tab)));
             return menu;
+        }
+
+        /// <summary>A submenu with one entry per profile a tab can go to, greyed out when there is
+        /// none. Each entry's groups folder is read when the menu is built, from settings in memory,
+        /// so choosing it touches no disk on the UI thread.</summary>
+        private static MenuItem BuildProfileSubmenu(string header, Action<string> send)
+        {
+            var item = new MenuItem { Header = header };
+            var settings = App.Settings;
+            if (settings != null)
+            {
+                var s = settings.Current;
+                foreach (var p in GroupStore.ProfileTargets(s.Profiles, s.ActiveProfileIndex, settings.ExpandedGroupsPathFor))
+                {
+                    string root = settings.ExpandedGroupsPathFor(p);
+                    item.Items.Add(Item(AddMenuLabels.EscapeAccessKeys(p.Name), () => send(root)));
+                }
+            }
+            if (item.Items.Count == 0) item.IsEnabled = false;
+            return item;
         }
 
         // The "Sort pins" submenu for one tab (#241). The pane rebuilds on GroupsChanged, so the

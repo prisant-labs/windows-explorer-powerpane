@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Added
+- A tab can now move or copy to another profile on its own. Right-click the tab and choose **Move to profile** or **Copy to profile**, then the profile. The tab arrives as a group of its own at the end of that profile's list, with its pins and their order. Before, only a whole group could change profiles, from Settings ([#341](https://github.com/prisant-labs/windows-explorer-powerpane/issues/341)).
+
 ### Fixed
 - Settings > Groups & profiles now names each group the way the pane does, by its tabs, such as "Drafts / Reports / Archive". Before, it showed the name the group had when it was made, so a group could be listed under the name of one tab, often not the first, and moving or deleting it took tabs the row never mentioned. Moving or copying a group of several tabs now says that every tab goes with it and names them, and deleting one says how many tabs it holds ([#339](https://github.com/prisant-labs/windows-explorer-powerpane/issues/339)).
 
