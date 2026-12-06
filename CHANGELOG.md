@@ -1,6 +1,8 @@
 # Changelog
 
-## [Unreleased]
+## [4.7.0] - 2026-12-05
+
+A tab can now move or copy to another profile on its own, Settings names each group the way the pane does and says when Windows refuses a shortcut, and a reorder that is still running can no longer be renamed "Recovered".
 
 ### Added
 - A tab can now move or copy to another profile on its own. Right-click the tab and choose **Move to profile** or **Copy to profile**, then the profile. The tab arrives as a group of its own at the end of that profile's list, with its pins and their order. Before, only a whole group could change profiles, from Settings ([#341](https://github.com/prisant-labs/windows-explorer-powerpane/issues/341)).

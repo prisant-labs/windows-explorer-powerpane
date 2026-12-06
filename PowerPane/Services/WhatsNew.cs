@@ -22,16 +22,18 @@ namespace PowerPane.Services
         }
 
         /// <summary>The version these lines describe, spelled as its release tag spells it after the "v".</summary>
-        public const string Version = "4.6.1";
+        public const string Version = "4.7.0";
 
         public static readonly Item[] Items =
         {
-            new Item("Drives keep their name",
-                "A drive such as D: dragged from This PC into a tab is now named for its letter, not \"Recovered\"."),
-            new Item("Tab drags land where shown",
-                "Dragging a tab keeps the same tab selected, lands where the marker shows, and the marker no longer blinks."),
-            new Item("New in 4.6.0",
-                "Dropping files onto a folder in the pane adds a pin unless Drop onto folders is on, and a drag says what the drop will do."),
+            new Item("Send a tab to another profile",
+                "Right-click a tab and choose Move to profile or Copy to profile. It arrives as a group of its own, with its pins."),
+            new Item("Groups named by their tabs",
+                "Settings names each group the way the pane does, and says that moving or deleting a group takes every tab."),
+            new Item("Refused shortcuts say so",
+                "When another program holds the pane's or the quick switcher's shortcut, Settings says Windows refused it."),
+            new Item("New in 4.6.1",
+                "A drive dragged into a tab is named for its letter, and tab drags land where the marker shows."),
         };
     }
 }
