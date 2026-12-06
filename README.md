@@ -22,7 +22,7 @@ PowerPane began as a fork of [QuickPane](https://github.com/lso2/QuickPane) by l
 
 <!-- Keep the three newest releases here, one line each, and replace "Next release" with its version and date when tagging. CHANGELOG.md holds every version. -->
 
-- **4.7.0** (2026-12-05): right-click a tab and choose **Move to profile** or **Copy to profile** to send that one tab, with its pins, to another profile as a group of its own ([#341](https://github.com/prisant-labs/windows-explorer-powerpane/issues/341)). **Settings > Groups & profiles** names each group by its tabs, as the pane does, and says that moving or deleting a group takes every tab ([#339](https://github.com/prisant-labs/windows-explorer-powerpane/issues/339)). **Settings > Keyboard and mouse** says when Windows refused the pane's shortcut or the quick switcher's ([#309](https://github.com/prisant-labs/windows-explorer-powerpane/issues/309)). Opening **Add to PowerPane** while the pane reorders tabs or pins no longer renames them "Recovered" ([#338](https://github.com/prisant-labs/windows-explorer-powerpane/issues/338)).
+- **4.7.0** (2026-12-05): right-click a tab and choose **Move to profile** or **Copy to profile** to send that one tab, with its pins, to another profile as a group of its own ([#341](https://github.com/prisant-labs/windows-explorer-powerpane/issues/341)). **Settings > Groups & profiles** names each group by its tabs, joined with " / " as the pane shows them, and says that moving or deleting a group takes every tab ([#339](https://github.com/prisant-labs/windows-explorer-powerpane/issues/339)). **Settings > Keyboard and mouse** says when Windows refused the pane's shortcut or the quick switcher's ([#309](https://github.com/prisant-labs/windows-explorer-powerpane/issues/309)). Opening **Add to PowerPane** while the pane reorders tabs or pins no longer renames them "Recovered" while the reorder runs; a tab or pin stranded under a temporary name, as after a crash, still comes back as "Recovered", now about five seconds later, and can be renamed ([#338](https://github.com/prisant-labs/windows-explorer-powerpane/issues/338)).
 - **4.6.1** (2026-12-04): a drive such as `D:\` dragged from This PC into a tab is named for its letter instead of "Recovered" ([#332](https://github.com/prisant-labs/windows-explorer-powerpane/issues/332)). Reordering tabs by drag keeps the selected tab selected, lands the tab where the marker shows, and the marker no longer blinks ([#333](https://github.com/prisant-labs/windows-explorer-powerpane/issues/333)).
 - **4.6.0** (2026-12-01): dropping files from Explorer onto a folder in the pane adds a pin and leaves the files where they are, unless **Settings > Pane > Drop onto folders** is on, and then it asks before moving or copying by default ([#328](https://github.com/prisant-labs/windows-explorer-powerpane/issues/328)). A drag from Explorer now says what the drop will do: blue when only the pane changes, amber when files on disk would ([#329](https://github.com/prisant-labs/windows-explorer-powerpane/issues/329)).
 
@@ -136,7 +136,7 @@ Right-click a folder while an app's Save or Open dialog is open and choose "Alwa
 
 ### Keyboard navigation
 
-An optional shortcut moves focus into the pane, where the arrow keys move between folders and Enter opens one. It stays off until it is switched on under Settings, Keyboard and mouse, so no key combination is taken from the rest of the system by default.
+An optional shortcut moves focus into the pane, where the arrow keys move between folders and Enter opens one. It stays off until it is switched on under Settings, Keyboard and mouse, so no key combination is taken from the rest of the system by default. If another program already holds the key, the **Shortcut** card on that page says "Windows refused this key, because another program holds it". Type another combination in its box, such as ctrl+shift+Q, and the note goes away once Windows accepts the key.
 
 ### Click actions
 
@@ -162,7 +162,7 @@ For example, set **Middle click** on a folder to **Open in new window**, then mi
 
 ### Quick switcher
 
-A second optional shortcut, Ctrl+Alt+Space unless you change it, opens a search box over the window in front. Type part of a pin, a Recent folder, a drive, or a quick action, and press Enter. The Explorer window or Open or Save dialog in front goes to that folder, or the action runs against that Explorer window. With neither in front, the folder opens in a new Explorer window. Escape closes the box. Pins rank above Recent folders when both match equally well. The shortcut also stays off until it is switched on under Settings, Keyboard and mouse.
+A second optional shortcut, Ctrl+Alt+Space unless you change it, opens a search box over the window in front. Type part of a pin, a Recent folder, a drive, or a quick action, and press Enter. The Explorer window or Open or Save dialog in front goes to that folder, or the action runs against that Explorer window. With neither in front, the folder opens in a new Explorer window. Escape closes the box. Pins rank above Recent folders when both match equally well. The shortcut also stays off until it is switched on under Settings, Keyboard and mouse. If another program holds the key, the **Quick switcher shortcut** card says Windows refused it; type another combination in its box.
 
 ![The quick switcher finding a pinned folder](docs/images/quick-switcher.png)
 
@@ -187,7 +187,7 @@ Each profile is an independent workspace with its own groups folder, recents cou
 - Manage profiles on the Settings window's Groups & profiles page, with cards for add, rename, duplicate, and remove. To duplicate a profile, click its card to open its page, then press the copy button beside its name. A box offers a name such as "Work copy", and **Duplicate** makes the copy; a name another profile already has is refused with a note that says so. The copy is a new profile at the end of the list with every group, tab, and pin, in a groups folder of its own, and you stay on the profile you were using. Removing the profile you are using makes the next one in the list active, and removing any other profile keeps you where you are
 - A new profile's groups live in `%APPDATA%\PowerPane\Profiles\<name>\Groups`. When that folder is already taken, by another profile or by a folder left on disk, the new profile gets a numbered folder such as `Profiles\Work 2`, while the profile itself keeps the name you typed. Removing or renaming a profile never deletes or moves its folder, so its groups stay on disk. Each profile's folder is its `groupsPath` in `settings.json`, so two profiles that show the same groups share one folder; give one of them a new `groupsPath` to separate them
 - Move a group to another profile with a destination picker and a "Copy instead of move" checkbox, so one group can live in more than one profile
-- Move or copy one tab to another profile: right-click the tab and choose **Move to profile** or **Copy to profile**, then the profile. The tab, with its pins in their order, becomes a group of its own at the end of that profile's groups. Moving a group's last tab removes the empty group. A pin's keyboard shortcut stays with the profile it was set in, as it does when a whole group moves. With only one profile, the submenu shows "No other profile"
+- Move or copy one tab to another profile: right-click the tab and choose **Move to profile** or **Copy to profile**, then the profile. The tab, with its pins in their order, becomes a group of its own at the end of that profile's groups. Moving a group's last tab removes the empty group. A pin's keyboard shortcut stays with the profile it was set in, as it does when a whole group moves. Choose Copy to keep the tab in this profile as well. With only one profile, the submenu shows "No other profile". If the move or copy fails, for example because a file in the tab is locked, the tab stays where it was and the error goes to PowerPane's log
 
 ### Remembered layout
 
@@ -295,7 +295,7 @@ A placeholder is refused for a program that would read a folder name as code: `c
 
 - Switch from the tray menu or the profile tab row under the title
 - Leave a profile out of the profile tab row with its "Show in the profile row" switch
-- Add, rename, duplicate, remove, and move groups between profiles in the Settings window
+- Add, rename, duplicate, remove, and move groups between profiles in the Settings window, and move or copy a single tab to another profile from its menu in the pane
 
 ### Settings
 
