@@ -6,7 +6,7 @@ This page is for people who run, change or extend the UI suite. [README.md](READ
 
 | Path | What it holds | Runs where |
 |---|---|---|
-| `suite.txt` | The Sandbox suite list: 17 jobs, in order, with their timeouts and patterns | Read by `sandbox/run-suite.ps1` |
+| `suite.txt` | The Sandbox suite list: 18 jobs, in order, with their timeouts and patterns | Read by `sandbox/run-suite.ps1` |
 | `ci.txt` | The runner suite list, calibrated separately | Read by `ci/run-on-runner.ps1` |
 | `kit/guard.ps1` | The check that stops every kit script outside Windows Sandbox or a GitHub-hosted runner | Everywhere the kit runs |
 | `kit/world.ps1` | The demo world: invented folders, two PowerPane groups, the running app, one Explorer window, and `Reset-DemoWorld` | Sandbox and runner |
@@ -198,8 +198,9 @@ All runs below were on 2026-11-29 in Windows Sandbox unless the row says otherwi
 | `tab-drag` on a first version of the fix, 2026-12-04 | The branch before the drop-order fix | `SUITE: FAIL (1 of 17 jobs)`: the marker stayed shown, but a tab dragged right did not move, because the drop read its position after removing the placeholder it landed on. The job caught a bug the unit tests could not |
 | The tab-drag and drive-name fixes, 2026-12-04 | The branch with the drop-order fix | `SUITE: PASS (17 jobs)` in 40.4 minutes, with the known `beside-edges` sample |
 | `tab-drag` joins the runner, [run 47473167317](https://github.com/prisant-labs/windows-explorer-powerpane/actions/runs/47473167317), 2026-12-05 | v4.6.1 with `tab-drag` added to `ci.txt` | `SUITE: PASS (17 jobs)` in 30.4 minutes. `tab-drag` passed 17 of 17. `beside-edges` passed 12 of 12; neither its title-bar case nor its left-edge cases read a misplaced sample |
+| `tab-to-profile` control, 2026-12-09 | v4.6.1 as released, which has no tab-to-profile feature | `tab-to-profile` fails 12 checks, as it must: the tab menu has no "Move to profile" or "Copy to profile" submenu, so Bravo stays in the group, Charlie is not copied, and the other profile shows none of their pins. The two checks that pass are the starting tabs and that Apple stayed behind |
 
-Only `dialog-narrow-311` and `tab-drag` have a proven control. The other jobs pass on good builds, but nobody has yet shown that each one fails on a build with its bug. Confidence that `dialog-narrow-311` guards #311: medium, from one control run. The bug is a timing race, and in that run only the toolbar half of it showed. Confidence that `tab-drag` guards the tab reorder: high for the order and the selection, which failed on every check in the control; medium for the marker check, which samples UI Automation during the drag.
+Only `dialog-narrow-311`, `tab-drag` and `tab-to-profile` have a proven control. The other jobs pass on good builds, but nobody has yet shown that each one fails on a build with its bug. Confidence that `dialog-narrow-311` guards #311: medium, from one control run. The bug is a timing race, and in that run only the toolbar half of it showed. Confidence that `tab-drag` guards the tab reorder: high for the order and the selection, which failed on every check in the control; medium for the marker check, which samples UI Automation during the drag. Confidence that `tab-to-profile` guards #341: high that it fails when the submenu is missing, which is what the control showed; it has not been run against a build where the submenu exists but the move loses pins.
 
 ### Known failures
 
