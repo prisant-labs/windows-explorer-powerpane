@@ -81,10 +81,18 @@ function Drag-Edge([IntPtr]$Win, [IntPtr]$Pane, [int]$x, [int]$y, [int]$dx, [int
     [QpDrag]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 250
     [QpDrag]::Down(); Start-Sleep -Milliseconds 100
     $s = @()
+    $script:firstMis = ''
     foreach ($i in 1..30) {
         [QpDrag]::SetCursorPos($x + [int]($dx * $i / 30), $y + [int]($dy * $i / 30)) | Out-Null
         Start-Sleep -Milliseconds 20
-        $s += State $Win $Pane
+        $one = State $Win $Pane
+        # Evidence for #336, never part of a verdict: which step the first misplaced sample was, and
+        # whether the pane was hidden by the time the rectangles had been read. A hide that lands
+        # between State's reads still counts as misplaced, so this read must not change $one.
+        if (-not $script:firstMis -and $one -like 'misplaced*') {
+            $script:firstMis = '; first misplaced at step {0}, vis2={1}' -f $i, $(if ([QpDrag]::IsWindowVisible($Pane)) { 'visible' } else { 'hidden' })
+        }
+        $s += $one
     }
     [QpDrag]::Up(); Start-Sleep -Milliseconds 900
     return ,$s
@@ -115,7 +123,8 @@ function Test-Edges([string]$Label, [IntPtr]$Win, [IntPtr]$Pane, [scriptblock]$R
         $s = Drag-Edge $Win $Pane $p[0] $p[1] $k.d[0] $k.d[1]
         $after = State $Win $Pane
         $v = [QpDrag]::Visible($Win)
-        $changed = "L$($v.Left - $before.Left) T$($v.Top - $before.Top) R$($v.Right - $before.Right) B$($v.Bottom - $before.Bottom)"
+        # The #336 evidence goes last: the known-failure patterns match from "hidden=" to "after=".
+        $changed = "L$($v.Left - $before.Left) T$($v.Top - $before.Top) R$($v.Right - $before.Right) B$($v.Bottom - $before.Bottom)" + $script:firstMis
         $mis = @($s | Where-Object { $_ -like 'misplaced*' }).Count
         if ($k.keep) {
             $ok = (@($s | Where-Object { $_ -ne 'flush' }).Count -eq 0) -and $after -eq 'flush'
