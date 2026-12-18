@@ -89,11 +89,21 @@ namespace PowerPane.Tests
         }
 
         [Test]
-        public void PickTabByTitle_OneNameStartsAnother_PicksTheLongerMatch()
+        public void PickTabByTitle_OneNameStartsAnother_OnlyTheTitleItStartsDecides()
         {
             var names = new[] { "Reports", "Reports Archive" };
-            Assert.That(ExplorerNavigator.PickTabByTitle("Reports Archive and 1 more tab - File Explorer", names), Is.EqualTo(1));
+            // "Reports Archive and 1 more tab" starts with both names, so the title cannot decide.
+            Assert.That(ExplorerNavigator.PickTabByTitle("Reports Archive and 1 more tab - File Explorer", names), Is.EqualTo(-1));
             Assert.That(ExplorerNavigator.PickTabByTitle("Reports and 1 more tab - File Explorer", names), Is.EqualTo(0));
+        }
+
+        [Test]
+        public void PickTabByTitle_LongerNameReadsLikeTheTitle_ReturnsNoChoice()
+        {
+            // Review of #350: with "Reports" active, the title also starts with the background tab
+            // "Reports and", so taking the longer name would pick the wrong tab.
+            var names = new[] { "Reports and", "Reports" };
+            Assert.That(ExplorerNavigator.PickTabByTitle("Reports and 1 more tab - File Explorer", names), Is.EqualTo(-1));
         }
 
         [Test]

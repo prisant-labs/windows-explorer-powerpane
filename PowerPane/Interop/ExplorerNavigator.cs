@@ -315,8 +315,9 @@ namespace PowerPane.Interop
         /// rectangle, styles and visibility as the active one, so clicks went to the background tab
         /// (prisant-labs/windows-explorer-powerpane#349). Explorer names the active tab first in the
         /// window title, as in "Reports and 1 more tab - File Explorer", and each tab window's text is
-        /// its tab's name, so the name the title starts with picks the tab. When no name matches, or two
-        /// tabs share it, the topmost child is used as before, and the first such fallback is logged.
+        /// its tab's name, so the name the title starts with picks the tab. When no name matches, or the
+        /// title starts with more than one, the topmost child is used as before, and the first such
+        /// fallback is logged.
         /// </summary>
         private static long ActiveTabHandle(IntPtr topLevelHwnd)
         {
@@ -342,24 +343,26 @@ namespace PowerPane.Interop
             return handles[0];
         }
 
-        /// <summary>Which tab the window title names as active: the index of the longest tab name the
-        /// title starts with, so a tab named "Reports" is not taken for the active "Reports Archive".
-        /// Returns -1 when no name matches, or when two tabs share the longest match, because two tabs
-        /// with one name cannot be told apart from the title. The match is ordinal and case-sensitive,
-        /// because Explorer copies the name into the title unchanged.</summary>
+        /// <summary>Which tab the window title names as active: the index of the one tab name the title
+        /// starts with. Returns -1 when no name matches, or when the title starts with two or more names,
+        /// such as "Reports" and "Reports Archive". The longer name is not proof: with tabs "Reports"
+        /// and "Reports and", the title "Reports and 1 more tab" starts with both while "Reports" is
+        /// the active one, and the title's wording after the name varies by language, so it cannot
+        /// settle which name ends where. The caller then falls back to the tab on top, which is right
+        /// most of the time. The match is ordinal and case-sensitive, because Explorer copies the
+        /// name into the title unchanged.</summary>
         internal static int PickTabByTitle(string windowTitle, IList<string> tabNames)
         {
             if (string.IsNullOrEmpty(windowTitle) || tabNames == null) return -1;
-            int best = -1, bestLength = 0;
-            bool tied = false;
+            int found = -1;
             for (int i = 0; i < tabNames.Count; i++)
             {
                 string name = tabNames[i];
                 if (string.IsNullOrEmpty(name) || !windowTitle.StartsWith(name, StringComparison.Ordinal)) continue;
-                if (name.Length > bestLength) { best = i; bestLength = name.Length; tied = false; }
-                else if (name.Length == bestLength) tied = true;
+                if (found >= 0) return -1;
+                found = i;
             }
-            return tied ? -1 : best;
+            return found;
         }
 
         /// <summary>True when the Explorer window has no second ShellTabWindowClass child, so the first
