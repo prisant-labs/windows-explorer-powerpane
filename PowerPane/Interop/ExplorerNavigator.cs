@@ -247,10 +247,9 @@ namespace PowerPane.Interop
         /// Shell.Application.Windows() lists one entry per Windows 11 tab, and every tab reports the
         /// top-level CabinetWClass handle as its HWND, so taking the first match drove the oldest tab
         /// whichever tab was in front (prisant-labs/windows-explorer-powerpane#35). Each tab's own
-        /// ShellTabWindowClass handle comes from its IShellBrowser, and the active tab is the topmost
-        /// ShellTabWindowClass child. ExplorerWindow lays the tabs out with SWP_NOZORDER, so it never
-        /// disturbs that order. A window with at most one tab, which is every Windows 10 window and
-        /// most Windows 11 windows, stops at the first match instead of reading the rest of the list,
+        /// ShellTabWindowClass handle comes from its IShellBrowser, and ActiveTabHandle says which of
+        /// those windows is the tab in front. A window with at most one tab, which is every Windows 10
+        /// window and most Windows 11 windows, stops at the first match instead of reading the rest of the list,
         /// because reading every entry costs two cross-process calls per Explorer tab on the desktop
         /// (prisant-labs/windows-explorer-powerpane#40). The tab in front is read again after the list,
         /// because the list can take long enough for the user to switch tabs
@@ -286,7 +285,7 @@ namespace PowerPane.Interop
                 int pick = 0;
                 if (matches.Count > 1)
                 {
-                    long active = NM.FindWindowEx(topLevelHwnd, IntPtr.Zero, "ShellTabWindowClass", null).ToInt64();
+                    long active = ActiveTabHandle(topLevelHwnd);
                     var tabs = new long[matches.Count];
                     for (int i = 0; i < tabs.Length; i++) tabs[i] = TabHwndOf(matches[i]);
                     pick = PickActiveTab(tabs, active);
@@ -299,6 +298,68 @@ namespace PowerPane.Interop
             {
                 foreach (var m in matches) Release(m);
             }
+        }
+
+        /// <summary>More tab windows than this are not read. It only bounds the walk; no real window
+        /// comes near it.</summary>
+        private const int MaxTabsRead = 256;
+
+        private static int _titleFallbackLogged;
+
+        /// <summary>
+        /// The ShellTabWindowClass handle of the tab in front of this Explorer window, or 0 when the
+        /// window has none.
+        ///
+        /// #35 took the topmost ShellTabWindowClass child, but Explorer does not always keep the active
+        /// tab on top: a live two-tab window had the background tab first in z-order, with the same
+        /// rectangle, styles and visibility as the active one, so clicks went to the background tab
+        /// (prisant-labs/windows-explorer-powerpane#349). Explorer names the active tab first in the
+        /// window title, as in "Reports and 1 more tab - File Explorer", and each tab window's text is
+        /// its tab's name, so the name the title starts with picks the tab. When no name matches, or two
+        /// tabs share it, the topmost child is used as before, and the first such fallback is logged.
+        /// </summary>
+        private static long ActiveTabHandle(IntPtr topLevelHwnd)
+        {
+            var handles = new List<long>();
+            var names = new List<string>();
+            IntPtr tab = IntPtr.Zero;
+            while (handles.Count < MaxTabsRead &&
+                   (tab = NM.FindWindowEx(topLevelHwnd, tab, "ShellTabWindowClass", null)) != IntPtr.Zero)
+            {
+                handles.Add(tab.ToInt64());
+                names.Add(NM.TextOf(tab));
+            }
+            if (handles.Count == 0) return 0;
+            if (handles.Count == 1) return handles[0];
+
+            int pick = PickTabByTitle(NM.TextOf(topLevelHwnd), names);
+            if (pick >= 0) return handles[pick];
+
+            if (System.Threading.Interlocked.Exchange(ref _titleFallbackLogged, 1) == 0)
+                Log.Event("navigate", "the title of Explorer window " + topLevelHwnd.ToString("X") +
+                    " names none of its " + handles.Count + " tabs uniquely, so the tab on top was taken as " +
+                    "the active one. Logged once per session.");
+            return handles[0];
+        }
+
+        /// <summary>Which tab the window title names as active: the index of the longest tab name the
+        /// title starts with, so a tab named "Reports" is not taken for the active "Reports Archive".
+        /// Returns -1 when no name matches, or when two tabs share the longest match, because two tabs
+        /// with one name cannot be told apart from the title. The match is ordinal and case-sensitive,
+        /// because Explorer copies the name into the title unchanged.</summary>
+        internal static int PickTabByTitle(string windowTitle, IList<string> tabNames)
+        {
+            if (string.IsNullOrEmpty(windowTitle) || tabNames == null) return -1;
+            int best = -1, bestLength = 0;
+            bool tied = false;
+            for (int i = 0; i < tabNames.Count; i++)
+            {
+                string name = tabNames[i];
+                if (string.IsNullOrEmpty(name) || !windowTitle.StartsWith(name, StringComparison.Ordinal)) continue;
+                if (name.Length > bestLength) { best = i; bestLength = name.Length; tied = false; }
+                else if (name.Length == bestLength) tied = true;
+            }
+            return tied ? -1 : best;
         }
 
         /// <summary>True when the Explorer window has no second ShellTabWindowClass child, so the first

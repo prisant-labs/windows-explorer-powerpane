@@ -76,5 +76,57 @@ namespace PowerPane.Tests
             Assert.That(ExplorerNavigator.PickActiveTab(new long[0], 0x100), Is.EqualTo(-1));
             Assert.That(ExplorerNavigator.PickActiveTab(null, 0x100), Is.EqualTo(-1));
         }
+
+        // PickTabByTitle (#349): Explorer did not always keep the active tab's window on top, so the
+        // window title, which names the active tab first, picks it instead.
+
+        [Test]
+        public void PickTabByTitle_ActiveTabIsNotOnTop_PicksTheTabTheTitleNames()
+        {
+            // The live case: the background tab was first in z-order.
+            var names = new[] { "Reports", "Photos" };
+            Assert.That(ExplorerNavigator.PickTabByTitle("Photos and 1 more tab - File Explorer", names), Is.EqualTo(1));
+        }
+
+        [Test]
+        public void PickTabByTitle_OneNameStartsAnother_PicksTheLongerMatch()
+        {
+            var names = new[] { "Reports", "Reports Archive" };
+            Assert.That(ExplorerNavigator.PickTabByTitle("Reports Archive and 1 more tab - File Explorer", names), Is.EqualTo(1));
+            Assert.That(ExplorerNavigator.PickTabByTitle("Reports and 1 more tab - File Explorer", names), Is.EqualTo(0));
+        }
+
+        [Test]
+        public void PickTabByTitle_TwoTabsShareTheName_ReturnsNoChoice()
+        {
+            // Two tabs showing folders with one name cannot be told apart from the title.
+            var names = new[] { "Docs", "Reports", "Docs" };
+            Assert.That(ExplorerNavigator.PickTabByTitle("Docs and 2 more tabs - File Explorer", names), Is.EqualTo(-1));
+        }
+
+        [Test]
+        public void PickTabByTitle_TitleNamesNoTab_ReturnsNoChoice()
+        {
+            // For example a full path in the title bar, or a title format that puts the count first.
+            var names = new[] { "Reports", "Photos" };
+            Assert.That(ExplorerNavigator.PickTabByTitle(@"C:\Demo\Photos and 1 more tab - File Explorer", names), Is.EqualTo(-1));
+        }
+
+        [Test]
+        public void PickTabByTitle_MatchIsCaseSensitive()
+        {
+            var names = new[] { "photos", "Photos" };
+            Assert.That(ExplorerNavigator.PickTabByTitle("Photos and 1 more tab - File Explorer", names), Is.EqualTo(1));
+        }
+
+        [Test]
+        public void PickTabByTitle_EmptyInputs_ReturnNoChoice()
+        {
+            var names = new[] { "", null, "Reports" };
+            Assert.That(ExplorerNavigator.PickTabByTitle("Photos - File Explorer", names), Is.EqualTo(-1));
+            Assert.That(ExplorerNavigator.PickTabByTitle("", names), Is.EqualTo(-1));
+            Assert.That(ExplorerNavigator.PickTabByTitle(null, names), Is.EqualTo(-1));
+            Assert.That(ExplorerNavigator.PickTabByTitle("Reports", null), Is.EqualTo(-1));
+        }
     }
 }
