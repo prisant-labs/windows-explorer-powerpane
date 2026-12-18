@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- With several tabs open in one File Explorer window, a click in the pane now opens the folder in the tab in front. Before, it could open it in a background tab, because Explorer does not always keep the front tab's window on top, which is how PowerPane told the tabs apart. PowerPane now finds the front tab by the name the window title starts with. The same fix applies to the folder Recent records and to the selection that selection actions read ([#349](https://github.com/prisant-labs/windows-explorer-powerpane/issues/349)).
+
 ## [4.7.0] - 2026-12-05
 
 A tab can now move or copy to another profile on its own, Settings names each group the way the pane does and says when Windows refuses a shortcut, and a reorder that is still running can no longer be renamed "Recovered".
