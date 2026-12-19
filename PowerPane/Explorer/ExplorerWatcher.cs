@@ -324,6 +324,8 @@ namespace PowerPane.Explorer
         /// <summary>Re-sweep open Explorer windows. Reapplies layout to tracked ones, attaches new
         /// ones, and prunes windows whose DESTROY event was missed, so a lost event can no longer
         /// leak an ExplorerWindow (HwndSource + settings-event subscriptions) for the session.</summary>
+        private static bool _stripProbeErrorLogged;
+
         public void Rescan()
         {
             // Iterate a snapshot. ApplyLayout drives windows in explorer.exe, and a destroy event that
@@ -342,7 +344,17 @@ namespace PowerPane.Explorer
             List<IntPtr> dead = null;
             foreach (var kv in new List<KeyValuePair<IntPtr, ExplorerWindow>>(_windows))
             {
-                if (NM.IsWindow(kv.Key)) kv.Value.ApplyLayout();
+                if (NM.IsWindow(kv.Key))
+                {
+                    kv.Value.ApplyLayout();
+                    // Log-only detection (#346) must never disturb the sweep, but a probe that throws every
+                    // time would leave the log silent, which reads as "no strip ever". Say so once.
+                    try { kv.Value.ProbeStrip(); }
+                    catch (Exception ex)
+                    {
+                        if (!_stripProbeErrorLogged) { _stripProbeErrorLogged = true; Log.Error("strip probe", ex); }
+                    }
+                }
                 else (dead ?? (dead = new List<IntPtr>())).Add(kv.Key);
             }
             if (dead != null)
