@@ -7,6 +7,7 @@
 
 ### Fixed
 - With several tabs open in one File Explorer window, a click in the pane now opens the folder in the tab in front. Before, it could open it in a background tab, because Explorer does not always keep the front tab's window on top, which is how PowerPane told the tabs apart. PowerPane now finds the front tab by the name the window title starts with. The same fix applies to the folder Recent records and to the selection that selection actions read ([#349](https://github.com/prisant-labs/windows-explorer-powerpane/issues/349)).
+- A file dialog that will not take the pane inside it, usually one from a program running as administrator, no longer shifts and snaps back about once a second while it is open. PowerPane now stops trying for that dialog, leaves it without a pane, and writes one line to its log naming the app, the step that failed and the Windows error ([#351](https://github.com/prisant-labs/windows-explorer-powerpane/issues/351)).
 
 ## [4.7.0] - 2026-12-05
 
