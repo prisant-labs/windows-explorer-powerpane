@@ -68,7 +68,7 @@ namespace PowerPane.Explorer
             if (idObject != NM.OBJID_WINDOW || idChild != 0) return;
             if (evt == NM.EVENT_OBJECT_DESTROY)
             {
-                if (_panes.TryGetValue(hwnd, out var p)) { _panes.Remove(hwnd); p.Close(); }
+                if (_panes.TryGetValue(hwnd, out var p)) { _panes.Remove(hwnd); PaneCounts.SetExplorerBeside(_panes.Count); p.Close(); }
                 return;
             }
             if (IsFolder(hwnd) && !_panes.ContainsKey(hwnd)) EnsurePane(hwnd);
@@ -113,7 +113,7 @@ namespace PowerPane.Explorer
         private void EnsurePane(IntPtr hwnd)
         {
             if (_panes.ContainsKey(hwnd)) return;
-            try { _panes[hwnd] = new FollowerPane(hwnd); }
+            try { _panes[hwnd] = new FollowerPane(hwnd); PaneCounts.SetExplorerBeside(_panes.Count); } // #361
             catch (Exception ex) { Log.Error("create follower", ex); }
         }
 
@@ -157,6 +157,7 @@ namespace PowerPane.Explorer
             var dead = new List<IntPtr>();
             foreach (var kv in _panes) if (!NM.IsWindow(kv.Key)) dead.Add(kv.Key);
             foreach (var h in dead) { _panes[h].Close(); _panes.Remove(h); }
+            PaneCounts.SetExplorerBeside(_panes.Count);
 
             // A drag whose MOVESIZEEND never reached us cannot hide a pane forever; the sweep clears
             // it once the safety cap elapses with the left button no longer down (#147).
@@ -182,6 +183,7 @@ namespace PowerPane.Explorer
             try { _moveSize?.Dispose(); } catch { }
             foreach (var kv in _panes) { try { kv.Value.Close(); } catch { } }
             _panes.Clear();
+            PaneCounts.SetExplorerBeside(0);
         }
     }
 

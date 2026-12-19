@@ -155,6 +155,7 @@ namespace PowerPane.Explorer
             {
                 if (add) { if (!_attached.Contains(win)) _attached.Add(win); }
                 else _attached.Remove(win);
+                PaneCounts.SetExplorerInside(_attached.Count); // #361
             }
         }
 
@@ -427,7 +428,7 @@ namespace PowerPane.Explorer
             try { _burstSignal.Set(); } catch { } // wake the enforcer out of its idle wait so it can exit
             try { if (_enforcer != null && !_enforcer.Join(200)) { } } catch { }
             try { _burstSignal.Dispose(); } catch { }
-            lock (_snapLock) _attached.Clear();
+            lock (_snapLock) { _attached.Clear(); PaneCounts.SetExplorerInside(0); } // #361
 
             try { _retryTimer?.Stop(); } catch { }
             try { _sweepTimer?.Stop(); } catch { }
