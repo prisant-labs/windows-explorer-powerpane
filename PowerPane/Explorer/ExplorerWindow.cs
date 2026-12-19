@@ -341,6 +341,20 @@ namespace PowerPane.Explorer
         private int _stripRun;                  // consecutive measurements that looked like a strip
         private bool _stripReported;            // "appeared" was logged and "gone" has not been
         private int _stripClientW, _stripClientH; // client size when "appeared" was logged
+        private IntPtr _stripStepView;          // the DefView the run and reported state describe (#346)
+
+        /// <summary>The run and the reported state describe one DefView. When the view being measured is
+        /// not the one they were built on (another tab came to the front, or a navigation made a new
+        /// view), they are cleared, so a probe of a different view is never read as the old strip going
+        /// away or as a second strip. True when "appeared" had been logged for the old view.</summary>
+        internal static bool StripResetForView(IntPtr previous, IntPtr current, ref int run, ref bool reported)
+        {
+            if (previous == current) return false;
+            bool wasReported = reported;
+            run = 0;
+            reported = false;
+            return wasReported;
+        }
 
         /// <summary>True when a window last measured at lastTick is due again. Unchecked subtraction
         /// keeps it right across a TickCount wrap.</summary>
@@ -401,13 +415,22 @@ namespace PowerPane.Explorer
 
             int pane = EffWidth();
             int offset = view.Left - box.Left;
-            var ev = StripStep(offset, pane, ref _stripRun, ref _stripReported);
+            bool viewLost = StripResetForView(_stripStepView, _stripView, ref _stripRun, ref _stripReported);
+            _stripStepView = _stripView;
+            var ev = viewLost ? StripEvent.None : StripStep(offset, pane, ref _stripRun, ref _stripReported);
+            if (viewLost)
+            {
+                // Not a heal: the probe moved to a different view, so say that instead of "gone".
+                Log.Event("strip", "gone cabinet=" + _cabinet.ToString("X") + " viewChanged=True" +
+                    " offsetNow=" + offset + " pane=" + pane);
+                return;
+            }
             if (ev == StripEvent.None) return;
 
             int sinceAttach = unchecked(now - _attachTick) / 1000;
             int sinceShown = unchecked(now - _firstVisibleTick) / 1000;
             string common = "cabinet=" + _cabinet.ToString("X") + " offset=" + offset + " pane=" + pane +
-                " container=" + box.Width + " client=" + client.Width + "x" + client.Height +
+                " view=" + _stripView.ToString("X") + " container=" + box.Width + " client=" + client.Width + "x" + client.Height +
                 " sinceAttach=" + sinceAttach + "s sinceShown=" + sinceShown + "s";
             if (ev == StripEvent.Appeared)
             {
@@ -419,7 +442,7 @@ namespace PowerPane.Explorer
             {
                 bool changed = client.Width != _stripClientW || client.Height != _stripClientH;
                 Log.Event("strip", "gone " + common + " clientAtAppear=" + _stripClientW + "x" + _stripClientH +
-                    " clientChanged=" + changed);
+                    " clientChanged=" + changed + " viewChanged=False");
             }
         }
 

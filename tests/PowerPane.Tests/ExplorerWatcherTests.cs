@@ -147,6 +147,32 @@ namespace PowerPane.Tests
         }
 
         [Test]
+        public void StripResetForView_ADifferentViewClearsRunAndReported()
+        {
+            int run = 1; bool reported = true;
+            Assert.That(ExplorerWindow.StripResetForView((IntPtr)10, (IntPtr)20, ref run, ref reported), Is.True);
+            Assert.That(run, Is.EqualTo(0));
+            Assert.That(reported, Is.False);
+        }
+
+        [Test]
+        public void StripResetForView_SameViewKeepsState()
+        {
+            int run = 1; bool reported = true;
+            Assert.That(ExplorerWindow.StripResetForView((IntPtr)10, (IntPtr)10, ref run, ref reported), Is.False);
+            Assert.That(run, Is.EqualTo(1));
+            Assert.That(reported, Is.True);
+        }
+
+        [Test]
+        public void StripResetForView_NewViewWithNothingReportedReturnsFalse()
+        {
+            int run = 1; bool reported = false;
+            Assert.That(ExplorerWindow.StripResetForView((IntPtr)10, (IntPtr)20, ref run, ref reported), Is.False);
+            Assert.That(run, Is.EqualTo(0));
+        }
+
+        [Test]
         public void StripStep_NeedsTwoInARowBeforeAppeared()
         {
             int run = 0; bool reported = false;
