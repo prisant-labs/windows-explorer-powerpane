@@ -203,11 +203,11 @@ namespace PowerPane.Tests
         }
 
         [Test]
-        public void Snapshot_NamesTheThreeLanes()
+        public void Snapshot_NamesEveryLane()
         {
             var names = new List<string>();
             foreach (var c in WorkQueue.Snapshot()) names.Add(c.Name);
-            Assert.That(names, Is.EqualTo(new[] { "general", "nav", "settings" }));
+            Assert.That(names, Is.EqualTo(new[] { "general", "nav", "settings", "uistate" }));
         }
     }
 }

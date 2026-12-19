@@ -69,9 +69,11 @@ namespace PowerPane.Tests
 
         // Pane counts and lane counters (#361).
 
-        private static LaneCounters Lane(string name, int depth, long waitMs, long runMs)
+        private static LaneCounters Lane(string name, int depth, long waitMs, long runMs, long startedAt = -1)
         {
-            return new LaneCounters { Name = name, Depth = depth, OldestWaitingMs = waitMs, RunningMs = runMs };
+            // A job's start identifies it. Tests that do not care get one start per running lane.
+            if (startedAt < 0) startedAt = runMs > 0 ? 1000 : 0;
+            return new LaneCounters { Name = name, Depth = depth, OldestWaitingMs = waitMs, RunningMs = runMs, RunStartedAt = startedAt };
         }
 
         [Test]
@@ -109,7 +111,7 @@ namespace PowerPane.Tests
         [Test]
         public void StalledLanes_ReportsOnceForOneStalledJob()
         {
-            var reported = new bool[2];
+            var reported = new long[2];
             var first = ResourceLog.StalledLanes(new[] { Lane("a", 0, 0, 0), Lane("b", 3, 0, 5001) }, reported, 5000);
             Assert.That(first, Is.EqualTo(new List<int> { 1 }));
 
@@ -120,27 +122,37 @@ namespace PowerPane.Tests
         [Test]
         public void StalledLanes_ExactlyAtTheLimit_IsNotStalled()
         {
-            var reported = new bool[1];
+            var reported = new long[1];
             Assert.That(ResourceLog.StalledLanes(new[] { Lane("a", 0, 0, 5000) }, reported, 5000), Is.Empty);
         }
 
         [Test]
         public void StalledLanes_ReportsAgainAfterTheJobEndsAndAnotherStalls()
         {
-            var reported = new bool[1];
+            var reported = new long[1];
             Assert.That(ResourceLog.StalledLanes(new[] { Lane("a", 0, 0, 6000) }, reported, 5000), Has.Count.EqualTo(1));
             Assert.That(ResourceLog.StalledLanes(new[] { Lane("a", 0, 0, 0) }, reported, 5000), Is.Empty);
-            Assert.That(reported[0], Is.False);
-            Assert.That(ResourceLog.StalledLanes(new[] { Lane("a", 0, 0, 7000) }, reported, 5000), Has.Count.EqualTo(1));
+            Assert.That(ResourceLog.StalledLanes(new[] { Lane("a", 0, 0, 7000, 2000) }, reported, 5000), Has.Count.EqualTo(1));
         }
 
         [Test]
         public void StalledLanes_TracksEachLaneSeparately()
         {
-            var reported = new bool[2];
+            var reported = new long[2];
             ResourceLog.StalledLanes(new[] { Lane("a", 0, 0, 6000), Lane("b", 0, 0, 0) }, reported, 5000);
             var next = ResourceLog.StalledLanes(new[] { Lane("a", 0, 0, 11000), Lane("b", 0, 0, 6000) }, reported, 5000);
             Assert.That(next, Is.EqualTo(new List<int> { 1 }));
+        }
+
+        [Test]
+        public void StalledLanes_ALateTickThatFindsANewStalledJob_ReportsIt()
+        {
+            // Job A was reported and ended; job B started and stalled before the next tick, which the
+            // thread pool delivered late. The lane never looked idle in between, and B still needs a line.
+            var reported = new long[1];
+            Assert.That(ResourceLog.StalledLanes(new[] { Lane("a", 0, 0, 6000, 1000) }, reported, 5000), Has.Count.EqualTo(1));
+            Assert.That(ResourceLog.StalledLanes(new[] { Lane("a", 0, 0, 6500, 2000) }, reported, 5000), Has.Count.EqualTo(1));
+            Assert.That(ResourceLog.StalledLanes(new[] { Lane("a", 0, 0, 11500, 2000) }, reported, 5000), Is.Empty);
         }
     }
 }

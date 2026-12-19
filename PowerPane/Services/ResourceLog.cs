@@ -27,7 +27,7 @@ namespace PowerPane.Services
         private static Timer _stallTimer;
         private static bool _errorLogged;
         private static readonly object StallGate = new object();
-        private static bool[] _stallReported = new bool[0];
+        private static long[] _stallReported = new long[0];
 
         private const int FirstDelayMs = 60 * 1000;
         private const int PeriodMs = 30 * 60 * 1000;
@@ -125,7 +125,7 @@ namespace PowerPane.Services
                 lock (StallGate)
                 {
                     var lanes = WorkQueue.Snapshot();
-                    if (_stallReported.Length != lanes.Length) _stallReported = new bool[lanes.Length];
+                    if (_stallReported.Length != lanes.Length) _stallReported = new long[lanes.Length];
                     foreach (int i in StalledLanes(lanes, _stallReported, StallAfterMs))
                         Log.Event("lane", lanes[i].Name + " lane job has run " + lanes[i].RunningMs
                             + " ms, " + lanes[i].Depth + " waiting");
@@ -135,21 +135,19 @@ namespace PowerPane.Services
         }
 
         /// <summary>The indexes of lanes whose running job passed the limit and has not been reported yet.
-        /// reported remembers, per lane, that the current job already has its line, so one stalled job
-        /// gives one line however many ticks it spans. It is cleared when the running age is back at or
-        /// under the limit, which means the job ended or a newer one started.</summary>
-        internal static List<int> StalledLanes(LaneCounters[] lanes, bool[] reported, long limitMs)
+        /// reportedStart remembers, per lane, the start timestamp of the job that last got a line, so one
+        /// stalled job gives one line however many ticks it spans. It remembers the job and not merely
+        /// "this lane is stalled": a timer tick that fires late can find a second stalled job where the
+        /// first one was, and that job needs its own line.</summary>
+        internal static List<int> StalledLanes(LaneCounters[] lanes, long[] reportedStart, long limitMs)
         {
             var result = new List<int>();
-            for (int i = 0; i < lanes.Length && i < reported.Length; i++)
+            for (int i = 0; i < lanes.Length && i < reportedStart.Length; i++)
             {
-                if (lanes[i].RunningMs > limitMs)
-                {
-                    if (reported[i]) continue;
-                    reported[i] = true;
-                    result.Add(i);
-                }
-                else reported[i] = false;
+                if (lanes[i].RunningMs <= limitMs) continue;
+                if (lanes[i].RunStartedAt == reportedStart[i]) continue;
+                reportedStart[i] = lanes[i].RunStartedAt;
+                result.Add(i);
             }
             return result;
         }

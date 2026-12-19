@@ -50,7 +50,8 @@ namespace PowerPane.Services
             {
                 General.Counters("general"),
                 Navigation.Counters("nav"),
-                SettingsWrites.Counters("settings")
+                SettingsWrites.Counters("settings"),
+                UiState.LaneCounters()
             };
         }
 
@@ -73,6 +74,9 @@ namespace PowerPane.Services
         public int Depth;
         public long OldestWaitingMs;
         public long RunningMs;
+        /// <summary>The running job's start timestamp, 0 when idle. It identifies the job: two
+        /// snapshots with the same value saw the same job (#361).</summary>
+        public long RunStartedAt;
     }
 
     /// <summary>
@@ -131,6 +135,7 @@ namespace PowerPane.Services
         internal LaneCounters Counters(string label)
         {
             long now = Stopwatch.GetTimestamp();
+            long started = Volatile.Read(ref _runStartedAt);
             Entry head;
             long waiting = _entries.TryPeek(out head) && head != null ? AgeMs(head.PostedAt, now, Stopwatch.Frequency) : 0;
             return new LaneCounters
@@ -138,7 +143,8 @@ namespace PowerPane.Services
                 Name = label,
                 Depth = _queue.Count,
                 OldestWaitingMs = waiting,
-                RunningMs = AgeMs(Volatile.Read(ref _runStartedAt), now, Stopwatch.Frequency)
+                RunningMs = AgeMs(started, now, Stopwatch.Frequency),
+                RunStartedAt = started
             };
         }
 
@@ -191,7 +197,9 @@ namespace PowerPane.Services
                 Volatile.Write(ref _runStartedAt, Stopwatch.GetTimestamp());
                 try { work(); }
                 catch (Exception ex) { failed = true; _onError("background work failed on " + _name, ex); }
-                Volatile.Write(ref _runStartedAt, 0);
+                // In a finally, so an error handler that throws cannot leave a job that looks as if it
+                // is still running, which the stall check would then report (#361).
+                finally { Volatile.Write(ref _runStartedAt, 0); }
                 var ms = sw.ElapsedMilliseconds;
                 if (traced) trace.LaneJobStop(_name, ms, failed);
                 var waiting = _queue.Count;

@@ -489,12 +489,14 @@ namespace PowerPane.Explorer
 
         /// <summary>One line of numbers for the "Mark a glitch" tray command (#361): the cabinet handle in
         /// hex, the client size, the pane width, and the file list's offset inside its container, or
-        /// "unknown" when it cannot be measured right now. It only reads window rectangles. It never moves
-        /// or messages a window, and it leaves the strip probe's cache and counters alone. Null for a
-        /// window that is gone or not attached.</summary>
+        /// "unknown" when it cannot be measured right now. It reads window rectangles, classes and, to find
+        /// the front tab, tab titles, which are never logged. It never moves or messages a window, and it
+        /// leaves the strip probe's cache and counters alone. Null for a window that is gone, not attached,
+        /// hidden or minimized, whose sizes would mean nothing.</summary>
         public string MarkLine()
         {
             if (_disposed || _host == null || !NM.IsWindow(_cabinet)) return null;
+            if (!NM.IsWindowVisible(_cabinet) || NM.IsIconic(_cabinet)) return null;
             NM.RECT client;
             if (!NM.GetClientRect(_cabinet, out client)) return null;
             string offset = "unknown";
