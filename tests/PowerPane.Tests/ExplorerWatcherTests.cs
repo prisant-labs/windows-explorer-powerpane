@@ -134,5 +134,59 @@ namespace PowerPane.Tests
             Assert.That(elapsed, Is.EqualTo(201));
             Assert.That(ExplorerWindow.HoldForReadiness(true, 0, elapsed), Is.True);
         }
+
+        // Strip detection (#346): the decision is pure; the measuring is not tested.
+        [Test]
+        public void IsStripOffset_NeedsHalfThePaneWidth()
+        {
+            Assert.That(ExplorerWindow.IsStripOffset(110, 220), Is.True);
+            Assert.That(ExplorerWindow.IsStripOffset(109, 220), Is.False);
+            Assert.That(ExplorerWindow.IsStripOffset(220, 220), Is.True);
+            Assert.That(ExplorerWindow.IsStripOffset(5, 0), Is.False);
+            Assert.That(ExplorerWindow.IsStripOffset(-300, 220), Is.False);
+        }
+
+        [Test]
+        public void StripStep_NeedsTwoInARowBeforeAppeared()
+        {
+            int run = 0; bool reported = false;
+            Assert.That(ExplorerWindow.StripStep(220, 220, ref run, ref reported), Is.EqualTo(ExplorerWindow.StripEvent.None));
+            Assert.That(ExplorerWindow.StripStep(220, 220, ref run, ref reported), Is.EqualTo(ExplorerWindow.StripEvent.Appeared));
+            Assert.That(reported, Is.True);
+            Assert.That(ExplorerWindow.StripStep(220, 220, ref run, ref reported), Is.EqualTo(ExplorerWindow.StripEvent.None));
+        }
+
+        [Test]
+        public void StripStep_OneOffMeasurementResetsTheRun()
+        {
+            int run = 0; bool reported = false;
+            ExplorerWindow.StripStep(220, 220, ref run, ref reported);
+            Assert.That(ExplorerWindow.StripStep(0, 220, ref run, ref reported), Is.EqualTo(ExplorerWindow.StripEvent.None));
+            Assert.That(ExplorerWindow.StripStep(220, 220, ref run, ref reported), Is.EqualTo(ExplorerWindow.StripEvent.None));
+            Assert.That(reported, Is.False);
+        }
+
+        [Test]
+        public void StripStep_GoneOnFirstNearZeroAfterAppearance_NotOnOtherOffsets()
+        {
+            int run = 0; bool reported = false;
+            ExplorerWindow.StripStep(220, 220, ref run, ref reported);
+            ExplorerWindow.StripStep(220, 220, ref run, ref reported);
+            Assert.That(ExplorerWindow.StripStep(60, 220, ref run, ref reported), Is.EqualTo(ExplorerWindow.StripEvent.None));
+            Assert.That(ExplorerWindow.StripStep(2, 220, ref run, ref reported), Is.EqualTo(ExplorerWindow.StripEvent.Gone));
+            Assert.That(reported, Is.False);
+            Assert.That(ExplorerWindow.StripStep(0, 220, ref run, ref reported), Is.EqualTo(ExplorerWindow.StripEvent.None));
+        }
+
+        [Test]
+        public void StripMeasureDue_FirstTimeThenEveryFiveSeconds_AcrossWrap()
+        {
+            Assert.That(ExplorerWindow.StripMeasureDue(false, 0, 0), Is.True);
+            Assert.That(ExplorerWindow.StripMeasureDue(true, 4999, 0), Is.False);
+            Assert.That(ExplorerWindow.StripMeasureDue(true, 5000, 0), Is.True);
+            int last = int.MaxValue - 1000;
+            Assert.That(ExplorerWindow.StripMeasureDue(true, unchecked(last + 4000), last), Is.False);
+            Assert.That(ExplorerWindow.StripMeasureDue(true, unchecked(last + 6000), last), Is.True);
+        }
     }
 }

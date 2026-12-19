@@ -323,6 +323,137 @@ namespace PowerPane.Explorer
             }
         }
 
+
+        // ---- blank-strip detection (#346), log only -------------------------------------------------
+        // A blank strip was measured once: SHELLDLL_DefView sat one pane width to the right inside its own
+        // container (CtrlNotifySink) while the tab and the container were placed correctly. Nothing else
+        // compares those two. This only measures and logs; it never moves, resizes or messages a window.
+
+        /// <summary>The least time between two measurements of one window. The sweep runs every second on
+        /// the UI thread, which shares Explorer's input queue.</summary>
+        private const int StripMeasureIntervalMs = 5000;
+
+        internal enum StripEvent { None, Appeared, Gone }
+
+        private IntPtr _stripView, _stripBox;   // cached DefView and its container, revalidated before use
+        private bool _stripMeasured;
+        private int _stripLastTick;
+        private int _stripRun;                  // consecutive measurements that looked like a strip
+        private bool _stripReported;            // "appeared" was logged and "gone" has not been
+        private int _stripClientW, _stripClientH; // client size when "appeared" was logged
+
+        /// <summary>True when a window last measured at lastTick is due again. Unchecked subtraction
+        /// keeps it right across a TickCount wrap.</summary>
+        internal static bool StripMeasureDue(bool measuredBefore, int nowTick, int lastTick)
+        {
+            return !measuredBefore || unchecked(nowTick - lastTick) >= StripMeasureIntervalMs;
+        }
+
+        /// <summary>Whether an offset of the DefView's left edge from its container's left edge is a
+        /// strip: at least half the effective pane width, and never for a pane width of zero or less.</summary>
+        internal static bool IsStripOffset(int offset, int paneWidth)
+        {
+            return paneWidth > 0 && offset > 0 && offset * 2 >= paneWidth;
+        }
+
+        /// <summary>One measurement's verdict. A strip must show on two measurements in a row before
+        /// "appeared" is reported, so a layout caught mid-change is not reported. After an appearance,
+        /// the first measurement at or near zero reports "gone"; any other offset leaves it reported.
+        /// run counts consecutive strip-like measurements; reported says "appeared" was logged.</summary>
+        internal static StripEvent StripStep(int offset, int paneWidth, ref int run, ref bool reported)
+        {
+            if (reported)
+            {
+                if (Math.Abs(offset) <= 2)
+                {
+                    reported = false;
+                    run = 0;
+                    return StripEvent.Gone;
+                }
+                return StripEvent.None;
+            }
+            if (!IsStripOffset(offset, paneWidth)) { run = 0; return StripEvent.None; }
+            run++;
+            if (run < 2) return StripEvent.None;
+            reported = true;
+            return StripEvent.Appeared;
+        }
+
+        /// <summary>Called from the watcher's sweep. Does nothing for a window that is not ready,
+        /// hidden, minimized or being dragged, and measures each other window at most every 5 s.</summary>
+        public void ProbeStrip()
+        {
+            if (_disposed || _host == null || !_ready || _applying || Yielding) return;
+            int now = Environment.TickCount;
+            if (!StripMeasureDue(_stripMeasured, now, _stripLastTick)) return;
+            if (!NM.IsWindow(_cabinet) || !NM.IsWindowVisible(_cabinet) || NM.IsIconic(_cabinet)) return;
+            _stripMeasured = true;
+            _stripLastTick = now;
+
+            IntPtr tab = FrontTab();
+            if (tab == IntPtr.Zero) return;
+            if (!StripCacheValid(tab) && !FindStripView(tab)) return;
+
+            NM.RECT view, box, client;
+            if (!NM.GetWindowRect(_stripView, out view) || !NM.GetWindowRect(_stripBox, out box) ||
+                !NM.GetClientRect(_cabinet, out client)) return;
+            if (box.Width <= 0) return;
+
+            int pane = EffWidth();
+            int offset = view.Left - box.Left;
+            var ev = StripStep(offset, pane, ref _stripRun, ref _stripReported);
+            if (ev == StripEvent.None) return;
+
+            int sinceAttach = unchecked(now - _attachTick) / 1000;
+            int sinceShown = unchecked(now - _firstVisibleTick) / 1000;
+            string common = "cabinet=" + _cabinet.ToString("X") + " offset=" + offset + " pane=" + pane +
+                " container=" + box.Width + " client=" + client.Width + "x" + client.Height +
+                " sinceAttach=" + sinceAttach + "s sinceShown=" + sinceShown + "s";
+            if (ev == StripEvent.Appeared)
+            {
+                _stripClientW = client.Width;
+                _stripClientH = client.Height;
+                Log.Event("strip", "appeared " + common);
+            }
+            else
+            {
+                bool changed = client.Width != _stripClientW || client.Height != _stripClientH;
+                Log.Event("strip", "gone " + common + " clientAtAppear=" + _stripClientW + "x" + _stripClientH +
+                    " clientChanged=" + changed);
+            }
+        }
+
+        private bool StripCacheValid(IntPtr tab)
+        {
+            return _stripView != IntPtr.Zero && _stripBox != IntPtr.Zero &&
+                   NM.IsWindow(_stripView) && NM.IsWindow(_stripBox) &&
+                   NM.GetParent(_stripView) == _stripBox && NM.IsChild(tab, _stripView) &&
+                   NM.IsWindowVisible(_stripView);
+        }
+
+        /// <summary>Finds the one visible SHELLDLL_DefView under the tab whose parent is a
+        /// CtrlNotifySink. False, with the cache cleared, when there is none or more than one.</summary>
+        private bool FindStripView(IntPtr tab)
+        {
+            _stripView = _stripBox = IntPtr.Zero;
+            IntPtr found = IntPtr.Zero, box = IntPtr.Zero;
+            int count = 0;
+            NM.EnumChildWindows(tab, (h, l) =>
+            {
+                if (NM.ClassOf(h) != "SHELLDLL_DefView" || !NM.IsWindowVisible(h)) return true;
+                IntPtr parent = NM.GetParent(h);
+                if (parent == IntPtr.Zero || NM.ClassOf(parent) != "CtrlNotifySink") return true;
+                count++;
+                found = h;
+                box = parent;
+                return count < 2;
+            }, IntPtr.Zero);
+            if (count != 1) return false;
+            _stripView = found;
+            _stripBox = box;
+            return true;
+        }
+
         public bool IsApplying { get { return _applying; } }
 
         /// <summary>True while the user drags this window. The tabs are then left where Explorer puts

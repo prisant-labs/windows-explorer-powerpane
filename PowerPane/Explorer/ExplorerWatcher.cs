@@ -342,7 +342,11 @@ namespace PowerPane.Explorer
             List<IntPtr> dead = null;
             foreach (var kv in new List<KeyValuePair<IntPtr, ExplorerWindow>>(_windows))
             {
-                if (NM.IsWindow(kv.Key)) kv.Value.ApplyLayout();
+                if (NM.IsWindow(kv.Key))
+                {
+                    kv.Value.ApplyLayout();
+                    try { kv.Value.ProbeStrip(); } catch { } // log-only detection (#346) must never disturb the sweep
+                }
                 else (dead ?? (dead = new List<IntPtr>())).Add(kv.Key);
             }
             if (dead != null)
