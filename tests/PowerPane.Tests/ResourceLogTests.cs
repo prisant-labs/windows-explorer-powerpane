@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Threading;
 using NUnit.Framework;
@@ -103,6 +104,43 @@ namespace PowerPane.Tests
         {
             var line = ResourceLog.Format(Mb, Mb, Mb, 1, 1, 1, 1, 1, TimeSpan.Zero, 0, 0, 0, null);
             Assert.That(line, Does.EndWith(", tabs 0, lanes"));
+        }
+
+        [Test]
+        public void StalledLanes_ReportsOnceForOneStalledJob()
+        {
+            var reported = new bool[2];
+            var first = ResourceLog.StalledLanes(new[] { Lane("a", 0, 0, 0), Lane("b", 3, 0, 5001) }, reported, 5000);
+            Assert.That(first, Is.EqualTo(new List<int> { 1 }));
+
+            var second = ResourceLog.StalledLanes(new[] { Lane("a", 0, 0, 0), Lane("b", 3, 0, 10001) }, reported, 5000);
+            Assert.That(second, Is.Empty);
+        }
+
+        [Test]
+        public void StalledLanes_ExactlyAtTheLimit_IsNotStalled()
+        {
+            var reported = new bool[1];
+            Assert.That(ResourceLog.StalledLanes(new[] { Lane("a", 0, 0, 5000) }, reported, 5000), Is.Empty);
+        }
+
+        [Test]
+        public void StalledLanes_ReportsAgainAfterTheJobEndsAndAnotherStalls()
+        {
+            var reported = new bool[1];
+            Assert.That(ResourceLog.StalledLanes(new[] { Lane("a", 0, 0, 6000) }, reported, 5000), Has.Count.EqualTo(1));
+            Assert.That(ResourceLog.StalledLanes(new[] { Lane("a", 0, 0, 0) }, reported, 5000), Is.Empty);
+            Assert.That(reported[0], Is.False);
+            Assert.That(ResourceLog.StalledLanes(new[] { Lane("a", 0, 0, 7000) }, reported, 5000), Has.Count.EqualTo(1));
+        }
+
+        [Test]
+        public void StalledLanes_TracksEachLaneSeparately()
+        {
+            var reported = new bool[2];
+            ResourceLog.StalledLanes(new[] { Lane("a", 0, 0, 6000), Lane("b", 0, 0, 0) }, reported, 5000);
+            var next = ResourceLog.StalledLanes(new[] { Lane("a", 0, 0, 11000), Lane("b", 0, 0, 6000) }, reported, 5000);
+            Assert.That(next, Is.EqualTo(new List<int> { 1 }));
         }
     }
 }

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.Threading;
@@ -15,16 +16,24 @@ namespace PowerPane.Services
     /// that goes wrong is swallowed, because a diagnostic must never be able to take the app down.
     ///
     /// The line also carries the pane counts and each work lane's depth and job ages (#361), read from
-    /// numbers the owners publish, never from their collections.
+    /// numbers the owners publish, never from their collections. A second timer checks every 5 seconds
+    /// for a lane whose running job has passed 5 seconds, because the lane's own slow-job line is written
+    /// only after the job returns, so a job that never returns never logs.
     /// </summary>
     internal static class ResourceLog
     {
         private static readonly object Gate = new object();
         private static Timer _timer;
+        private static Timer _stallTimer;
         private static bool _errorLogged;
+        private static readonly object StallGate = new object();
+        private static bool[] _stallReported = new bool[0];
 
         private const int FirstDelayMs = 60 * 1000;
         private const int PeriodMs = 30 * 60 * 1000;
+
+        private const int StallPeriodMs = 5 * 1000;
+        private const long StallAfterMs = 5 * 1000;
 
         private const uint GrGdiObjects = 0;
         private const uint GrUserObjects = 1;
@@ -37,6 +46,7 @@ namespace PowerPane.Services
             {
                 if (_timer != null) return;
                 _timer = new Timer(delegate { Tick(); }, null, FirstDelayMs, PeriodMs);
+                _stallTimer = new Timer(delegate { StallTick(); }, null, StallPeriodMs, StallPeriodMs);
             }
         }
 
@@ -47,6 +57,8 @@ namespace PowerPane.Services
             {
                 try { if (_timer != null) _timer.Dispose(); } catch { }
                 _timer = null;
+                try { if (_stallTimer != null) _stallTimer.Dispose(); } catch { }
+                _stallTimer = null;
             }
         }
 
@@ -104,6 +116,42 @@ namespace PowerPane.Services
                     PaneCounts.FollowedTabs,
                     WorkQueue.Snapshot());
             }
+        }
+
+        private static void StallTick()
+        {
+            try
+            {
+                lock (StallGate)
+                {
+                    var lanes = WorkQueue.Snapshot();
+                    if (_stallReported.Length != lanes.Length) _stallReported = new bool[lanes.Length];
+                    foreach (int i in StalledLanes(lanes, _stallReported, StallAfterMs))
+                        Log.Event("lane", lanes[i].Name + " lane job has run " + lanes[i].RunningMs
+                            + " ms, " + lanes[i].Depth + " waiting");
+                }
+            }
+            catch { }
+        }
+
+        /// <summary>The indexes of lanes whose running job passed the limit and has not been reported yet.
+        /// reported remembers, per lane, that the current job already has its line, so one stalled job
+        /// gives one line however many ticks it spans. It is cleared when the running age is back at or
+        /// under the limit, which means the job ended or a newer one started.</summary>
+        internal static List<int> StalledLanes(LaneCounters[] lanes, bool[] reported, long limitMs)
+        {
+            var result = new List<int>();
+            for (int i = 0; i < lanes.Length && i < reported.Length; i++)
+            {
+                if (lanes[i].RunningMs > limitMs)
+                {
+                    if (reported[i]) continue;
+                    reported[i] = true;
+                    result.Add(i);
+                }
+                else reported[i] = false;
+            }
+            return result;
         }
 
         /// <summary>Builds the log line. Megabytes are whole numbers, and the uptime is in minutes under an
