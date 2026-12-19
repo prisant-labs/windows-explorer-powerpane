@@ -150,6 +150,8 @@ namespace PowerPane
             Settings = new SettingsStore();
             Settings.Load();
 
+            ResourceLog.Start();     // one debug.log line of memory and handle counts every 30 minutes (#352)
+
             Theme = new ThemeService();
             Theme.AttachSettings(Settings);   // so Apply can read the saved PaneColor (#134)
             Theme.Start();           // reads registry, installs the first theme dictionary
@@ -742,6 +744,7 @@ namespace PowerPane
             CrashGuard.MarkCleanExit();
             ShutdownSignal.Stop();
             UpdateNotifier.Stop();
+            ResourceLog.Stop();
 
             try { _recentTracker?.Dispose(); } catch (Exception ex) { Log.Error("recent tracker dispose", ex); }
             try { _navigationListener?.Dispose(); } catch (Exception ex) { Log.Error("navigation listener dispose", ex); }

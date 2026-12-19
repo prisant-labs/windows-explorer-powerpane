@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Added
+- PowerPane now writes one line to `debug.log` every 30 minutes with its own memory use, handle and thread counts, and GDI and USER object counts. A slow leak shows as a trend over days, and comparing the managed heap with private bytes tells managed growth from native growth ([#352](https://github.com/prisant-labs/windows-explorer-powerpane/issues/352)).
+
 ### Fixed
 - With several tabs open in one File Explorer window, a click in the pane now opens the folder in the tab in front. Before, it could open it in a background tab, because Explorer does not always keep the front tab's window on top, which is how PowerPane told the tabs apart. PowerPane now finds the front tab by the name the window title starts with. The same fix applies to the folder Recent records and to the selection that selection actions read ([#349](https://github.com/prisant-labs/windows-explorer-powerpane/issues/349)).
 

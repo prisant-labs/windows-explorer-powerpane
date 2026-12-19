@@ -110,6 +110,10 @@ wpr -stop $env:USERPROFILE\Desktop\powerpane-stall.etl
 
 Open the `.etl` file in Windows Performance Analyzer. PowerPane's events appear under Generic Events, provider `PowerPane`. The profile names the provider by its GUID, `fc252778-1bf6-528a-95dd-a5d921cdc8e5`, because WPR does not take an `EventSource` name. A test fails if the provider's name and the GUID drift apart.
 
+## The resource line in debug.log
+
+`debug.log` carries a `[resources]` line one minute after the app starts and every 30 minutes after that, written by `PowerPane/Services/ResourceLog.cs` (#352). It gives private bytes, working set, the managed heap, handle, thread, GDI and USER object counts, gen 2 collections, and uptime for PowerPane's own process. Over a long uptime, private bytes growing while the managed heap stays flat points at native memory, and the two growing together points at managed objects.
+
 PerfView takes the name directly: `PerfView /OnlyProviders=*PowerPane collect`.
 
 ## Code conventions

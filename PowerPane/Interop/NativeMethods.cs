@@ -330,6 +330,10 @@ namespace PowerPane.Interop
         [DllImport("kernel32.dll")]
         public static extern uint GetCurrentThreadId();
 
+        // Counts a process's GDI (flags 0) or USER (flags 1) objects, for the resource log (#352).
+        [DllImport("user32.dll")]
+        public static extern uint GetGuiResources(IntPtr hProcess, uint uiFlags);
+
         [DllImport("user32.dll")]
         public static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
 

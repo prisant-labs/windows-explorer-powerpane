@@ -1,0 +1,69 @@
+using System;
+using System.Globalization;
+using System.Threading;
+using NUnit.Framework;
+using PowerPane.Services;
+
+namespace PowerPane.Tests
+{
+    /// <summary>Covers the line ResourceLog writes every 30 minutes (#352). The timer is never started.</summary>
+    [TestFixture]
+    public class ResourceLogTests
+    {
+        private const long Mb = 1024L * 1024;
+
+        private static string Line(long priv, long ws, long managed, TimeSpan up)
+        {
+            return ResourceLog.Format(priv, ws, managed, 1271, 33, 125, 66, 812, up);
+        }
+
+        [Test]
+        public void Format_WritesEveryField()
+        {
+            var line = Line(362 * Mb, 128 * Mb, 41 * Mb, TimeSpan.FromDays(12.6));
+            Assert.That(line, Is.EqualTo("[resources] private 362 MB, working set 128 MB, managed 41 MB, "
+                + "handles 1271, threads 33, GDI 125, USER 66, gen2 collections 812, up 12.6 d"));
+        }
+
+        [Test]
+        public void Format_RoundsMegabytesToWholeNumbers()
+        {
+            var line = Line(362 * Mb + Mb / 2 - 1, 128 * Mb + Mb / 2, 0, TimeSpan.Zero);
+            Assert.That(line, Does.Contain("private 362 MB"));
+            Assert.That(line, Does.Contain("working set 129 MB"));
+            Assert.That(line, Does.Contain("managed 0 MB"));
+        }
+
+        [TestCase(0, "0 min")]
+        [TestCase(59, "59 min")]
+        [TestCase(60, "1 h")]
+        [TestCase(23 * 60 + 59, "23 h")]
+        [TestCase(24 * 60, "1.0 d")]
+        [TestCase(36 * 60, "1.5 d")]
+        public void Format_PicksTheUptimeUnit(int minutes, string expected)
+        {
+            Assert.That(Line(Mb, Mb, Mb, TimeSpan.FromMinutes(minutes)), Does.EndWith(", up " + expected));
+        }
+
+        [Test]
+        public void Format_NegativeUptimeReadsAsZero()
+        {
+            Assert.That(Line(Mb, Mb, Mb, TimeSpan.FromMinutes(-5)), Does.EndWith(", up 0 min"));
+        }
+
+        [Test]
+        public void Format_IgnoresACommaDecimalCulture()
+        {
+            var saved = Thread.CurrentThread.CurrentCulture;
+            try
+            {
+                Thread.CurrentThread.CurrentCulture = new CultureInfo("de-DE");
+                var line = Line(1234567890, Mb, Mb, TimeSpan.FromDays(2.5));
+                Assert.That(line, Does.EndWith(", up 2.5 d"));
+                Assert.That(line, Does.Contain("handles 1271"));
+                Assert.That(line, Does.Contain("private 1177 MB"));
+            }
+            finally { Thread.CurrentThread.CurrentCulture = saved; }
+        }
+    }
+}
