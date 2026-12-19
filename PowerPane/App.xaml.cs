@@ -729,6 +729,7 @@ namespace PowerPane
         protected override void OnSessionEnding(SessionEndingCancelEventArgs e)
         {
             try { Settings?.Flush(); } catch (Exception ex) { Log.Error("settings flush on session end", ex); }
+            try { UiState.Flush(); } catch (Exception ex) { Log.Error("uistate flush on session end", ex); }
             base.OnSessionEnding(e);
         }
 
@@ -761,6 +762,7 @@ namespace PowerPane
             // the process ends: the settings lane is a background thread, so a write still queued
             // there would be dropped with it (#163).
             try { Settings?.Flush(); } catch (Exception ex) { Log.Error("settings flush on exit", ex); }
+            try { UiState.Flush(); } catch (Exception ex) { Log.Error("uistate flush on exit", ex); }
 
             if (_tray != null)
             {
