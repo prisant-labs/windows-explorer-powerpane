@@ -101,5 +101,38 @@ namespace PowerPane.Tests
             // A start time in the future means the state is stale; never yield on it.
             Assert.That(ExplorerWatcher.DragYieldActive(5000, 4000), Is.False);
         }
+
+        // HoldForReadiness (#356): the 5-second grace counts from the first visible pass.
+        [Test]
+        public void HoldForReadiness_Hidden_AlwaysHolds()
+        {
+            Assert.That(ExplorerWindow.HoldForReadiness(false, 80, 100000), Is.True);
+            Assert.That(ExplorerWindow.HoldForReadiness(false, 0, 0), Is.True);
+        }
+
+        [Test]
+        public void HoldForReadiness_VisibleWithRealTop_ProceedsAtOnce()
+        {
+            Assert.That(ExplorerWindow.HoldForReadiness(true, 1, 0), Is.False);
+        }
+
+        [Test]
+        public void HoldForReadiness_VisibleNoTop_HoldsOnlyWithinGrace()
+        {
+            Assert.That(ExplorerWindow.HoldForReadiness(true, 0, 0), Is.True);
+            Assert.That(ExplorerWindow.HoldForReadiness(true, 0, 4999), Is.True);
+            Assert.That(ExplorerWindow.HoldForReadiness(true, 0, 5000), Is.False);
+        }
+
+        [Test]
+        public void HoldForReadiness_TickCountWrap_StaysInsideGrace()
+        {
+            // First seen just before TickCount wraps; now is just after. Unchecked subtraction gives 201.
+            int first = int.MaxValue - 100;
+            int now = unchecked(int.MinValue + 100);
+            int elapsed = unchecked(now - first);
+            Assert.That(elapsed, Is.EqualTo(201));
+            Assert.That(ExplorerWindow.HoldForReadiness(true, 0, elapsed), Is.True);
+        }
     }
 }

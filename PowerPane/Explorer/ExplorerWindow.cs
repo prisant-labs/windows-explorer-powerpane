@@ -33,7 +33,9 @@ namespace PowerPane.Explorer
         private volatile bool _disposed;
         private volatile bool _collapsed;
         private volatile bool _ready;     // false until the window is presented and its toolbar laid out
-        private int _attachTick;          // tick recorded at attach, for the readiness grace fallback
+        private int _attachTick;          // tick recorded at attach
+        private bool _seenVisible;        // true once a pass found the cabinet visible
+        private int _firstVisibleTick;    // tick of that first visible pass, where the readiness grace starts (#356)
         public Action OnFirstShown;       // watcher hooks this to run a brief hold-burst when the strip first shows
         private const int CollapsedPx = 36;
         private int _logCount;
@@ -127,6 +129,9 @@ namespace PowerPane.Explorer
                 // Created hidden. ApplyLayout reveals the strip only once the window is presented and its
                 // toolbar has laid out, so it never flashes blank or sits over the toolbar during load.
                 _attachTick = Environment.TickCount;
+                // A window attached while visible starts its grace now, as before. One attached while
+                // hidden starts it at the first pass that finds it visible (#356).
+                if (NM.IsWindowVisible(_cabinet)) { _seenVisible = true; _firstVisibleTick = _attachTick; }
                 ApplyLayout();
 
                 if (App.Settings != null)
@@ -188,6 +193,23 @@ namespace PowerPane.Explorer
             finally { _inPass = false; }
         }
 
+        /// <summary>How long a visible window with no toolbar measured may wait before it is taken as
+        /// ready anyway.</summary>
+        private const int ReadyGraceMs = 5000;
+
+        /// <summary>True when the first layout pass should hold: the window is not visible, or it is
+        /// visible with no content top measured and the grace has not run out. The grace counts from
+        /// the first pass that found the window visible, not from attach, because Windows 11 preloads
+        /// Explorer windows hidden, sometimes for hours, and a grace counted from attach was already
+        /// spent when such a window first showed, so it could accept a top of 0 (#356). The caller
+        /// subtracts ticks with unchecked arithmetic, so a wrapped TickCount stays small and positive.</summary>
+        internal static bool HoldForReadiness(bool visible, int top, int ticksSinceFirstVisible)
+        {
+            if (!visible) return true;
+            if (top > 0) return false;
+            return ticksSinceFirstVisible < ReadyGraceMs;
+        }
+
         private void ApplyLayoutPass()
         {
             if (_applying || _host == null) return;
@@ -214,7 +236,8 @@ namespace PowerPane.Explorer
             if (!_ready)
             {
                 if (!NM.IsWindowVisible(_cabinet)) return;
-                if (top <= 0 && Environment.TickCount - _attachTick < 5000) return;
+                if (!_seenVisible) { _seenVisible = true; _firstVisibleTick = Environment.TickCount; }
+                if (HoldForReadiness(true, top, unchecked(Environment.TickCount - _firstVisibleTick))) return;
                 _ready = true;
                 // Place the strip before revealing it, so it never flashes at its creation spot.
                 NM.SetWindowPos(_host.Handle, NM.HWND_TOP, 0, top, width, Math.Max(0, h - top), NM.SWP_NOACTIVATE);
