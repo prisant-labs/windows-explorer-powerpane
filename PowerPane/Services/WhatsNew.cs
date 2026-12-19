@@ -22,16 +22,18 @@ namespace PowerPane.Services
         }
 
         /// <summary>The version these lines describe, spelled as its release tag spells it after the "v".</summary>
-        public const string Version = "4.7.1";
+        public const string Version = "4.8.0";
 
         public static readonly Item[] Items =
         {
-            new Item("The front tab, every time",
-                "With several tabs open in one Explorer window, a click in the pane opens the folder in the tab in front."),
-            new Item("Dialogs that refuse the pane",
-                "A file dialog that will not take the pane, such as one from a program run as administrator, no longer jumps about while open."),
-            new Item("New in 4.7.0",
-                "Right-click a tab to move or copy it to another profile, and Settings names each group by its tabs."),
+            new Item("Mark a glitch",
+                "Saw the pane misbehave? Right-click the tray icon and choose Troubleshooting, Mark a glitch. The log then has the moment and the numbers around it."),
+            new Item("Steadier attaching",
+                "A window Windows kept ready in the background gets time to settle before the pane attaches, and a window drag reads the tab in front."),
+            new Item("Lighter on Explorer",
+                "Expanding and collapsing no longer saves to disk on the thread the pane shares with Explorer."),
+            new Item("New in 4.7.1",
+                "A click in the pane opens the folder in the tab in front, and a dialog that refuses the pane is left alone."),
         };
     }
 }
