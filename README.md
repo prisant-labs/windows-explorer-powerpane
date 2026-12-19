@@ -22,9 +22,9 @@ PowerPane began as a fork of [QuickPane](https://github.com/lso2/QuickPane) by l
 
 <!-- Keep the three newest releases here, one line each, and replace "Next release" with its version and date when tagging. CHANGELOG.md holds every version. -->
 
+- **4.8.0** (2026-12-19): **Mark a glitch** in the tray's Troubleshooting menu writes a marker and PowerPane's state to its log when the pane misbehaves ([#361](https://github.com/prisant-labs/windows-explorer-powerpane/issues/361)). A window Windows 11 kept preloaded gets time to settle before the pane attaches ([#356](https://github.com/prisant-labs/windows-explorer-powerpane/issues/356)), and expanding or collapsing no longer saves to disk on the thread the pane shares with Explorer ([#359](https://github.com/prisant-labs/windows-explorer-powerpane/issues/359)).
 - **4.7.1** (2026-12-18): with several tabs open in one File Explorer window, a click in the pane opens the folder in the tab in front, not sometimes a background tab ([#349](https://github.com/prisant-labs/windows-explorer-powerpane/issues/349)). A file dialog that will not take the pane inside it, usually one from a program run as administrator, is left without a pane instead of shifting and snapping back every second ([#351](https://github.com/prisant-labs/windows-explorer-powerpane/issues/351)).
 - **4.7.0** (2026-12-05): right-click a tab and choose **Move to profile** or **Copy to profile** to send that one tab, with its pins, to another profile as a group of its own ([#341](https://github.com/prisant-labs/windows-explorer-powerpane/issues/341)). **Settings > Groups & profiles** names each group by its tabs, joined with " / " as the pane shows them, and says that moving or deleting a group takes every tab ([#339](https://github.com/prisant-labs/windows-explorer-powerpane/issues/339)). **Settings > Keyboard and mouse** says when Windows refused the pane's shortcut or the quick switcher's ([#309](https://github.com/prisant-labs/windows-explorer-powerpane/issues/309)). Opening **Add to PowerPane** while the pane reorders tabs or pins no longer renames them "Recovered" while the reorder runs; a tab or pin stranded under a temporary name, as after a crash, still comes back as "Recovered", now about five seconds later, and can be renamed ([#338](https://github.com/prisant-labs/windows-explorer-powerpane/issues/338)).
-- **4.6.1** (2026-12-04): a drive such as `D:\` dragged from This PC into a tab is named for its letter instead of "Recovered" ([#332](https://github.com/prisant-labs/windows-explorer-powerpane/issues/332)). Reordering tabs by drag keeps the selected tab selected, lands the tab where the marker shows, and the marker no longer blinks ([#333](https://github.com/prisant-labs/windows-explorer-powerpane/issues/333)).
 
 [Full changelog](CHANGELOG.md)
 
@@ -415,6 +415,10 @@ PowerPane navigates file dialogs through the address bar rather than the File na
 ### A click on a folder copies it, opens a new window, or does nothing
 
 That gesture has a click action. Open **Settings > Keyboard and mouse** and check the gesture under **Clicking a folder** or **Clicking a file**; **Same as left click** restores the usual behaviour. A gesture bound to a quick action does nothing while that action or the Quick actions section is off, and `events.log` in the `Logs` folder records a line beginning "a click on a row ran nothing" with the reason. A click also does nothing when the press started outside the row.
+
+### The pane misbehaved and I cannot make it happen again
+
+Right-click PowerPane's tray icon and choose **Troubleshooting > Mark a glitch** as soon as you see it. PowerPane writes a marker to its log, with each Explorer window's size and pane measurements and its own memory and handle counts. The lines hold numbers only, never a folder or file name, and nothing is sent anywhere. The logs are in `%LOCALAPPDATA%\PowerPane`; attach `events.log` and `debug.log` to an issue and say what you saw.
 
 ### An Explorer window looks shifted after PowerPane closes
 

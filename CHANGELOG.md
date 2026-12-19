@@ -1,5 +1,21 @@
 # Changelog
 
+## [4.8.0] - 2026-12-19
+
+A release for finding and removing causes of an unsteady pane. One click in the tray now marks a glitch in the log, the log says more about what PowerPane was doing, and several small defects in how the pane attaches, listens and saves are fixed.
+
+### Added
+- **Mark a glitch** in the tray's Troubleshooting menu. One click writes a marker, each Explorer window's size and pane measurements, and PowerPane's current memory and handle counts to its log, so a glitch you just saw can be matched to what PowerPane was doing ([#361](https://github.com/prisant-labs/windows-explorer-powerpane/issues/361)).
+- The resource line in `debug.log` now also says how many panes are open, how many Explorer tabs PowerPane follows, and how busy each background lane is. A background job that runs longer than five seconds is written to `events.log` while it is still running, not only after it finishes ([#361](https://github.com/prisant-labs/windows-explorer-powerpane/issues/361)).
+- PowerPane writes a `strip` line to `events.log` when the file list sits about a pane width to the right inside its own container, and another when that ends, to find the cause of the blank strip. It only measures and never moves a window ([#346](https://github.com/prisant-labs/windows-explorer-powerpane/issues/346), still open).
+
+### Fixed
+- A window that Windows 11 kept preloaded and hidden gets the same short settling time when it is first shown as a window opened normally. Before, that time had already run out while the window was hidden, so the pane could attach to a half-laid-out window ([#356](https://github.com/prisant-labs/windows-explorer-powerpane/issues/356)).
+- With several tabs open, the check that hides the pane while you drag a window's border now reads the tab in front, as a click in the pane already does ([#357](https://github.com/prisant-labs/windows-explorer-powerpane/issues/357)).
+- Expanding or collapsing a group, a section or a folder no longer rewrites the saved-state file on the thread the pane shares with Explorer. The file is written in the background and finished at sign-out and exit ([#359](https://github.com/prisant-labs/windows-explorer-powerpane/issues/359)).
+- An Explorer tab that could not be followed no longer leaves a connection held, and a tab PowerPane has stopped following no longer records anything if Explorer sends it a late event ([#358](https://github.com/prisant-labs/windows-explorer-powerpane/issues/358)).
+- A pane beside a window that fails while it is being built now lets go of what it had subscribed to ([#360](https://github.com/prisant-labs/windows-explorer-powerpane/issues/360)).
+
 ## [4.7.1] - 2026-12-18
 
 With several tabs open, a click in the pane now reaches the tab in front, and a file dialog that refuses the pane is left alone instead of being reshaped every second. PowerPane also records its own memory and handle use in its log, to help find the cause of slowdowns over a long uptime.
