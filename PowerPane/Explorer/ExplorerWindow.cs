@@ -345,13 +345,24 @@ namespace PowerPane.Explorer
             return sizeChanged && treeShown;
         }
 
+        /// <summary>The tab in front: the one the title names when the window has several tabs, else the
+        /// first content host. Window handles only, so it is cheap enough for the drag path.</summary>
+        private IntPtr FrontTab()
+        {
+            if (!_tabbed) return NextContentHost(IntPtr.Zero);
+            bool fellBack;
+            long h = ExplorerNavigator.FrontTabHandle(_cabinet, out fellBack);
+            return h == 0 ? NextContentHost(IntPtr.Zero) : new IntPtr(h);
+        }
+
         /// <summary>True when the top tab shows Explorer's navigation tree. It is read live from the
         /// window, not from the navigation-pane setting, because a window applies that setting only when
         /// it next opens a folder, and Explorer drops the tree on its own in a very narrow window. The
-        /// first ShellTabWindowClass child is the tab on top.</summary>
+        /// tab in front is the one the window title names, not the first child, which Explorer does not
+        /// always keep on top (#357, as #349 found for navigation).</summary>
         private bool TreeShown()
         {
-            IntPtr tab = NextContentHost(IntPtr.Zero);
+            IntPtr tab = FrontTab();
             if (tab == IntPtr.Zero) return false;
             bool shown = false;
             NM.EnumChildWindows(tab, (h, l) =>

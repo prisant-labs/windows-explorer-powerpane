@@ -321,6 +321,24 @@ namespace PowerPane.Interop
         /// </summary>
         private static long ActiveTabHandle(IntPtr topLevelHwnd)
         {
+            bool fellBack;
+            long handle = FrontTabHandle(topLevelHwnd, out fellBack);
+            if (fellBack && System.Threading.Interlocked.Exchange(ref _titleFallbackLogged, 1) == 0)
+                Log.Event("navigate", "the title of Explorer window " + topLevelHwnd.ToString("X") +
+                    " names none of its tabs uniquely, so the tab on top was taken as " +
+                    "the active one. Logged once per session.");
+            return handle;
+        }
+
+        /// <summary>
+        /// The same answer as ActiveTabHandle, from window handles and window text only: no COM and no
+        /// logging, so the layout code can call it. TreeShown read the first child as the front tab and
+        /// had the same flaw as #35 (prisant-labs/windows-explorer-powerpane#357). fellBack is true when
+        /// several tabs exist and the title named none of them uniquely.
+        /// </summary>
+        internal static long FrontTabHandle(IntPtr topLevelHwnd, out bool fellBack)
+        {
+            fellBack = false;
             var handles = new List<long>();
             var names = new List<string>();
             IntPtr tab = IntPtr.Zero;
@@ -328,18 +346,26 @@ namespace PowerPane.Interop
                    (tab = NM.FindWindowEx(topLevelHwnd, tab, "ShellTabWindowClass", null)) != IntPtr.Zero)
             {
                 handles.Add(tab.ToInt64());
-                names.Add(NM.TextOf(tab));
+                // One tab needs no name, so the common window reads no window text.
+                names.Add(handles.Count == 1 ? null : NM.TextOf(tab));
             }
             if (handles.Count == 0) return 0;
             if (handles.Count == 1) return handles[0];
+            names[0] = NM.TextOf(new IntPtr(handles[0]));
+            return ChooseFrontTab(handles, names, NM.TextOf(topLevelHwnd), out fellBack);
+        }
 
-            int pick = PickTabByTitle(NM.TextOf(topLevelHwnd), names);
-            if (pick >= 0) return handles[pick];
-
-            if (System.Threading.Interlocked.Exchange(ref _titleFallbackLogged, 1) == 0)
-                Log.Event("navigate", "the title of Explorer window " + topLevelHwnd.ToString("X") +
-                    " names none of its " + handles.Count + " tabs uniquely, so the tab on top was taken as " +
-                    "the active one. Logged once per session.");
+        /// <summary>The front tab among several, given each tab's handle and name in z-order and the
+        /// window title: the tab the title names, or the topmost one when the title names none or more
+        /// than one (fellBack is then true). 0 for an empty list, the only handle for a single tab.</summary>
+        internal static long ChooseFrontTab(IList<long> handles, IList<string> names, string windowTitle, out bool fellBack)
+        {
+            fellBack = false;
+            if (handles == null || handles.Count == 0) return 0;
+            if (handles.Count == 1) return handles[0];
+            int pick = PickTabByTitle(windowTitle, names);
+            if (pick >= 0 && pick < handles.Count) return handles[pick];
+            fellBack = true;
             return handles[0];
         }
 

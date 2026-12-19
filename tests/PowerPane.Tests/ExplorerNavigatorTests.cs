@@ -80,6 +80,44 @@ namespace PowerPane.Tests
         // PickTabByTitle (#349): Explorer did not always keep the active tab's window on top, so the
         // window title, which names the active tab first, picks it instead.
 
+        // ChooseFrontTab (#357): the layout code reads the front tab from window handles alone.
+        [Test]
+        public void ChooseFrontTab_SingleTab_ReturnsIt()
+        {
+            bool fellBack;
+            Assert.That(ExplorerNavigator.ChooseFrontTab(new long[] { 7 }, new[] { "Docs" }, "Other - File Explorer", out fellBack), Is.EqualTo(7));
+            Assert.That(fellBack, Is.False);
+        }
+
+        [Test]
+        public void ChooseFrontTab_TitleNamesBackgroundTab_ReturnsThatTab()
+        {
+            bool fellBack;
+            long pick = ExplorerNavigator.ChooseFrontTab(new long[] { 1, 2 }, new[] { "Docs", "Photos" },
+                "Photos and 1 more tab - File Explorer", out fellBack);
+            Assert.That(pick, Is.EqualTo(2));
+            Assert.That(fellBack, Is.False);
+        }
+
+        [Test]
+        public void ChooseFrontTab_NoOrAmbiguousMatch_FallsBackToFirst()
+        {
+            bool fellBack;
+            Assert.That(ExplorerNavigator.ChooseFrontTab(new long[] { 1, 2 }, new[] { "Docs", "Photos" },
+                "Music and 1 more tab - File Explorer", out fellBack), Is.EqualTo(1));
+            Assert.That(fellBack, Is.True);
+            Assert.That(ExplorerNavigator.ChooseFrontTab(new long[] { 1, 2 }, new[] { "Reports", "Reports Archive" },
+                "Reports Archive and 1 more tab - File Explorer", out fellBack), Is.EqualTo(1));
+            Assert.That(fellBack, Is.True);
+        }
+
+        [Test]
+        public void ChooseFrontTab_EmptyList_ReturnsZero()
+        {
+            bool fellBack;
+            Assert.That(ExplorerNavigator.ChooseFrontTab(new long[0], new string[0], "x", out fellBack), Is.EqualTo(0));
+        }
+
         [Test]
         public void PickTabByTitle_ActiveTabIsNotOnTop_PicksTheTabTheTitleNames()
         {
