@@ -459,7 +459,18 @@ namespace PowerPane.Explorer
         private bool FindStripView(IntPtr tab)
         {
             _stripView = _stripBox = IntPtr.Zero;
-            IntPtr found = IntPtr.Zero, box = IntPtr.Zero;
+            IntPtr found, box;
+            if (!FindStripViewIn(tab, out found, out box)) return false;
+            _stripView = found;
+            _stripBox = box;
+            return true;
+        }
+
+        /// <summary>The search behind <see cref="FindStripView"/>, with no cache to touch, so the "Mark a
+        /// glitch" command can measure without disturbing the probe's state (#361).</summary>
+        private static bool FindStripViewIn(IntPtr tab, out IntPtr found, out IntPtr box)
+        {
+            IntPtr foundView = IntPtr.Zero, foundBox = IntPtr.Zero;
             int count = 0;
             NM.EnumChildWindows(tab, (h, l) =>
             {
@@ -467,14 +478,43 @@ namespace PowerPane.Explorer
                 IntPtr parent = NM.GetParent(h);
                 if (parent == IntPtr.Zero || NM.ClassOf(parent) != "CtrlNotifySink") return true;
                 count++;
-                found = h;
-                box = parent;
+                foundView = h;
+                foundBox = parent;
                 return count < 2;
             }, IntPtr.Zero);
-            if (count != 1) return false;
-            _stripView = found;
-            _stripBox = box;
-            return true;
+            found = count == 1 ? foundView : IntPtr.Zero;
+            box = count == 1 ? foundBox : IntPtr.Zero;
+            return count == 1;
+        }
+
+        /// <summary>One line of numbers for the "Mark a glitch" tray command (#361): the cabinet handle in
+        /// hex, the client size, the pane width, and the file list's offset inside its container, or
+        /// "unknown" when it cannot be measured right now. It reads window rectangles, classes and, to find
+        /// the front tab, tab titles, which are never logged. It never moves or messages a window, and it
+        /// leaves the strip probe's cache and counters alone. Null for a window that is gone, not attached,
+        /// hidden or minimized, whose sizes would mean nothing.</summary>
+        public string MarkLine()
+        {
+            if (_disposed || _host == null || !NM.IsWindow(_cabinet)) return null;
+            if (!NM.IsWindowVisible(_cabinet) || NM.IsIconic(_cabinet)) return null;
+            NM.RECT client;
+            if (!NM.GetClientRect(_cabinet, out client)) return null;
+            string offset = "unknown";
+            IntPtr tab = FrontTab();
+            IntPtr view, box;
+            NM.RECT v, b;
+            if (tab != IntPtr.Zero && FindStripViewIn(tab, out view, out box) &&
+                NM.GetWindowRect(view, out v) && NM.GetWindowRect(box, out b))
+                offset = (v.Left - b.Left).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return FormatMarkLine(_cabinet, client.Width, client.Height, EffWidth(), offset);
+        }
+
+        /// <summary>The text of <see cref="MarkLine"/>: numbers only, no title or folder name.</summary>
+        internal static string FormatMarkLine(IntPtr cabinet, int clientWidth, int clientHeight, int paneWidth, string offset)
+        {
+            var c = System.Globalization.CultureInfo.InvariantCulture;
+            return "cabinet=" + cabinet.ToString("X") + " client=" + clientWidth.ToString(c) + "x" + clientHeight.ToString(c) +
+                " pane=" + paneWidth.ToString(c) + " listOffset=" + offset;
         }
 
         public bool IsApplying { get { return _applying; } }

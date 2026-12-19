@@ -157,6 +157,7 @@ namespace PowerPane.Explorer
                     point.Advise(sink, out cookie);
                     advised = true;
                     _subs.Add(new Subscription { Window = w, Point = point, Cookie = cookie, Sink = sink });
+                    PaneCounts.SetFollowedTabs(_subs.Count); // #361
                     followed = true;
                 }
                 catch (Exception ex)
@@ -200,6 +201,7 @@ namespace PowerPane.Explorer
                 _subs.RemoveAt(i);
                 removed++;
             }
+            if (removed > 0) PaneCounts.SetFollowedTabs(_subs.Count);
             if (added > 0 || removed > 0) LogFollowing();
         }
 
@@ -231,6 +233,7 @@ namespace PowerPane.Explorer
                 _subs.RemoveAt(i);
                 removed++;
             }
+            if (removed > 0) PaneCounts.SetFollowedTabs(_subs.Count);
             if (removed > 0) { _dirty = true; LogFollowing(); }
         }
 
@@ -238,6 +241,7 @@ namespace PowerPane.Explorer
         {
             foreach (var s in _subs) Drop(s, unadvise);
             _subs.Clear();
+            PaneCounts.SetFollowedTabs(0);
             if (_windowsPoint != null)
             {
                 if (unadvise) { try { _windowsPoint.Unadvise(_windowsCookie); } catch { } }

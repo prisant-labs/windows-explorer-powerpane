@@ -149,12 +149,28 @@ namespace PowerPane.Explorer
             }
         }
 
+        /// <summary>One numbers-only line per attached window for the "Mark a glitch" tray command
+        /// (#361). Call it on the UI thread: it only reads window rectangles.</summary>
+        public List<string> MarkLines()
+        {
+            var windows = new List<ExplorerWindow>();
+            lock (_snapLock) windows.AddRange(_attached);
+            var lines = new List<string>();
+            foreach (var win in windows)
+            {
+                try { var line = win.MarkLine(); if (line != null) lines.Add(line); }
+                catch (Exception ex) { Log.Error("mark line", ex); }
+            }
+            return lines;
+        }
+
         private void TrackAttached(ExplorerWindow win, bool add)
         {
             lock (_snapLock)
             {
                 if (add) { if (!_attached.Contains(win)) _attached.Add(win); }
                 else _attached.Remove(win);
+                PaneCounts.SetExplorerInside(_attached.Count); // #361
             }
         }
 
@@ -427,7 +443,7 @@ namespace PowerPane.Explorer
             try { _burstSignal.Set(); } catch { } // wake the enforcer out of its idle wait so it can exit
             try { if (_enforcer != null && !_enforcer.Join(200)) { } } catch { }
             try { _burstSignal.Dispose(); } catch { }
-            lock (_snapLock) _attached.Clear();
+            lock (_snapLock) { _attached.Clear(); PaneCounts.SetExplorerInside(0); } // #361
 
             try { _retryTimer?.Stop(); } catch { }
             try { _sweepTimer?.Stop(); } catch { }

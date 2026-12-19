@@ -394,12 +394,13 @@ namespace PowerPane.Explorer
                          forceBeside ? "this app is on the beside list" : "classic comdlg32 dialog") + ").");
                     var pane = new FollowerPane(hwnd, nav, owner);
                     _beside[hwnd] = pane;
+                    PublishCounts();
                     PositionBeside(hwnd, pane);
                 }
                 else
                 {
                     var win = new DialogInsidePane(hwnd, nav, owner);
-                    if (win.TryAttach()) _inside[hwnd] = win;
+                    if (win.TryAttach()) { _inside[hwnd] = win; PublishCounts(); }
                     else if (win.Failed)
                     {
                         // Too wide to widen on this screen. The log said it went beside, but nothing
@@ -408,6 +409,7 @@ namespace PowerPane.Explorer
                         win.Dispose();
                         var pane = new FollowerPane(hwnd, nav, owner);
                         _beside[hwnd] = pane;
+                        PublishCounts();
                         PositionBeside(hwnd, pane);
                     }
                     else
@@ -463,6 +465,7 @@ namespace PowerPane.Explorer
         {
             if (_beside.TryGetValue(hwnd, out var pane)) { _beside.Remove(hwnd); try { pane.Close(); } catch { } }
             if (_inside.TryGetValue(hwnd, out var win)) { _inside.Remove(hwnd); try { win.Dispose(); } catch { } }
+            PublishCounts();
             // With no dialog attached the per-app section goes back to listing every app.
             if (_beside.Count == 0 && _inside.Count == 0) ActiveDialog.App = null;
         }
@@ -558,6 +561,7 @@ namespace PowerPane.Explorer
                 fights = win.AppFightsLayout;
                 context = win.FightContext;
                 _inside.Remove(hwnd);
+                PublishCounts();
                 try { win.Dispose(); } catch { }
             }
             // Remember the app, so its later dialogs skip the inside attempt entirely, only when its
@@ -575,6 +579,7 @@ namespace PowerPane.Explorer
             // Explorer window, so Quick actions would appear here and silently do nothing.
             var pane = new FollowerPane(hwnd, p => WorkQueue.PostNavigation(() => DialogNavigator.Navigate(hwnd, p)), owner);
             _beside[hwnd] = pane;
+            PublishCounts();
             PositionBeside(hwnd, pane);
             Log.Event("glitch", fights
                 ? "the " + owner + " dialog " + hwnd.ToString("X") + " ran its own layout over the inside " +
@@ -603,6 +608,15 @@ namespace PowerPane.Explorer
             foreach (var kv in _inside) { try { kv.Value.Dispose(); } catch { } }
             _beside.Clear();
             _inside.Clear();
+            PublishCounts();
+        }
+
+        /// <summary>Publishes this watcher's pane counts for the resource line, after any change to
+        /// either dictionary. A single volatile write each, on this thread (#361).</summary>
+        private void PublishCounts()
+        {
+            PaneCounts.SetDialogBeside(_beside.Count);
+            PaneCounts.SetDialogInside(_inside.Count);
         }
 
         public void Dispose()

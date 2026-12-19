@@ -214,5 +214,21 @@ namespace PowerPane.Tests
             Assert.That(ExplorerWindow.StripMeasureDue(true, unchecked(last + 4000), last), Is.False);
             Assert.That(ExplorerWindow.StripMeasureDue(true, unchecked(last + 6000), last), Is.True);
         }
+
+        // The "Mark a glitch" tray command writes one numbers-only line per window (#361).
+
+        [Test]
+        public void FormatMarkLine_WritesNumbersOnly()
+        {
+            var line = ExplorerWindow.FormatMarkLine(new IntPtr(0x1A2B), 1280, 720, 240, "257");
+            Assert.That(line, Is.EqualTo("cabinet=1A2B client=1280x720 pane=240 listOffset=257"));
+        }
+
+        [Test]
+        public void FormatMarkLine_UnmeasurableOffsetSaysUnknown()
+        {
+            var line = ExplorerWindow.FormatMarkLine(new IntPtr(0x10), 800, 600, 36, "unknown");
+            Assert.That(line, Does.EndWith("listOffset=unknown"));
+        }
     }
 }

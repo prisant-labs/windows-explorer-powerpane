@@ -48,6 +48,9 @@ namespace PowerPane.Services
         /// session end, where the writer's background thread would otherwise be dropped with a write
         /// still queued (#359). Never call it from the writer itself or while holding a lock.</summary>
         internal static bool Flush() { return Store.Flush(UiStateStore.FlushTimeout); }
+
+        /// <summary>This writer's lane, for the resource line and the stall check (#361).</summary>
+        internal static LaneCounters LaneCounters() { return Lane.Counters("uistate"); }
     }
 
     /// <summary>The state behind <see cref="UiState"/>, as an instance so a test can point it at a temp
