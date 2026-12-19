@@ -128,5 +128,27 @@ namespace PowerPane.Tests
             Assert.That(PowerPane.Interop.DialogNavigator.PointParam(1841, 17).ToInt64(), Is.EqualTo((17L << 16) | 1841L));
             Assert.That(PowerPane.Interop.DialogNavigator.PointParam(0, 0).ToInt64(), Is.EqualTo(0L));
         }
+    
+        // Win32ErrorOf (#351): the error code the watcher uses to decide whether to try again.
+
+        [Test]
+        public void Win32ErrorOf_AccessDenied_ReadsFive()
+        {
+            Assert.That(DialogInsidePane.Win32ErrorOf(new System.ComponentModel.Win32Exception(5)), Is.EqualTo(5));
+        }
+
+        [Test]
+        public void Win32ErrorOf_WrappedWin32Exception_ReadsTheInnerCode()
+        {
+            var wrapped = new System.InvalidOperationException("outer", new System.ComponentModel.Win32Exception(1400));
+            Assert.That(DialogInsidePane.Win32ErrorOf(wrapped), Is.EqualTo(1400));
+        }
+
+        [Test]
+        public void Win32ErrorOf_OtherOrNoException_IsZero()
+        {
+            Assert.That(DialogInsidePane.Win32ErrorOf(new System.InvalidOperationException("no code")), Is.EqualTo(0));
+            Assert.That(DialogInsidePane.Win32ErrorOf(null), Is.EqualTo(0));
+        }
     }
 }

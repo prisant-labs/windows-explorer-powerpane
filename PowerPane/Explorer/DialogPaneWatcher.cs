@@ -78,6 +78,47 @@ namespace PowerPane.Explorer
         {
             _verdicts.Remove(hwnd);
             _loggedUnmatched.Remove(hwnd);
+            _attachErrors.Remove(hwnd);
+            _gaveUp.Remove(hwnd);
+        }
+
+        // Failed inside attaches per dialog, and the dialogs PowerPane stopped trying for. A dialog
+        // that refused the pane's window was reshaped, restored and tried again on every sweep, about
+        // once a second, for as long as it stayed open (#351). Both are keyed by HWND and cleared when
+        // the dialog is destroyed or found gone, so they stay small and a recycled HWND starts clean.
+        private readonly Dictionary<IntPtr, int> _attachErrors = new Dictionary<IntPtr, int>();
+        private readonly HashSet<IntPtr> _gaveUp = new HashSet<IntPtr>();
+
+        private const int ErrorAccessDenied = 5;
+
+        /// <summary>Failed inside attaches of any kind after which a dialog is left without a pane.</summary>
+        internal const int MaxAttachErrors = 3;
+
+        /// <summary>Whether to stop trying to put the inside pane in a dialog after a failed attach.
+        /// Windows refusing the pane's window ("Access is denied", usually a dialog of a program running
+        /// at a higher integrity level) will refuse it again, so one is enough. Any other error gets a
+        /// few more tries, because a dialog closing mid-attach also lands here, but never an endless
+        /// loop. The dialog gets no pane rather than a beside one: a window Windows will not let PowerPane
+        /// parent may not take its navigation messages either, and a pane that cannot navigate is worse
+        /// than none.</summary>
+        internal static bool StopsTrying(int win32Error, int errorsSoFar)
+        {
+            return win32Error == ErrorAccessDenied || errorsSoFar >= MaxAttachErrors;
+        }
+
+        private void NoteAttachError(IntPtr hwnd, string owner, string stage, int win32Error)
+        {
+            int n;
+            _attachErrors.TryGetValue(hwnd, out n);
+            _attachErrors[hwnd] = ++n;
+            if (!StopsTrying(win32Error, n)) return;
+            _attachErrors.Remove(hwnd);
+            _gaveUp.Add(hwnd);
+            Log.Event("dialog", "the " + owner + " dialog " + hwnd.ToString("X") + " failed the inside pane " + n +
+                " time(s), last while " + stage + " (Win32 error " + win32Error + "), so it stays without a pane " +
+                "until it closes" + (win32Error == ErrorAccessDenied
+                    ? "; Windows refused the pane's window, which usually means the app runs as administrator."
+                    : "."));
         }
 
         public void Start()
@@ -298,7 +339,7 @@ namespace PowerPane.Explorer
 
         private void Attach(IntPtr hwnd)
         {
-            if (_mode == "off" || Attached(hwnd)) return;
+            if (_mode == "off" || Attached(hwnd) || _gaveUp.Contains(hwnd)) return;
 
             // A dialog can take the foreground before it is shown. Until then its controls sit at
             // placeholder places: the file area fills the whole client over the address bar, and the
@@ -369,7 +410,15 @@ namespace PowerPane.Explorer
                         _beside[hwnd] = pane;
                         PositionBeside(hwnd, pane);
                     }
-                    else win.Dispose(); // controls not ready yet; the sweep retries
+                    else
+                    {
+                        // Controls not ready yet, which the sweep retries, or an error, which counts
+                        // toward giving up on this dialog (#351). Read the error before Dispose.
+                        string stage = win.AttachErrorStage;
+                        int code = win.AttachErrorCode;
+                        win.Dispose();
+                        if (stage != null) NoteAttachError(hwnd, owner, stage, code);
+                    }
                 }
             }
             catch (Exception ex) { Log.Error("attach dialog pane", ex); }
@@ -466,11 +515,15 @@ namespace PowerPane.Explorer
 
             // Drop cached verdicts for windows that no longer exist, so the map cannot grow without
             // bound and a recycled HWND value is never trusted with a stale answer.
-            if (_verdicts.Count > 0)
+            if (_verdicts.Count > 0 || _attachErrors.Count > 0 || _gaveUp.Count > 0)
             {
                 List<IntPtr> gone = null;
                 foreach (var kv in _verdicts)
                     if (!NM.IsWindow(kv.Key)) (gone ?? (gone = new List<IntPtr>())).Add(kv.Key);
+                foreach (var kv in _attachErrors)
+                    if (!NM.IsWindow(kv.Key)) (gone ?? (gone = new List<IntPtr>())).Add(kv.Key);
+                foreach (var h in _gaveUp)
+                    if (!NM.IsWindow(h)) (gone ?? (gone = new List<IntPtr>())).Add(h);
                 if (gone != null) foreach (var h in gone) ForgetWindow(h);
             }
 

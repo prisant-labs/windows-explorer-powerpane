@@ -77,5 +77,30 @@ namespace PowerPane.Tests
             Assert.That(PowerPane.Services.Log.DescribeActivity(null, at, at), Is.EqualTo("no recorded action"));
             Assert.That(PowerPane.Services.Log.DescribeActivity("idle", at, at.AddSeconds(-1)), Does.EndWith("0.0 s earlier"));
         }
+    
+        // StopsTrying (#351): a dialog that refuses the inside pane was retried about once a second.
+
+        [Test]
+        public void StopsTrying_AccessDenied_StopsAtTheFirstFailure()
+        {
+            Assert.That(DialogPaneWatcher.StopsTrying(5, 1), Is.True);
+        }
+
+        [Test]
+        public void StopsTrying_OtherError_RetriesUntilTheCap()
+        {
+            for (int n = 1; n < DialogPaneWatcher.MaxAttachErrors; n++)
+                Assert.That(DialogPaneWatcher.StopsTrying(0, n), Is.False, "after " + n + " failure(s)");
+            Assert.That(DialogPaneWatcher.StopsTrying(0, DialogPaneWatcher.MaxAttachErrors), Is.True);
+            Assert.That(DialogPaneWatcher.StopsTrying(1400, DialogPaneWatcher.MaxAttachErrors), Is.True);
+        }
+
+        [Test]
+        public void StopsTrying_CapIsSmall()
+        {
+            // A cap of one would give up on a dialog that merely closed mid-attach; a large one brings
+            // back the once-a-second loop.
+            Assert.That(DialogPaneWatcher.MaxAttachErrors, Is.InRange(2, 5));
+        }
     }
 }

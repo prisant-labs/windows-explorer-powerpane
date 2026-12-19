@@ -60,6 +60,15 @@ namespace PowerPane.Explorer
 
         public bool Attached { get { return _attached; } }
 
+        /// <summary>The step at which the last TryAttach failed with an error, or null when it did not.
+        /// A null after a false return means "not yet" (controls not built, off screen), which the
+        /// sweep retries; a step name means something went wrong, which the watcher counts so a dialog
+        /// that always fails is not reshaped and retried every second (#351).</summary>
+        public string AttachErrorStage { get; private set; }
+
+        /// <summary>The Win32 error behind AttachErrorStage, or 0 when there was none to read.</summary>
+        public int AttachErrorCode { get; private set; }
+
         /// <summary>The hosted pane window, for moving keyboard focus into it.</summary>
         public IntPtr PaneHandle { get { return _host != null ? _host.Handle : IntPtr.Zero; } }
 
@@ -114,6 +123,9 @@ namespace PowerPane.Explorer
             Log.Activity("attaching inside pane to the " + PowerPane.Interop.DialogNavigator.Owner(_dlg) +
                 " dialog " + _dlg.ToString("X"));
 
+            AttachErrorStage = null;
+            AttachErrorCode = 0;
+            string stage = "placing the dialog";
             try
             {
                 int newW;
@@ -166,9 +178,11 @@ namespace PowerPane.Explorer
                         NM.SWP_NOZORDER | NM.SWP_NOACTIVATE);
                 }
 
+                stage = "moving the dialog's controls";
                 ShiftChildren();
                 Repaint();
 
+                stage = "building the pane";
                 NM.RECT client; NM.GetClientRect(_dlg, out client);
                 var p = new HwndSourceParameters("PowerPaneSidebar")
                 {
@@ -181,6 +195,7 @@ namespace PowerPane.Explorer
                 _sidebar.HostApp = _hostApp;   // set before Attach, which is what builds the sections
                 _sidebar.HostWindow = _dlg;
                 _sidebar.Attach(_navigate);
+                stage = "creating the pane's window in the dialog";
                 _host = new HwndSource(p);
                 // HwndSource swallows a failed CreateWindowEx and disposes itself, so the object can come
                 // back already dead. Assigning RootVisual to that throws, which is every caught exception
@@ -188,9 +203,11 @@ namespace PowerPane.Explorer
                 if (_host.IsDisposed || _host.Handle == IntPtr.Zero)
                 {
                     Log.Info("dialog inside pane host window was not created for " + _dlg.ToString("X") + "; retrying later.");
+                    AttachErrorStage = stage;
                     Restore();
                     return false;
                 }
+                stage = "showing the pane";
                 _host.RootVisual = _sidebar;
                 bool dark = App.Theme != null && App.Theme.IsDark;
                 _host.CompositionTarget.BackgroundColor = dark ? Color.FromRgb(0x20, 0x20, 0x20) : Color.FromRgb(0xF3, 0xF3, 0xF3);
@@ -210,10 +227,29 @@ namespace PowerPane.Explorer
             {
                 // The dialog can close (or its HwndSource die) between widening and hosting; put the
                 // children and the dialog size back so a failed attach never leaves a shifted wreck.
-                Log.Error("DialogInsidePane attach", ex);
+                // The step and the Win32 error go to the watcher, which decides whether to try again:
+                // a 4.7.0 log held 23 of these a second apart for one dialog, with neither the app,
+                // the step nor the error named (#351).
+                AttachErrorStage = stage;
+                AttachErrorCode = Win32ErrorOf(ex);
+                Log.Error("DialogInsidePane attach to the " + PowerPane.Interop.DialogNavigator.Owner(_dlg) +
+                    " dialog " + _dlg.ToString("X") + " failed while " + stage +
+                    " (Win32 error " + AttachErrorCode + ")", ex);
                 Restore();
                 return false;
             }
+        }
+
+        /// <summary>The Win32 error code carried by an exception or any exception inside it, or 0.
+        /// HwndSource reports a refused CreateWindowEx as a Win32Exception, sometimes wrapped.</summary>
+        internal static int Win32ErrorOf(Exception ex)
+        {
+            for (var e = ex; e != null; e = e.InnerException)
+            {
+                var w = e as System.ComponentModel.Win32Exception;
+                if (w != null) return w.NativeErrorCode;
+            }
+            return 0;
         }
 
         /// <summary>True for the pane's own host window. HwndSourceParameters takes a window NAME, not a
