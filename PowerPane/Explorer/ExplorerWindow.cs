@@ -33,7 +33,9 @@ namespace PowerPane.Explorer
         private volatile bool _disposed;
         private volatile bool _collapsed;
         private volatile bool _ready;     // false until the window is presented and its toolbar laid out
-        private int _attachTick;          // tick recorded at attach, for the readiness grace fallback
+        private int _attachTick;          // tick recorded at attach
+        private bool _seenVisible;        // true once a pass found the cabinet visible
+        private int _firstVisibleTick;    // tick of that first visible pass, where the readiness grace starts (#356)
         public Action OnFirstShown;       // watcher hooks this to run a brief hold-burst when the strip first shows
         private const int CollapsedPx = 36;
         private int _logCount;
@@ -127,6 +129,9 @@ namespace PowerPane.Explorer
                 // Created hidden. ApplyLayout reveals the strip only once the window is presented and its
                 // toolbar has laid out, so it never flashes blank or sits over the toolbar during load.
                 _attachTick = Environment.TickCount;
+                // A window attached while visible starts its grace now, as before. One attached while
+                // hidden starts it at the first pass that finds it visible (#356).
+                if (NM.IsWindowVisible(_cabinet)) { _seenVisible = true; _firstVisibleTick = _attachTick; }
                 ApplyLayout();
 
                 if (App.Settings != null)
@@ -188,6 +193,23 @@ namespace PowerPane.Explorer
             finally { _inPass = false; }
         }
 
+        /// <summary>How long a visible window with no toolbar measured may wait before it is taken as
+        /// ready anyway.</summary>
+        private const int ReadyGraceMs = 5000;
+
+        /// <summary>True when the first layout pass should hold: the window is not visible, or it is
+        /// visible with no content top measured and the grace has not run out. The grace counts from
+        /// the first pass that found the window visible, not from attach, because Windows 11 preloads
+        /// Explorer windows hidden, sometimes for hours, and a grace counted from attach was already
+        /// spent when such a window first showed, so it could accept a top of 0 (#356). The caller
+        /// subtracts ticks with unchecked arithmetic, so a wrapped TickCount stays small and positive.</summary>
+        internal static bool HoldForReadiness(bool visible, int top, int ticksSinceFirstVisible)
+        {
+            if (!visible) return true;
+            if (top > 0) return false;
+            return ticksSinceFirstVisible < ReadyGraceMs;
+        }
+
         private void ApplyLayoutPass()
         {
             if (_applying || _host == null) return;
@@ -214,7 +236,8 @@ namespace PowerPane.Explorer
             if (!_ready)
             {
                 if (!NM.IsWindowVisible(_cabinet)) return;
-                if (top <= 0 && Environment.TickCount - _attachTick < 5000) return;
+                if (!_seenVisible) { _seenVisible = true; _firstVisibleTick = Environment.TickCount; }
+                if (HoldForReadiness(true, top, unchecked(Environment.TickCount - _firstVisibleTick))) return;
                 _ready = true;
                 // Place the strip before revealing it, so it never flashes at its creation spot.
                 NM.SetWindowPos(_host.Handle, NM.HWND_TOP, 0, top, width, Math.Max(0, h - top), NM.SWP_NOACTIVATE);
@@ -300,6 +323,200 @@ namespace PowerPane.Explorer
             }
         }
 
+
+        // ---- blank-strip detection (#346), log only -------------------------------------------------
+        // A blank strip was measured once: SHELLDLL_DefView sat one pane width to the right inside its own
+        // container (CtrlNotifySink) while the tab and the container were placed correctly. Nothing else
+        // compares those two. This only measures and logs; it never moves, resizes or messages a window.
+
+        /// <summary>The least time between two measurements of one window. The sweep runs every second on
+        /// the UI thread, which shares Explorer's input queue.</summary>
+        private const int StripMeasureIntervalMs = 5000;
+
+        internal enum StripEvent { None, Appeared, Gone }
+
+        private IntPtr _stripView, _stripBox;   // cached DefView and its container, revalidated before use
+        private bool _stripMeasured;
+        private int _stripLastTick;
+        private int _stripRun;                  // consecutive measurements that looked like a strip
+        private bool _stripReported;            // "appeared" was logged and "gone" has not been
+        private int _stripClientW, _stripClientH; // client size when "appeared" was logged
+        private IntPtr _stripStepView;          // the DefView the run and reported state describe (#346)
+
+        /// <summary>The run and the reported state describe one DefView. When the view being measured is
+        /// not the one they were built on (another tab came to the front, or a navigation made a new
+        /// view), they are cleared, so a probe of a different view is never read as the old strip going
+        /// away or as a second strip. True when "appeared" had been logged for the old view.</summary>
+        internal static bool StripResetForView(IntPtr previous, IntPtr current, ref int run, ref bool reported)
+        {
+            if (previous == current) return false;
+            bool wasReported = reported;
+            run = 0;
+            reported = false;
+            return wasReported;
+        }
+
+        /// <summary>True when a window last measured at lastTick is due again. Unchecked subtraction
+        /// keeps it right across a TickCount wrap.</summary>
+        internal static bool StripMeasureDue(bool measuredBefore, int nowTick, int lastTick)
+        {
+            return !measuredBefore || unchecked(nowTick - lastTick) >= StripMeasureIntervalMs;
+        }
+
+        /// <summary>Whether an offset of the DefView's left edge from its container's left edge is a
+        /// strip: at least half the effective pane width, and never for a pane width of zero or less.</summary>
+        internal static bool IsStripOffset(int offset, int paneWidth)
+        {
+            return paneWidth > 0 && offset > 0 && offset * 2 >= paneWidth;
+        }
+
+        /// <summary>One measurement's verdict. A strip must show on two measurements in a row before
+        /// "appeared" is reported, so a layout caught mid-change is not reported. After an appearance,
+        /// the first measurement at or near zero reports "gone"; any other offset leaves it reported.
+        /// run counts consecutive strip-like measurements; reported says "appeared" was logged.</summary>
+        internal static StripEvent StripStep(int offset, int paneWidth, ref int run, ref bool reported)
+        {
+            if (reported)
+            {
+                if (Math.Abs(offset) <= 2)
+                {
+                    reported = false;
+                    run = 0;
+                    return StripEvent.Gone;
+                }
+                return StripEvent.None;
+            }
+            if (!IsStripOffset(offset, paneWidth)) { run = 0; return StripEvent.None; }
+            run++;
+            if (run < 2) return StripEvent.None;
+            reported = true;
+            return StripEvent.Appeared;
+        }
+
+        /// <summary>Called from the watcher's sweep. Does nothing for a window that is not ready,
+        /// hidden, minimized or being dragged, and measures each other window at most every 5 s.</summary>
+        public void ProbeStrip()
+        {
+            if (_disposed || _host == null || !_ready || _applying || Yielding) return;
+            int now = Environment.TickCount;
+            if (!StripMeasureDue(_stripMeasured, now, _stripLastTick)) return;
+            if (!NM.IsWindow(_cabinet) || !NM.IsWindowVisible(_cabinet) || NM.IsIconic(_cabinet)) return;
+            _stripMeasured = true;
+            _stripLastTick = now;
+
+            IntPtr tab = FrontTab();
+            if (tab == IntPtr.Zero) return;
+            if (!StripCacheValid(tab) && !FindStripView(tab)) return;
+
+            NM.RECT view, box, client;
+            if (!NM.GetWindowRect(_stripView, out view) || !NM.GetWindowRect(_stripBox, out box) ||
+                !NM.GetClientRect(_cabinet, out client)) return;
+            if (box.Width <= 0) return;
+
+            int pane = EffWidth();
+            int offset = view.Left - box.Left;
+            bool viewLost = StripResetForView(_stripStepView, _stripView, ref _stripRun, ref _stripReported);
+            _stripStepView = _stripView;
+            var ev = viewLost ? StripEvent.None : StripStep(offset, pane, ref _stripRun, ref _stripReported);
+            if (viewLost)
+            {
+                // Not a heal: the probe moved to a different view, so say that instead of "gone".
+                Log.Event("strip", "gone cabinet=" + _cabinet.ToString("X") + " viewChanged=True" +
+                    " offsetNow=" + offset + " pane=" + pane);
+                return;
+            }
+            if (ev == StripEvent.None) return;
+
+            int sinceAttach = unchecked(now - _attachTick) / 1000;
+            int sinceShown = unchecked(now - _firstVisibleTick) / 1000;
+            string common = "cabinet=" + _cabinet.ToString("X") + " offset=" + offset + " pane=" + pane +
+                " view=" + _stripView.ToString("X") + " container=" + box.Width + " client=" + client.Width + "x" + client.Height +
+                " sinceAttach=" + sinceAttach + "s sinceShown=" + sinceShown + "s";
+            if (ev == StripEvent.Appeared)
+            {
+                _stripClientW = client.Width;
+                _stripClientH = client.Height;
+                Log.Event("strip", "appeared " + common);
+            }
+            else
+            {
+                bool changed = client.Width != _stripClientW || client.Height != _stripClientH;
+                Log.Event("strip", "gone " + common + " clientAtAppear=" + _stripClientW + "x" + _stripClientH +
+                    " clientChanged=" + changed + " viewChanged=False");
+            }
+        }
+
+        private bool StripCacheValid(IntPtr tab)
+        {
+            return _stripView != IntPtr.Zero && _stripBox != IntPtr.Zero &&
+                   NM.IsWindow(_stripView) && NM.IsWindow(_stripBox) &&
+                   NM.GetParent(_stripView) == _stripBox && NM.IsChild(tab, _stripView) &&
+                   NM.IsWindowVisible(_stripView);
+        }
+
+        /// <summary>Finds the one visible SHELLDLL_DefView under the tab whose parent is a
+        /// CtrlNotifySink. False, with the cache cleared, when there is none or more than one.</summary>
+        private bool FindStripView(IntPtr tab)
+        {
+            _stripView = _stripBox = IntPtr.Zero;
+            IntPtr found, box;
+            if (!FindStripViewIn(tab, out found, out box)) return false;
+            _stripView = found;
+            _stripBox = box;
+            return true;
+        }
+
+        /// <summary>The search behind <see cref="FindStripView"/>, with no cache to touch, so the "Mark a
+        /// glitch" command can measure without disturbing the probe's state (#361).</summary>
+        private static bool FindStripViewIn(IntPtr tab, out IntPtr found, out IntPtr box)
+        {
+            IntPtr foundView = IntPtr.Zero, foundBox = IntPtr.Zero;
+            int count = 0;
+            NM.EnumChildWindows(tab, (h, l) =>
+            {
+                if (NM.ClassOf(h) != "SHELLDLL_DefView" || !NM.IsWindowVisible(h)) return true;
+                IntPtr parent = NM.GetParent(h);
+                if (parent == IntPtr.Zero || NM.ClassOf(parent) != "CtrlNotifySink") return true;
+                count++;
+                foundView = h;
+                foundBox = parent;
+                return count < 2;
+            }, IntPtr.Zero);
+            found = count == 1 ? foundView : IntPtr.Zero;
+            box = count == 1 ? foundBox : IntPtr.Zero;
+            return count == 1;
+        }
+
+        /// <summary>One line of numbers for the "Mark a glitch" tray command (#361): the cabinet handle in
+        /// hex, the client size, the pane width, and the file list's offset inside its container, or
+        /// "unknown" when it cannot be measured right now. It reads window rectangles, classes and, to find
+        /// the front tab, tab titles, which are never logged. It never moves or messages a window, and it
+        /// leaves the strip probe's cache and counters alone. Null for a window that is gone, not attached,
+        /// hidden or minimized, whose sizes would mean nothing.</summary>
+        public string MarkLine()
+        {
+            if (_disposed || _host == null || !NM.IsWindow(_cabinet)) return null;
+            if (!NM.IsWindowVisible(_cabinet) || NM.IsIconic(_cabinet)) return null;
+            NM.RECT client;
+            if (!NM.GetClientRect(_cabinet, out client)) return null;
+            string offset = "unknown";
+            IntPtr tab = FrontTab();
+            IntPtr view, box;
+            NM.RECT v, b;
+            if (tab != IntPtr.Zero && FindStripViewIn(tab, out view, out box) &&
+                NM.GetWindowRect(view, out v) && NM.GetWindowRect(box, out b))
+                offset = (v.Left - b.Left).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return FormatMarkLine(_cabinet, client.Width, client.Height, EffWidth(), offset);
+        }
+
+        /// <summary>The text of <see cref="MarkLine"/>: numbers only, no title or folder name.</summary>
+        internal static string FormatMarkLine(IntPtr cabinet, int clientWidth, int clientHeight, int paneWidth, string offset)
+        {
+            var c = System.Globalization.CultureInfo.InvariantCulture;
+            return "cabinet=" + cabinet.ToString("X") + " client=" + clientWidth.ToString(c) + "x" + clientHeight.ToString(c) +
+                " pane=" + paneWidth.ToString(c) + " listOffset=" + offset;
+        }
+
         public bool IsApplying { get { return _applying; } }
 
         /// <summary>True while the user drags this window. The tabs are then left where Explorer puts
@@ -345,13 +562,24 @@ namespace PowerPane.Explorer
             return sizeChanged && treeShown;
         }
 
+        /// <summary>The tab in front: the one the title names when the window has several tabs, else the
+        /// first content host. Window handles only, so it is cheap enough for the drag path.</summary>
+        private IntPtr FrontTab()
+        {
+            if (!_tabbed) return NextContentHost(IntPtr.Zero);
+            bool fellBack;
+            long h = ExplorerNavigator.FrontTabHandle(_cabinet, out fellBack);
+            return h == 0 ? NextContentHost(IntPtr.Zero) : new IntPtr(h);
+        }
+
         /// <summary>True when the top tab shows Explorer's navigation tree. It is read live from the
         /// window, not from the navigation-pane setting, because a window applies that setting only when
         /// it next opens a folder, and Explorer drops the tree on its own in a very narrow window. The
-        /// first ShellTabWindowClass child is the tab on top.</summary>
+        /// tab in front is the one the window title names, not the first child, which Explorer does not
+        /// always keep on top (#357, as #349 found for navigation).</summary>
         private bool TreeShown()
         {
-            IntPtr tab = NextContentHost(IntPtr.Zero);
+            IntPtr tab = FrontTab();
             if (tab == IntPtr.Zero) return false;
             bool shown = false;
             NM.EnumChildWindows(tab, (h, l) =>

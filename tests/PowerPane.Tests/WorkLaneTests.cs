@@ -145,5 +145,69 @@ namespace PowerPane.Tests
             Assert.That(WorkLane.ShouldReportDepth(120, ref next), Is.True);
             Assert.That(next, Is.EqualTo(200));
         }
+
+        // Lane counters for the resource line (#361).
+
+        [TestCase(0L, 5000L, 1000L, 0L)]       // start 0 means no such job
+        [TestCase(1000L, 1000L, 1000L, 0L)]    // same instant
+        [TestCase(2000L, 1000L, 1000L, 0L)]    // start after now never goes negative
+        [TestCase(1000L, 3500L, 1000L, 2500L)] // 2500 ticks at 1000 Hz is 2500 ms
+        [TestCase(1000L, 3500L, 0L, 0L)]       // a zero frequency cannot divide
+        public void AgeMs_ConvertsTicksToWholeMilliseconds(long start, long now, long frequency, long expected)
+        {
+            Assert.That(WorkLane.AgeMs(start, now, frequency), Is.EqualTo(expected));
+        }
+
+        [Test]
+        public void Counters_IdleLane_ReadsZero()
+        {
+            var lane = new WorkLane("test-idle");
+            var c = lane.Counters("idle");
+            Assert.That(c.Name, Is.EqualTo("idle"));
+            Assert.That(c.Depth, Is.EqualTo(0));
+            Assert.That(c.OldestWaitingMs, Is.EqualTo(0));
+            Assert.That(c.RunningMs, Is.EqualTo(0));
+        }
+
+        [Test]
+        public void Counters_BusyLane_ShowsRunningAgeAndWaitingJobs()
+        {
+            var lane = new WorkLane("test-busy");
+            var started = new ManualResetEventSlim();
+            var release = new ManualResetEventSlim();
+            var done = new ManualResetEventSlim();
+            lane.Post(() => { started.Set(); release.Wait(Timeout); });
+            Assert.That(started.Wait(Timeout), Is.True);
+            lane.Post(() => { });
+            lane.Post(done.Set);
+            Thread.Sleep(60);
+
+            var c = lane.Counters("busy");
+            release.Set();
+
+            Assert.That(c.Depth, Is.EqualTo(2));
+            Assert.That(c.RunningMs, Is.GreaterThan(0));
+            Assert.That(c.OldestWaitingMs, Is.GreaterThan(0));
+            Assert.That(done.Wait(Timeout), Is.True);
+            // Once the lane drains, both ages go back to zero.
+            var deadline = Environment.TickCount + Timeout;
+            LaneCounters after = lane.Counters("busy");
+            while ((after.RunningMs != 0 || after.Depth != 0) && Environment.TickCount < deadline)
+            {
+                Thread.Sleep(10);
+                after = lane.Counters("busy");
+            }
+            Assert.That(after.Depth, Is.EqualTo(0));
+            Assert.That(after.RunningMs, Is.EqualTo(0));
+            Assert.That(after.OldestWaitingMs, Is.EqualTo(0));
+        }
+
+        [Test]
+        public void Snapshot_NamesEveryLane()
+        {
+            var names = new List<string>();
+            foreach (var c in WorkQueue.Snapshot()) names.Add(c.Name);
+            Assert.That(names, Is.EqualTo(new[] { "general", "nav", "settings", "uistate" }));
+        }
     }
 }

@@ -400,6 +400,7 @@ namespace PowerPane
             toolsMenu.DropDownItems.Add("Open log folder", null, (s, a) => Log.OpenFolder());
             toolsMenu.DropDownItems.Add("Create desktop shortcut", null, (s, a) => CreateDesktopShortcut());
             toolsMenu.DropDownItems.Add("Restart PowerPane", null, (s, a) => Dispatcher.Invoke(RestartSelf));
+            toolsMenu.DropDownItems.Add("Mark a glitch", null, (s, a) => Dispatcher.Invoke(MarkGlitch));
             menu.Items.Add(toolsMenu);
 
             menu.Items.Add(new WinForms.ToolStripSeparator());
@@ -430,6 +431,23 @@ namespace PowerPane
             _tray.ContextMenuStrip = menu;
             _tray.DoubleClick += (s, a) => Dispatcher.Invoke(ShowSettingsWindow);
             _tray.BalloonTipClicked += (s, a) => UpdateService.OpenReleasePage();
+        }
+
+        /// <summary>The tray's "Mark a glitch" command (#361): a few cheap lines in the log, so a glitch the
+        /// user just saw can be found in debug.log and events.log afterwards. On the UI thread, it writes
+        /// one event, one numbers-only line for each inside-mode Explorer window, and asks for the
+        /// resource line, which is written on the thread pool. No dialog, no balloon, no setting.</summary>
+        internal void MarkGlitch()
+        {
+            try
+            {
+                Log.Event("mark", "glitch marked from the tray");
+                var watcher = _watcher;
+                if (watcher != null)
+                    foreach (var line in watcher.MarkLines()) Log.Event("mark", line);
+                ResourceLog.WriteNow("mark");
+            }
+            catch (Exception ex) { Log.Error("mark a glitch", ex); }
         }
 
         /// <summary>The one-time notice for a newly found version (#176): a tray balloon, which Windows
@@ -729,6 +747,7 @@ namespace PowerPane
         protected override void OnSessionEnding(SessionEndingCancelEventArgs e)
         {
             try { Settings?.Flush(); } catch (Exception ex) { Log.Error("settings flush on session end", ex); }
+            try { UiState.Flush(); } catch (Exception ex) { Log.Error("uistate flush on session end", ex); }
             base.OnSessionEnding(e);
         }
 
@@ -761,6 +780,7 @@ namespace PowerPane
             // the process ends: the settings lane is a background thread, so a write still queued
             // there would be dropped with it (#163).
             try { Settings?.Flush(); } catch (Exception ex) { Log.Error("settings flush on exit", ex); }
+            try { UiState.Flush(); } catch (Exception ex) { Log.Error("uistate flush on exit", ex); }
 
             if (_tray != null)
             {
