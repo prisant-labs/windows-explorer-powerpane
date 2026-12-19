@@ -65,5 +65,44 @@ namespace PowerPane.Tests
             }
             finally { Thread.CurrentThread.CurrentCulture = saved; }
         }
+
+        // Pane counts and lane counters (#361).
+
+        private static LaneCounters Lane(string name, int depth, long waitMs, long runMs)
+        {
+            return new LaneCounters { Name = name, Depth = depth, OldestWaitingMs = waitMs, RunningMs = runMs };
+        }
+
+        [Test]
+        public void Format_WithCounters_AppendsAfterTheExistingFields()
+        {
+            var lanes = new[] { Lane("general", 0, 0, 0), Lane("nav", 2, 130, 40), Lane("settings", 0, 0, 12000) };
+            var line = ResourceLog.Format(362 * Mb, 128 * Mb, 41 * Mb, 1271, 33, 125, 66, 812,
+                TimeSpan.FromDays(12.6), 3, 1, 5, lanes);
+            Assert.That(line, Is.EqualTo("[resources] private 362 MB, working set 128 MB, managed 41 MB, "
+                + "handles 1271, threads 33, GDI 125, USER 66, gen2 collections 812, up 12.6 d, "
+                + "panes inside 3 beside 1, tabs 5, lanes general 0/0ms/0ms nav 2/130ms/40ms settings 0/0ms/12000ms"));
+        }
+
+        [Test]
+        public void Format_WithCounters_IgnoresACommaDecimalCulture()
+        {
+            var saved = Thread.CurrentThread.CurrentCulture;
+            try
+            {
+                Thread.CurrentThread.CurrentCulture = new CultureInfo("de-DE");
+                var line = ResourceLog.Format(Mb, Mb, Mb, 1, 1, 1, 1, 1, TimeSpan.Zero, 12345, 0, 0,
+                    new[] { Lane("general", 1234, 5678, 9012) });
+                Assert.That(line, Does.EndWith("panes inside 12345 beside 0, tabs 0, lanes general 1234/5678ms/9012ms"));
+            }
+            finally { Thread.CurrentThread.CurrentCulture = saved; }
+        }
+
+        [Test]
+        public void Format_WithNoLanes_StillEndsWithTheLanesLabel()
+        {
+            var line = ResourceLog.Format(Mb, Mb, Mb, 1, 1, 1, 1, 1, TimeSpan.Zero, 0, 0, 0, null);
+            Assert.That(line, Does.EndWith(", tabs 0, lanes"));
+        }
     }
 }
