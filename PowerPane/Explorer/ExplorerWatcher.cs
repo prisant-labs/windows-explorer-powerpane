@@ -149,6 +149,21 @@ namespace PowerPane.Explorer
             }
         }
 
+        /// <summary>One numbers-only line per attached window for the "Mark a glitch" tray command
+        /// (#361). Call it on the UI thread: it only reads window rectangles.</summary>
+        public List<string> MarkLines()
+        {
+            var windows = new List<ExplorerWindow>();
+            lock (_snapLock) windows.AddRange(_attached);
+            var lines = new List<string>();
+            foreach (var win in windows)
+            {
+                try { var line = win.MarkLine(); if (line != null) lines.Add(line); }
+                catch (Exception ex) { Log.Error("mark line", ex); }
+            }
+            return lines;
+        }
+
         private void TrackAttached(ExplorerWindow win, bool add)
         {
             lock (_snapLock)
