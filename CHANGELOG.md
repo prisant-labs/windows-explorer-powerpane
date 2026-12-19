@@ -1,6 +1,8 @@
 # Changelog
 
-## [Unreleased]
+## [4.7.1] - 2026-12-18
+
+With several tabs open, a click in the pane now reaches the tab in front, and a file dialog that refuses the pane is left alone instead of being reshaped every second. PowerPane also records its own memory and handle use in its log, to help find the cause of slowdowns over a long uptime.
 
 ### Added
 - PowerPane now writes one line to `debug.log` every 30 minutes with its own memory use, handle and thread counts, and GDI and USER object counts. A slow leak shows as a trend over days, and comparing the managed heap with private bytes tells managed growth from native growth ([#352](https://github.com/prisant-labs/windows-explorer-powerpane/issues/352)).

@@ -22,18 +22,16 @@ namespace PowerPane.Services
         }
 
         /// <summary>The version these lines describe, spelled as its release tag spells it after the "v".</summary>
-        public const string Version = "4.7.0";
+        public const string Version = "4.7.1";
 
         public static readonly Item[] Items =
         {
-            new Item("Send a tab to another profile",
-                "Right-click a tab and choose Move to profile or Copy to profile. It arrives as a group of its own, with its pins."),
-            new Item("Groups named by their tabs",
-                "Settings names each group the way the pane does, and says that moving or deleting a group takes every tab."),
-            new Item("Refused shortcuts say so",
-                "When another program holds the pane's or the quick switcher's shortcut, Settings says Windows refused it."),
-            new Item("New in 4.6.1",
-                "A drive dragged into a tab is named for its letter, and tab drags land where the marker shows."),
+            new Item("The front tab, every time",
+                "With several tabs open in one Explorer window, a click in the pane opens the folder in the tab in front."),
+            new Item("Dialogs that refuse the pane",
+                "A file dialog that will not take the pane, such as one from a program run as administrator, no longer jumps about while open."),
+            new Item("New in 4.7.0",
+                "Right-click a tab to move or copy it to another profile, and Settings names each group by its tabs."),
         };
     }
 }
