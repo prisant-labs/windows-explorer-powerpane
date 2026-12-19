@@ -36,5 +36,13 @@ namespace PowerPane.Tests
                 Assert.That(dead.Quit, Is.False);
             }
         }
+
+        // A COM-failure reset (unadvise false) keeps its orphans recording until the rebuild (#358).
+        [TestCase(true, true)]
+        [TestCase(false, false)]
+        public void ShouldKillSink_OnlyWhenUnadvising(bool unadvise, bool expected)
+        {
+            Assert.That(NavigationListener.ShouldKillSink(unadvise), Is.EqualTo(expected));
+        }
     }
 }

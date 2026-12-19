@@ -250,11 +250,18 @@ namespace PowerPane.Explorer
             _dirty = true;
         }
 
+        /// <summary>Whether a dropped subscription's sink is silenced. Only a drop that unadvises is, so a
+        /// COM-failure reset leaves its orphans recording until the rebuild (#358).</summary>
+        internal static bool ShouldKillSink(bool unadvise) { return unadvise; }
+
         private static void Drop(Subscription s, bool unadvise)
         {
             // #358: mark the sink dead first, so an event Explorer delivers after this point records
-            // nothing and wakes nothing, whether or not the Unadvise below succeeds.
-            s.Sink.Kill();
+            // nothing and wakes nothing, whether or not the Unadvise below succeeds. Reset(false) is
+            // the exception: Explorer is probably still alive, and its orphaned sinks keep recording
+            // until the rebuild, which the history needs ("Selection actions" trap). Their duplicate
+            // records are harmless, because WindowFolderHistory.Push moves a known folder to the front.
+            if (ShouldKillSink(unadvise)) s.Sink.Kill();
             // #358: Reset(false), taken after a COM failure, passes unadvise false on purpose. Unadvise
             // is a synchronous cross-process call and can block on a hung Explorer.
             if (unadvise) { try { s.Point.Unadvise(s.Cookie); } catch { } }
