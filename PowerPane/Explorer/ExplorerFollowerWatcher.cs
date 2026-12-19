@@ -223,37 +223,52 @@ namespace PowerPane.Explorer
             sidebar.HostWindow = cab;
             _sidebar = sidebar;
             sidebar.SetResizeFromLeft(true); // outer (left) edge resizes; right stays flush to the window
-            sidebar.Attach(NavigateThis);
-            var sb = sidebar;
-            sidebar.TitleToggle = () => ToggleCollapsed(sb);
+            // Attach subscribes the sidebar to events that outlive it, and the caller records this pane
+            // only after the constructor returns, so a throw from here to Show would leave nothing that
+            // could ever detach it (#360). Undo what was built, then rethrow the original failure.
+            try
+            {
+                sidebar.Attach(NavigateThis);
+                var sb = sidebar;
+                sidebar.TitleToggle = () => ToggleCollapsed(sb);
 
-            _window = new Window
+                _window = new Window
+                {
+                    WindowStyle = WindowStyle.None,
+                    ResizeMode = ResizeMode.NoResize,
+                    ShowInTaskbar = false,
+                    ShowActivated = false,   // do not steal focus when it appears
+                    Topmost = false,         // sit at its Explorer window's z-level, never forced above other windows
+                    Title = "PowerPane",
+                    Background = new SolidColorBrush(dark ? Color.FromRgb(0x20, 0x20, 0x20) : Color.FromRgb(0xF3, 0xF3, 0xF3)),
+                    Content = sidebar,
+                    Width = 220,
+                    Height = 400,
+                    Visibility = Visibility.Hidden
+                };
+                App.Theme?.AttachWindow(_window);
+                _window.SourceInitialized += (s, e) =>
+                {
+                    _handle = new WindowInteropHelper(_window).Handle;
+                    // Tool window keeps it off the taskbar. It stays activatable so right-click menus work.
+                    var ex = NM.GetWindowLongPtr(_handle, NM.GWL_EXSTYLE).ToInt64();
+                    NM.SetWindowLongPtr(_handle, NM.GWL_EXSTYLE, new IntPtr(ex | NM.WS_EX_TOOLWINDOW));
+                    // Make the Explorer window the pane's OWNER. Windows then keeps the pane at that window's
+                    // z-level (just above it, never topmost), on that window's virtual desktop, and hides it
+                    // automatically when the window is minimized. No manual z-order or desktop tracking.
+                    NM.SetWindowLongPtr(_handle, NM.GWLP_HWNDPARENT, _cab);
+                };
+                _window.Show();
+            }
+            catch
             {
-                WindowStyle = WindowStyle.None,
-                ResizeMode = ResizeMode.NoResize,
-                ShowInTaskbar = false,
-                ShowActivated = false,   // do not steal focus when it appears
-                Topmost = false,         // sit at its Explorer window's z-level, never forced above other windows
-                Title = "PowerPane",
-                Background = new SolidColorBrush(dark ? Color.FromRgb(0x20, 0x20, 0x20) : Color.FromRgb(0xF3, 0xF3, 0xF3)),
-                Content = sidebar,
-                Width = 220,
-                Height = 400,
-                Visibility = Visibility.Hidden
-            };
-            App.Theme?.AttachWindow(_window);
-            _window.SourceInitialized += (s, e) =>
-            {
-                _handle = new WindowInteropHelper(_window).Handle;
-                // Tool window keeps it off the taskbar. It stays activatable so right-click menus work.
-                var ex = NM.GetWindowLongPtr(_handle, NM.GWL_EXSTYLE).ToInt64();
-                NM.SetWindowLongPtr(_handle, NM.GWL_EXSTYLE, new IntPtr(ex | NM.WS_EX_TOOLWINDOW));
-                // Make the Explorer window the pane's OWNER. Windows then keeps the pane at that window's
-                // z-level (just above it, never topmost), on that window's virtual desktop, and hides it
-                // automatically when the window is minimized. No manual z-order or desktop tracking.
-                NM.SetWindowLongPtr(_handle, NM.GWLP_HWNDPARENT, _cab);
-            };
-            _window.Show();
+                try { sidebar.Detach(); } catch (Exception ex) { Log.Error("follower rollback detach", ex); }
+                try { _window?.Close(); } catch (Exception ex) { Log.Error("follower rollback close", ex); }
+                _window = null;
+                _sidebar = null;
+                _handle = IntPtr.Zero;
+                throw;
+            }
         }
 
         private void NavigateThis(string path)

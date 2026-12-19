@@ -136,28 +136,50 @@ namespace PowerPane.Explorer
 
                 var container = w as IConnectionPointContainer;
                 if (container == null) { Release(w); continue; }
+                // #358: the point and the cookie stay in locals until Advise has succeeded and the
+                // subscription is in _subs, so a failure part-way releases what this attempt acquired
+                // and nothing else.
+                IConnectionPoint point = null;
+                NavigationBrowserSink sink = null;
+                int cookie = 0;
+                bool advised = false, followed = false;
                 try
                 {
-                    Guid iid = typeof(DWebBrowserEvents2).GUID;
-                    IConnectionPoint point;
-                    container.FindConnectionPoint(ref iid, out point);
                     // A precaution, never seen in testing: a window caught the moment it registers might
                     // not have its HWND yet, and its events would be recorded under no window and lost.
-                    // Leave it unfollowed and try again shortly.
+                    // Leave it unfollowed and try again shortly. Read before the connection point is
+                    // acquired, so a tab with no handle yet acquires nothing (#358).
                     long hwnd = ToLong(Get(w, "HWND"));
                     if (hwnd == 0) { Release(w); _dirty = true; _retrySoon = true; continue; }
-                    var sink = new NavigationBrowserSink(new IntPtr(hwnd), _wake);
-                    int cookie;
+                    Guid iid = typeof(DWebBrowserEvents2).GUID;
+                    container.FindConnectionPoint(ref iid, out point);
+                    sink = new NavigationBrowserSink(new IntPtr(hwnd), _wake);
                     point.Advise(sink, out cookie);
+                    advised = true;
                     _subs.Add(new Subscription { Window = w, Point = point, Cookie = cookie, Sink = sink });
-                    listed.Add(w);
-                    added++;
+                    followed = true;
                 }
                 catch (Exception ex)
                 {
                     Log.Event("navigation listener", "could not follow a shell window", ex);
+                    if (sink != null) sink.Kill();
+                    // Unadvise only when Advise had succeeded before a later step threw; otherwise no
+                    // subscription exists and Explorer has nothing to drop (#358).
+                    var cleanup = CleanupFor(point != null, advised);
+                    if ((cleanup & AttemptCleanup.Unadvise) != 0) { try { point.Unadvise(cookie); } catch { } }
+                    if ((cleanup & AttemptCleanup.ReleasePoint) != 0) Release(point);
                     Release(w);
                     complete = false;
+                }
+                if (followed)
+                {
+                    // #358: no Marshal.ReleaseComObject for the re-read window in the Followed branch
+                    // above. Item returns the same COM object as the same RCW the subscription holds, so
+                    // releasing it could take the wrapper's count to zero and detach the subscription,
+                    // and the next Sync would subscribe the tab a second time and record every
+                    // navigation twice.
+                    listed.Add(w);
+                    added++;
                 }
             }
             // A window that could not be read or followed is tried again: the count alone would not
@@ -228,8 +250,20 @@ namespace PowerPane.Explorer
             _dirty = true;
         }
 
+        /// <summary>Whether a dropped subscription's sink is silenced. Only a drop that unadvises is, so a
+        /// COM-failure reset leaves its orphans recording until the rebuild (#358).</summary>
+        internal static bool ShouldKillSink(bool unadvise) { return unadvise; }
+
         private static void Drop(Subscription s, bool unadvise)
         {
+            // #358: mark the sink dead first, so an event Explorer delivers after this point records
+            // nothing and wakes nothing, whether or not the Unadvise below succeeds. Reset(false) is
+            // the exception: Explorer is probably still alive, and its orphaned sinks keep recording
+            // until the rebuild, which the history needs ("Selection actions" trap). Their duplicate
+            // records are harmless, because WindowFolderHistory.Push moves a known folder to the front.
+            if (ShouldKillSink(unadvise)) s.Sink.Kill();
+            // #358: Reset(false), taken after a COM failure, passes unadvise false on purpose. Unadvise
+            // is a synchronous cross-process call and can block on a hung Explorer.
             if (unadvise) { try { s.Point.Unadvise(s.Cookie); } catch { } }
             Release(s.Point);
             Release(s.Window);
@@ -283,6 +317,18 @@ namespace PowerPane.Explorer
             catch { return 0; }
         }
 
+        /// <summary>What a failed attempt to follow a tab must undo, given how far it got (#358).</summary>
+        [Flags]
+        internal enum AttemptCleanup { None = 0, ReleasePoint = 1, Unadvise = 2 }
+
+        internal static AttemptCleanup CleanupFor(bool pointAcquired, bool advised)
+        {
+            var c = AttemptCleanup.None;
+            if (pointAcquired) c |= AttemptCleanup.ReleasePoint;
+            if (pointAcquired && advised) c |= AttemptCleanup.Unadvise;
+            return c;
+        }
+
         private static void Release(object o)
         {
             try { if (o != null && Marshal.IsComObject(o)) Marshal.ReleaseComObject(o); }
@@ -316,6 +362,10 @@ namespace PowerPane.Explorer
         private readonly IntPtr _window;
         private readonly AutoResetEvent _wake;
         private volatile bool _quit;
+        // Set when the listener lets go of this tab (#358). Written on the listener thread and read on
+        // COM worker threads, volatile like _quit, because Explorer can still deliver an event it queued
+        // before the Unadvise, or after an Unadvise that was never made.
+        private volatile bool _dead;
 
         internal NavigationBrowserSink(IntPtr window, AutoResetEvent wake) { _window = window; _wake = wake; }
 
@@ -323,8 +373,11 @@ namespace PowerPane.Explorer
 
         internal bool Quit { get { return _quit; } }
 
+        internal void Kill() { _dead = true; }
+
         public void NavigateComplete2(object pDisp, ref object URL)
         {
+            if (_dead) return;
             try
             {
                 var folder = NavigationListener.FolderFromUrl(URL);
@@ -335,6 +388,7 @@ namespace PowerPane.Explorer
 
         public void OnQuit()
         {
+            if (_dead) return;
             _quit = true;
             try { _wake.Set(); } catch { }
         }
