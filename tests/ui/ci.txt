@@ -39,4 +39,12 @@ theme-regress     | jobs\theme-regress.ps1      | 240
 # beside-edges: with the dialog sized above its minimum (#320), run 46415743995 showed the same one
 # sample 1 to 8 px off at the start of the dialog's left-edge drag that the Sandbox shows, so the
 # same pattern is accepted here on that evidence.
-beside-edges      | jobs\beside-edges.ps1       | 400 | - | - | left edge: .*hidden=29 misplaced=1 first=misplaced\(dx=-[1-8],dy=0\); after=flush
+# beside-edges, Explorer title bar (#336): at the start of the Explorer title-bar move, the pane can
+# show one step behind the window for one sample before it hides. Runs 47439437580, 48487335848 and
+# 50519324223 each read exactly one misplaced sample at dx=-5,dy=-2, one step of the 150 by 60 px
+# move, with the other 29 samples hidden and the pane back in place after. Run 50519324223 was the
+# first with the step field, and it read step 1. The maintainer accepted it on 2026-12-19. The
+# second pattern names that case, that offset and step 1, so a second sample, a later step, another
+# offset or the dialog's title bar still fails. Runner only: suite.txt gets no such pattern without
+# Sandbox evidence of its own.
+beside-edges      | jobs\beside-edges.ps1       | 400 | - | - | left edge: .*hidden=29 misplaced=1 first=misplaced\(dx=-[1-8],dy=0\); after=flush|explorer title bar: .*\[flush=0 hidden=29 misplaced=1 first=misplaced\(dx=-5,dy=-2\); after=flush; moved L150 T60 R150 B60; first misplaced at step 1, vis2=
