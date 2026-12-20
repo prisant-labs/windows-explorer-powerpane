@@ -123,7 +123,8 @@ function Test-Edges([string]$Label, [IntPtr]$Win, [IntPtr]$Pane, [scriptblock]$R
         $s = Drag-Edge $Win $Pane $p[0] $p[1] $k.d[0] $k.d[1]
         $after = State $Win $Pane
         $v = [QpDrag]::Visible($Win)
-        # The #336 evidence goes last: the known-failure patterns match from "hidden=" to "after=".
+        # The #336 evidence goes last. The left-edge known pattern stops at "after="; ci.txt's title-bar
+        # pattern reads on through "moved" to the step, so keep this line's shape in step with it.
         $changed = "L$($v.Left - $before.Left) T$($v.Top - $before.Top) R$($v.Right - $before.Right) B$($v.Bottom - $before.Bottom)" + $script:firstMis
         $mis = @($s | Where-Object { $_ -like 'misplaced*' }).Count
         if ($k.keep) {
