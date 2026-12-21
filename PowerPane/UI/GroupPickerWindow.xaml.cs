@@ -350,7 +350,7 @@ namespace PowerPane.UI
                         && !System.IO.Directory.Exists(chosen.Tabs[TabList.SelectedIndex].FolderPath);
                     if (chosen == null || !System.IO.Directory.Exists(chosen.FolderPath) || tabGone)
                     {
-                        _groups.ScanOnce();
+                        _groups.ScanOnce(false);
                         BuildLists(null);   // also recomputes the duplicate note and the Add button
                         ShowMessage("That group or tab changed while this window was open. Choose again.");
                         return;
