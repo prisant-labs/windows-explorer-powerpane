@@ -130,7 +130,7 @@ namespace PowerPane.UI
         /// closed used to run afterwards and subscribe the section to the static events again, which
         /// kept it in memory and rebuilding for the life of the process
         /// (prisant-labs/windows-explorer-powerpane#69).</summary>
-        public void Detach() { _detached = true; Unwire(); }
+        public void Detach() { _detached = true; Unwire(); StopHeaderTimers(); }
 
         private void QueueRebuild()
         {
@@ -225,6 +225,9 @@ namespace PowerPane.UI
             if (_detached) return;
             _navigate = navigate;
             Wire();
+            StopHeaderTimers();
+            RememberTabOffsets();
+            _groupParts.Clear();
             Root.Children.Clear();
             _adorners.Clear();
             // The layer drops an adorner whose element left the tree; only the references go here.
@@ -280,6 +283,7 @@ namespace PowerPane.UI
 
             if (!group.Expanded) { items.Visibility = Visibility.Collapsed; items.MaxHeight = 0; }
             else chevron.Angle = 90;
+            _groupParts[group.FolderPath ?? string.Empty] = new GroupParts { Group = group, Items = items, Chevron = chevron };
 
             // Header and rows go in together, so a group with nothing left after filtering goes away
             // instead of leaving its name over an empty gap.
@@ -296,13 +300,35 @@ namespace PowerPane.UI
             var tab = group.Tabs[0];
             TextBlock label;
             Grid header = null;
+            string key = HeaderClicks.TargetKey(false, GroupsRoot(), group.FolderPath, null);
+            int pressedAt = 0;
+            Func<DependencyObject, bool> onPlus = src => UiHelpers.IsInsideButton(src, header);
+            var hooks = new HeaderClickHooks
+            {
+                IgnorePress = onPlus,
+                TimerCreated = t => _headerTimers.Add(t),
+                ConsumeRelease = true,
+                // The first press remembers the group's state, because a slow pair lets the header's
+                // timer toggle it before the second press arrives (#368).
+                Pressed = e =>
+                {
+                    pressedAt = e.Timestamp;
+                    if (e.ClickCount == 1) _namePress.First(key, e.Timestamp, group.Expanded);
+                }
+            };
             header = UiHelpers.BuildHeader(tab.Name,
                 () => { group.Expanded = !group.Expanded; UiState.SetExpanded("group:" + group.FolderPath, group.Expanded); UiHelpers.ToggleExpand(items, ChevronOf(header), group.Expanded); },
-                () => RenameGroupOrTab(group, tab, header),
-                out chevron, out label);
+                () =>
+                {
+                    bool openBefore;
+                    if (!_namePress.TryMatch(key, pressedAt, WinForms.SystemInformation.DoubleClickTime, out openBefore))
+                        openBefore = group.Expanded;
+                    RunNameDoubleClick(group, tab, header, openBefore, false);
+                },
+                out chevron, out label, hooks);
             header.ContextMenu = BuildGroupMenu(group, tab, header);
             AddPlusButton(header, group);
-            WireGroupDrag(header, group);
+            WireGroupDrag(header, group, onPlus);
             EnableGroupDrop(header, group);
             _chevrons[header] = chevron;
             return header;
@@ -310,6 +336,96 @@ namespace PowerPane.UI
 
         private readonly Dictionary<FrameworkElement, RotateTransform> _chevrons = new Dictionary<FrameworkElement, RotateTransform>();
         private RotateTransform ChevronOf(FrameworkElement header) { RotateTransform r; return _chevrons.TryGetValue(header, out r) ? r : null; }
+
+        // ---- double-click on a tab or a group's name (#368) ----
+        // The first click on a tab rebuilds the section, so the press, the group's parts and the tab
+        // strip's scroll offset are kept here, on the section, rather than on the controls a build
+        // throws away.
+        private readonly PendingHeaderPress _namePress = new PendingHeaderPress();
+        private readonly List<System.Windows.Threading.DispatcherTimer> _headerTimers = new List<System.Windows.Threading.DispatcherTimer>();
+        private readonly Dictionary<string, GroupParts> _groupParts = new Dictionary<string, GroupParts>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, ScrollViewer> _tabScrollers = new Dictionary<string, ScrollViewer>(StringComparer.OrdinalIgnoreCase);
+        private Dictionary<string, double> _tabOffsets = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        // The release that follows a handled tab double-click. Left alone it would select the tab and
+        // open the group again, undoing a collapse.
+        private bool _swallowTabRelease;
+        // A second press that WPF counts as a double-click but that landed on another tab than the
+        // first: it is a first press of its own, selects on release, and never starts a drag.
+        private object _tabClickOnly;
+
+        private sealed class GroupParts
+        {
+            public PinnedGroup Group;
+            public StackPanel Items;
+            public RotateTransform Chevron;
+        }
+
+        private string GroupsRoot() { return App.Groups != null ? App.Groups.Root : null; }
+
+        private void StopHeaderTimers()
+        {
+            foreach (var t in _headerTimers) t.Stop();
+            _headerTimers.Clear();
+        }
+
+        /// <summary>Keeps each tab strip's scroll offset across a rebuild, so the tab under the pointer
+        /// for the second press of a double-click is the tab under it for the first (#368). A strip
+        /// that has not been laid out yet keeps the offset it was given.</summary>
+        private void RememberTabOffsets()
+        {
+            var next = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+            foreach (var kv in _tabScrollers)
+            {
+                double prior;
+                _tabOffsets.TryGetValue(kv.Key, out prior);
+                next[kv.Key] = kv.Value.ActualWidth > 0 ? kv.Value.HorizontalOffset : prior;
+            }
+            _tabOffsets = next;
+            _tabScrollers.Clear();
+        }
+
+        private bool GroupOpen(string folder, PinnedGroup fallback)
+        {
+            GroupParts p;
+            return folder != null && _groupParts.TryGetValue(folder, out p) ? p.Group.Expanded : fallback.Expanded;
+        }
+
+        /// <summary>Opens or closes a group as its chevron would, read from the parts the current
+        /// build made for it, so a menu or a press from a replaced control still reaches the group on
+        /// screen. The saved state is written on its own lane (#359).</summary>
+        private void SetGroupOpen(string folder, bool open)
+        {
+            GroupParts p;
+            if (folder == null || !_groupParts.TryGetValue(folder, out p)) return;
+            if (p.Group.Expanded == open) return;
+            p.Group.Expanded = open;
+            UiState.SetExpanded("group:" + p.Group.FolderPath, open);
+            UiHelpers.ToggleExpand(p.Items, p.Chevron, open);
+        }
+
+        private void RunNameDoubleClick(PinnedGroup group, PinnedTab tab, FrameworkElement owner, bool openBefore, bool isTab)
+        {
+            var choice = HeaderClicks.Stored(App.Settings != null ? App.Settings.Current : null);
+            switch (HeaderClicks.Decide(choice, openBefore, isTab))
+            {
+                case HeaderClickOutcome.Rename:
+                    if (isTab) RenameTab(group, tab, owner);
+                    else RenameGroupOrTab(group, tab, owner);
+                    break;
+                case HeaderClickOutcome.Open: SetGroupOpen(group.FolderPath, true); break;
+                case HeaderClickOutcome.Close: SetGroupOpen(group.FolderPath, false); break;
+            }
+        }
+
+        /// <summary>"Expand group" or "Collapse group", worded when the menu opens and read again when
+        /// it is chosen, because a chevron click since the menu was built may have changed the state.</summary>
+        private MenuItem BuildExpandItem(PinnedGroup group, ContextMenu menu)
+        {
+            string folder = group.FolderPath;
+            var item = Item(HeaderClicks.MenuText(group.Expanded), () => SetGroupOpen(folder, !GroupOpen(folder, group)));
+            menu.Opened += (s, e) => item.Header = HeaderClicks.MenuText(GroupOpen(folder, group));
+            return item;
+        }
 
         // ---- multi-tab row ----
         private FrameworkElement BuildTabRow(PinnedGroup group, StackPanel items, out RotateTransform chevron)
@@ -333,7 +449,15 @@ namespace PowerPane.UI
             };
             var rt = chevron;
             var chevHit = new Border { Width = 18, Background = Brushes.Transparent, Cursor = Cursors.Hand, Child = glyph };
-            chevHit.MouseLeftButtonUp += (s, e) => { group.Expanded = !group.Expanded; UiState.SetExpanded("group:" + group.FolderPath, group.Expanded); UiHelpers.ToggleExpand(items, rt, group.Expanded); };
+            // The first release toggles at once; the second press and release of a double-click are
+            // used up, so the group no longer closes and opens again (#368).
+            bool skipChevronRelease = false;
+            chevHit.PreviewMouseLeftButtonDown += (s, e) => skipChevronRelease = e.ClickCount >= 2;
+            chevHit.MouseLeftButtonUp += (s, e) =>
+            {
+                if (skipChevronRelease) { skipChevronRelease = false; e.Handled = true; return; }
+                group.Expanded = !group.Expanded; UiState.SetExpanded("group:" + group.FolderPath, group.Expanded); UiHelpers.ToggleExpand(items, rt, group.Expanded);
+            };
             WireGroupDrag(chevHit, group); // drag the chevron to move the whole tab group
             Grid.SetColumn(chevHit, 0);
             grid.Children.Add(chevHit);
@@ -349,6 +473,13 @@ namespace PowerPane.UI
                 Content = bar,
                 Tag = "tabscroll" // SidebarControl's wheel handler routes horizontal scroll here
             };
+            // A click on a tab rebuilds the section, which used to put the strip back at its start, so
+            // the second press of a double-click could land on another tab (#368). ScrollViewer
+            // queues the offset until it is laid out.
+            double offset;
+            if (group.FolderPath != null && _tabOffsets.TryGetValue(group.FolderPath, out offset) && offset > 0)
+                scroller.ScrollToHorizontalOffset(offset);
+            if (group.FolderPath != null) _tabScrollers[group.FolderPath] = scroller;
             scroller.AllowDrop = true;
             scroller.DragOver += (s, e) => OnTabBarDragOver(bar, group, e);
             // WPF raises DragLeave each time the pointer crosses from one tab to the next inside the
@@ -418,27 +549,55 @@ namespace PowerPane.UI
             var btn = new Border { Background = Brushes.Transparent, Cursor = Cursors.Hand, Child = stack, Tag = "tab" };
             btn.ContextMenu = BuildTabMenu(group, tab, btn);
 
+            string key = HeaderClicks.TargetKey(true, GroupsRoot(), group.FolderPath, tab.FolderPath);
             btn.PreviewMouseLeftButtonDown += (s, e) =>
             {
-                if (e.ClickCount == 2) { e.Handled = true; RenameTab(group, tab, btn); return; }
+                if (e.ClickCount == 2)
+                {
+                    // A press WPF counts as the second of a double-click never starts a drag.
+                    e.Handled = true;
+                    bool openBefore;
+                    if (_namePress.TryMatch(key, e.Timestamp, WinForms.SystemInformation.DoubleClickTime, out openBefore))
+                    {
+                        // Up for the whole call: a rename prompt's message loop can deliver the release
+                        // here before the prompt returns. Afterwards it stays up only while the button
+                        // is down, so a release the prompt took never leaves a later one to be swallowed.
+                        _swallowTabRelease = true;
+                        RunNameDoubleClick(group, tab, btn, openBefore, true);
+                        if (Mouse.LeftButton != MouseButtonState.Pressed) _swallowTabRelease = false;
+                        return;
+                    }
+                    // Not the tab the first press landed on (#368): a first press of its own.
+                    _namePress.First(key, e.Timestamp, group.Expanded);
+                    _tabClickOnly = btn;
+                    return;
+                }
+                _swallowTabRelease = false;
+                _tabClickOnly = null;
+                // The group's state before this click, because the click opens a collapsed group.
+                _namePress.First(key, e.Timestamp, group.Expanded);
                 BeginMaybeDrag(btn, e);
             };
             btn.PreviewMouseLeftButtonUp += (s, e) =>
             {
+                if (_swallowTabRelease) { _swallowTabRelease = false; e.Handled = true; EndMaybeDrag(); return; }
                 // Only the tab the press landed on counts as a click, so releasing over a tab after
                 // pressing somewhere else does not switch to it.
-                if (_maybeDrag && ReferenceEquals(_pressedSource, btn))
+                if ((_maybeDrag && ReferenceEquals(_pressedSource, btn)) || ReferenceEquals(_tabClickOnly, btn))
                 {
+                    _tabClickOnly = null;
                     App.Groups.SetActiveTab(group, index);
                     group.Expanded = true; // clicking a tab while collapsed opens the group on that tab
                     UiState.SetExpanded("group:" + group.FolderPath, true);
                     Rebuild();
                 }
+                _tabClickOnly = null;
                 EndMaybeDrag();
             };
             btn.MouseMove += (s, e) =>
             {
                 if (!DragStarted(btn, e)) return;
+                _namePress.Clear(); // a press, a drag and a drop never count as half a double-click
                 try
                 {
                     var data = new DataObject();
@@ -625,17 +784,21 @@ namespace PowerPane.UI
         }
 
         // ---- group drag (header / row) ----
-        private void WireGroupDrag(FrameworkElement source, PinnedGroup group)
+        /// <param name="ignore">A press whose original source this returns true for never arms a drag:
+        /// the "+" button inside a single-tab header (#368).</param>
+        private void WireGroupDrag(FrameworkElement source, PinnedGroup group, Func<DependencyObject, bool> ignore = null)
         {
             source.PreviewMouseLeftButtonDown += (s, e) =>
             {
                 if (e.ClickCount == 2) return;
+                if (ignore != null && ignore(e.OriginalSource as DependencyObject)) return;
                 BeginMaybeDrag(source, e);
             };
             source.PreviewMouseLeftButtonUp += (s, e) => EndMaybeDrag();
             source.MouseMove += (s, e) =>
             {
                 if (!DragStarted(source, e)) return;
+                _namePress.Clear();
                 try
                 {
                     var data = new DataObject();
@@ -936,6 +1099,7 @@ namespace PowerPane.UI
         {
             var menu = new ContextMenu();
             menu.Items.Add(Item("Rename", () => RenameGroupOrTab(group, group.Tabs.Count == 1 ? group.Tabs[0] : activeTab, owner)));
+            menu.Items.Add(BuildExpandItem(group, menu));
             menu.Items.Add(new Separator());
             // The same entries as the "+" button's menu, each naming its target. Prompts open next to
             // the control this menu belongs to, read when an entry is chosen.
@@ -954,6 +1118,7 @@ namespace PowerPane.UI
         {
             var menu = new ContextMenu();
             menu.Items.Add(Item("Rename tab", () => RenameTab(group, tab, owner)));
+            menu.Items.Add(BuildExpandItem(group, menu));
             menu.Items.Add(new Separator());
             // These land in the tab that was right-clicked, not the group's active tab: a group with
             // several tabs otherwise has no way to add a pin anywhere but the narrow strip past the
@@ -1277,7 +1442,14 @@ namespace PowerPane.UI
                 InputName = "New group name",
                 Validate = text => TabNameRules.Validate(text, null)
             });
-            if (v != null) App.Groups.PostEdit(store => store.RenameGroup(group, v));
+            if (v == null) return;
+            // The rename moves the group's folder, and its saved open state is keyed by that folder, so
+            // a collapsed group used to open again after a rename (#368). The state is copied to the new
+            // key first, and a rename that fails leaves only an unused key behind.
+            var dest = GroupStore.RenamedGroupPath(group, v);
+            if (dest != null && !string.Equals(dest, group.FolderPath, StringComparison.OrdinalIgnoreCase))
+                UiState.SetExpanded("group:" + dest, group.Expanded);
+            App.Groups.PostEdit(store => store.RenameGroup(group, v));
         }
 
         private void RenameTab(PinnedGroup group, PinnedTab tab, FrameworkElement owner)

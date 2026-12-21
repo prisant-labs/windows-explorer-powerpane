@@ -890,6 +890,20 @@ namespace PowerPane.UI
     }
 
     /// <summary>Shared UI helpers: section separators, headers, and expand/collapse animation.</summary>
+    /// <summary>What the group section adds to a header built by <see cref="UiHelpers.BuildHeader"/>
+    /// for a double-click on a group's name (#368). Other sections pass none.</summary>
+    internal sealed class HeaderClickHooks
+    {
+        /// <summary>A press whose original source this returns true for is left to that source.</summary>
+        public Func<DependencyObject, bool> IgnorePress;
+        /// <summary>Sees every press the header handles, before the header acts on it.</summary>
+        public Action<System.Windows.Input.MouseButtonEventArgs> Pressed;
+        /// <summary>Receives the header's single-click timer, so its owner can stop it.</summary>
+        public Action<System.Windows.Threading.DispatcherTimer> TimerCreated;
+        /// <summary>Swallow the release that follows a handled double-click press.</summary>
+        public bool ConsumeRelease;
+    }
+
     internal static class UiHelpers
     {
         public const string SeparatorTag = "qp-separator";
@@ -938,8 +952,11 @@ namespace PowerPane.UI
         /// Build a section/group header: a left chevron (revealed on hover) plus an uppercase label.
         /// Single click anywhere on the header toggles expand/collapse. Double click invokes
         /// onDoubleClick (used to rename), and a short timer keeps the two from firing together.
+        /// <paramref name="hooks"/> is for the group section only (#368); every other header passes
+        /// none and keeps the behaviour it had.
         /// </summary>
-        public static Grid BuildHeader(string text, Action toggleClicked, Action onDoubleClick, out RotateTransform chevron, out TextBlock label)
+        public static Grid BuildHeader(string text, Action toggleClicked, Action onDoubleClick, out RotateTransform chevron, out TextBlock label,
+            HeaderClickHooks hooks = null)
         {
             var grid = new Grid { Margin = new Thickness(0) };
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -991,22 +1008,57 @@ namespace PowerPane.UI
             var dcTimer = new System.Windows.Threading.DispatcherTimer
             { Interval = TimeSpan.FromMilliseconds(220) };
             dcTimer.Tick += (s, e) => { dcTimer.Stop(); if (toggleClicked != null) toggleClicked(); };
+            // The group section stops its headers' timers when it rebuilds or closes, so a timer that
+            // belongs to a replaced header never toggles the group behind the new one (#368).
+            if (hooks != null && hooks.TimerCreated != null) hooks.TimerCreated(dcTimer);
+            bool swallowRelease = false;
 
             grid.PreviewMouseLeftButtonDown += (s, e) =>
             {
+                // The header's hit area includes its "+" button, and this tunnelling handler sees a
+                // press before the button does, so a quick double press on "+" used to rename (#368).
+                if (hooks != null && hooks.IgnorePress != null && hooks.IgnorePress(e.OriginalSource as DependencyObject)) return;
+                if (hooks != null && hooks.Pressed != null) hooks.Pressed(e);
+                if (e.ClickCount == 1) swallowRelease = false;
                 if (e.ClickCount == 2 && onDoubleClick != null)
                 {
                     dcTimer.Stop();
                     e.Handled = true;
+                    // The release of this press must not start the timer again and toggle the group
+                    // after the double-click has done its work (#368). A rename prompt runs its own
+                    // message loop, and the release can be delivered to this header inside it, before
+                    // the prompt returns, so the flag is up for the whole call. Afterwards it stays up
+                    // only while the button is still down: a release that went to the prompt instead
+                    // must not leave the next click's release to be swallowed.
+                    bool consume = hooks != null && hooks.ConsumeRelease;
+                    if (consume) swallowRelease = true;
                     onDoubleClick();
+                    if (consume && System.Windows.Input.Mouse.LeftButton != System.Windows.Input.MouseButtonState.Pressed)
+                        swallowRelease = false;
                 }
             };
             grid.MouseLeftButtonUp += (s, e) =>
             {
+                if (swallowRelease) { swallowRelease = false; e.Handled = true; return; }
                 if (onDoubleClick == null) { if (toggleClicked != null) toggleClicked(); return; }
                 if (!dcTimer.IsEnabled) dcTimer.Start();
             };
             return grid;
+        }
+
+        /// <summary>True when <paramref name="source"/> is inside a button below <paramref name="stop"/>.
+        /// Walks the visual tree, and the logical tree for text elements, which are not visuals.</summary>
+        public static bool IsInsideButton(DependencyObject source, DependencyObject stop)
+        {
+            var d = source;
+            while (d != null && !ReferenceEquals(d, stop))
+            {
+                if (d is System.Windows.Controls.Primitives.ButtonBase) return true;
+                d = d is Visual || d is System.Windows.Media.Media3D.Visual3D
+                    ? VisualTreeHelper.GetParent(d) ?? LogicalTreeHelper.GetParent(d)
+                    : LogicalTreeHelper.GetParent(d);
+            }
+            return false;
         }
 
         /// <summary>Swap an element for a TextBox to rename it in place. Enter commits, Escape cancels.</summary>

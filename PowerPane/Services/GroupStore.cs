@@ -785,13 +785,25 @@ namespace PowerPane.Services
         {
             Try(() =>
             {
-                newName = Sanitize(newName);
-                if (string.IsNullOrWhiteSpace(newName)) return;
-                var parent = Path.GetDirectoryName(group.FolderPath);
-                var dest = Path.Combine(parent, group.Order.ToString("00") + "_" + newName);
-                if (!string.Equals(dest, group.FolderPath, StringComparison.OrdinalIgnoreCase))
+                var dest = RenamedGroupPath(group, newName);
+                if (dest != null && !string.Equals(dest, group.FolderPath, StringComparison.OrdinalIgnoreCase))
                     Directory.Move(group.FolderPath, dest);
             });
+        }
+
+        /// <summary>The folder a group moves to when it is renamed, or null when the name sanitizes to
+        /// nothing. The pane reads it to carry the group's open state to the new folder (#368).</summary>
+        internal static string RenamedGroupPath(PinnedGroup group, string newName)
+        {
+            if (group == null || string.IsNullOrEmpty(group.FolderPath)) return null;
+            newName = Sanitize(newName);
+            if (string.IsNullOrWhiteSpace(newName)) return null;
+            try
+            {
+                var parent = Path.GetDirectoryName(group.FolderPath);
+                return parent == null ? null : Path.Combine(parent, group.Order.ToString("00") + "_" + newName);
+            }
+            catch (ArgumentException) { return null; }
         }
 
         public void MoveGroup(PinnedGroup group, int delta)
