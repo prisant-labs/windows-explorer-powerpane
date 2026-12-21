@@ -4,6 +4,7 @@
 
 ### Added
 - A setting for what a double-click on a tab, or on the name of a group with one tab, does: **Expand or collapse**, **Rename**, or **Do nothing**. It is under Settings, Keyboard and mouse, and a change applies to the next double-click. The group and tab menus also gain **Expand group** or **Collapse group** ([#368](https://github.com/prisant-labs/windows-explorer-powerpane/issues/368)).
+- An icon for a tab, and an optional colour for that icon, from **Icon** and **Icon colour** in the tab's right-click menu. A group with one tab shows its tab's icon and offers both submenus in its own menu. Thirteen icons and eight colours are offered, each colour readable on every pane colour. Nothing changes until you choose, a contrast theme keeps the icon's shape and ignores its colour, and the choice travels with the tab through renames, moves and profile copies. A screen reader now hears each tab as a tab named after it ([#369](https://github.com/prisant-labs/windows-explorer-powerpane/issues/369)).
 
 ### Changed
 - A double-click on a tab or a group's name now expands or collapses the group by default, instead of renaming it. Rename is still in each tab's and group's menu, and choosing **Rename** in the new setting brings the old gesture back ([#368](https://github.com/prisant-labs/windows-explorer-powerpane/issues/368)).

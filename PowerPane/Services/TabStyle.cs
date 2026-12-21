@@ -39,6 +39,20 @@ namespace PowerPane.Services
 
     /// <summary>The icons a tab can carry, in the order the picker lists them. "None" is not an
     /// entry: a tab with no icon simply has no marker line.</summary>
+    /// <summary>The state and wording of the "Icon colour" submenu (#369). A colour needs an icon, and
+    /// a contrast theme ignores colour, so the submenu is disabled in both cases and its header says
+    /// why.</summary>
+    internal static class TabStyleMenu
+    {
+        public static bool ColorEnabled(bool hasIcon, bool highContrast) { return hasIcon && !highContrast; }
+
+        public static string ColorHeader(bool hasIcon, bool highContrast)
+        {
+            if (highContrast) return "Icon colour (ignored in high contrast)";
+            return hasIcon ? "Icon colour" : "Icon colour (choose an icon first)";
+        }
+    }
+
     internal static class TabIcons
     {
         // The code points were checked by eye in Segoe Fluent Icons and in Segoe MDL2 Assets.
