@@ -942,6 +942,21 @@ namespace PowerPane.UI
 
         /// <summary>The icon font from Themes/Controls.xaml: Segoe Fluent Icons where Windows has it,
         /// else MDL2. MDL2 is also the answer before a theme dictionary is loaded.</summary>
+        /// <summary>Puts an icon between a header's chevron and its label (#369). The label moves into a
+        /// DockPanel in the same column, so it still trims with an ellipsis when the pane is narrow.</summary>
+        public static void AddLeadingIcon(Grid header, TextBlock label, FrameworkElement icon)
+        {
+            int col = Grid.GetColumn(label);
+            header.Children.Remove(label);
+            var dock = new DockPanel { LastChildFill = true, VerticalAlignment = VerticalAlignment.Center };
+            icon.Margin = new Thickness(2, 0, 2, 0);
+            DockPanel.SetDock(icon, Dock.Left);
+            dock.Children.Add(icon);
+            dock.Children.Add(label);
+            Grid.SetColumn(dock, col);
+            header.Children.Add(dock);
+        }
+
         public static FontFamily IconFont()
         {
             var f = Application.Current != null ? Application.Current.TryFindResource("IconFont") as FontFamily : null;

@@ -228,6 +228,9 @@ namespace PowerPane.UI
             StopHeaderTimers();
             RememberTabOffsets();
             _groupParts.Clear();
+            // A header from the last build and its menus stayed in this map for the life of the
+            // section, because nothing ever cleared it (#369).
+            _chevrons.Clear();
             Root.Children.Clear();
             _adorners.Clear();
             // The layer drops an adorner whose element left the tree; only the references go here.
@@ -326,6 +329,8 @@ namespace PowerPane.UI
                     RunNameDoubleClick(group, tab, header, openBefore, false);
                 },
                 out chevron, out label, hooks);
+            var headerIcon = BuildTabIcon(tab, label.Foreground, 11);
+            if (headerIcon != null) UiHelpers.AddLeadingIcon(header, label, headerIcon);
             header.ContextMenu = BuildGroupMenu(group, tab, header);
             AddPlusButton(header, group);
             WireGroupDrag(header, group, onPlus);
@@ -543,10 +548,21 @@ namespace PowerPane.UI
                 CornerRadius = new CornerRadius(1)
             };
             var stack = new StackPanel { Margin = new Thickness(6, 0, 6, 0) };
-            stack.Children.Add(text);
+            // A tab with no icon builds the same tree as before (#369).
+            var icon = BuildTabIcon(tab, text.Foreground, 12);
+            if (icon != null)
+            {
+                var row = new StackPanel { Orientation = Orientation.Horizontal };
+                row.Children.Add(icon);
+                row.Children.Add(text);
+                stack.Children.Add(row);
+            }
+            else stack.Children.Add(text);
             stack.Children.Add(underline);
 
-            var btn = new Border { Background = Brushes.Transparent, Cursor = Cursors.Hand, Child = stack, Tag = "tab" };
+            var btn = new TabButton { Background = Brushes.Transparent, Cursor = Cursors.Hand, Child = stack, Tag = "tab" };
+            System.Windows.Automation.AutomationProperties.SetName(btn, tab.Name);
+            System.Windows.Automation.AutomationProperties.SetItemStatus(btn, activeTab ? "Selected" : string.Empty);
             btn.ContextMenu = BuildTabMenu(group, tab, btn);
 
             string key = HeaderClicks.TargetKey(true, GroupsRoot(), group.FolderPath, tab.FolderPath);
@@ -1106,7 +1122,11 @@ namespace PowerPane.UI
             GroupAddMenu.AddGroupMenuEntries(menu, group, activeTab, owner);
             // A group with one tab has no tab row, so this header menu is the only menu that tab has.
             // With several tabs, sorting is chosen per tab from the tab's own menu.
-            if (group.Tabs.Count == 1) menu.Items.Add(BuildSortMenu(group.Tabs[0]));
+            if (group.Tabs.Count == 1)
+            {
+                menu.Items.Add(BuildSortMenu(group.Tabs[0]));
+                AddStyleMenus(menu, group.Tabs[0]);
+            }
             menu.Items.Add(Item("Move up", () => App.Groups.PostEdit(store => store.MoveGroup(group, -1))));
             menu.Items.Add(Item("Move down", () => App.Groups.PostEdit(store => store.MoveGroup(group, +1))));
             menu.Items.Add(new Separator());
@@ -1125,6 +1145,7 @@ namespace PowerPane.UI
             // last tab, which always targets whichever tab happened to be active.
             GroupAddMenu.AddTabMenuEntries(menu, group, tab, owner);
             menu.Items.Add(BuildSortMenu(tab));
+            AddStyleMenus(menu, tab);
             menu.Items.Add(new Separator());
             menu.Items.Add(Item("Move tab left", () => App.Groups.PostEdit(store => store.MoveTab(group, tab, -1))));
             menu.Items.Add(Item("Move tab right", () => App.Groups.PostEdit(store => store.MoveTab(group, tab, +1))));
@@ -1172,6 +1193,164 @@ namespace PowerPane.UI
 
         // The "Sort pins" submenu for one tab (#241). The pane rebuilds on GroupsChanged, so the
         // check mark reads the mode the tab has when the menu is built.
+        // ---- tab icons and colours (#369) ----
+
+        /// <summary>The brush for a tab's icon, worked out at build time from the current theme and never
+        /// kept across a rebuild, so a theme switch redraws it. Under a contrast theme the stored colour
+        /// is ignored and the icon takes primary text, keeping its shape. Null when nothing is drawn.</summary>
+        private static Brush TabIconBrushFor(PinnedTab tab, Brush labelBrush)
+        {
+            bool dark = App.Theme != null && App.Theme.IsDark;
+            bool hc = App.Theme != null && App.Theme.IsHighContrast;
+            var colour = TabColors.Find(tab.ColorName);
+            switch (TabStyle.ResolveIconColor(TabIcons.Find(tab.IconId) != null, tab.ColorName, dark, hc))
+            {
+                case TabIconBrush.PaletteLight: return Frozen(colour.Light);
+                case TabIconBrush.PaletteDark: return Frozen(colour.Dark);
+                case TabIconBrush.Label: return hc ? UiHelpers.AppBrush("TextPrimary") : labelBrush;
+                default: return null;
+            }
+        }
+
+        private static Brush Frozen(Color c)
+        {
+            var b = new SolidColorBrush(c);
+            b.Freeze();
+            return b;
+        }
+
+        /// <summary>The icon drawn left of a tab's name, or null when the tab has none. It reads only the
+        /// style the scan already loaded, never the disk. It is decorative: the tab's own peer carries
+        /// the name, so a screen reader never reads the glyph's code point.</summary>
+        private static FrameworkElement BuildTabIcon(PinnedTab tab, Brush labelBrush, double size)
+        {
+            var icon = TabIcons.Find(tab.IconId);
+            if (icon == null) return null;
+            var brush = TabIconBrushFor(tab, labelBrush);
+            if (brush == null) return null;
+            return new DecorativeGlyph
+            {
+                Text = icon.Glyph,
+                FontFamily = UiHelpers.IconFont(),
+                FontSize = size,
+                Foreground = brush,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 4, 0)
+            };
+        }
+
+        /// <summary>A glyph UI Automation never sees: with no peer, the tab is announced by its name
+        /// alone.</summary>
+        private sealed class DecorativeGlyph : TextBlock
+        {
+            protected override System.Windows.Automation.Peers.AutomationPeer OnCreateAutomationPeer() { return null; }
+        }
+
+        /// <summary>A tab in a group's tab row. A plain Border has no UI Automation peer, so UI Automation
+        /// saw only the name's text. The peer reports a tab item named by AutomationProperties.Name, and
+        /// ItemStatus "Selected" marks the active tab, as QuickSwitcher's result rows do (#228).</summary>
+        private sealed class TabButton : Border
+        {
+            protected override System.Windows.Automation.Peers.AutomationPeer OnCreateAutomationPeer() { return new TabButtonPeer(this); }
+        }
+
+        private sealed class TabButtonPeer : System.Windows.Automation.Peers.FrameworkElementAutomationPeer
+        {
+            public TabButtonPeer(FrameworkElement owner) : base(owner) { }
+
+            protected override System.Windows.Automation.Peers.AutomationControlType GetAutomationControlTypeCore()
+            {
+                return System.Windows.Automation.Peers.AutomationControlType.TabItem;
+            }
+
+            protected override string GetClassNameCore() { return "PowerPaneTab"; }
+            protected override bool IsControlElementCore() { return true; }
+            protected override bool IsContentElementCore() { return true; }
+        }
+
+        /// <summary>The "Icon" and "Icon colour" submenus for one tab. Each holds one empty item until it
+        /// opens, so a rebuild with no menu open builds two submenu items, not twenty-five. The colour
+        /// submenu is enabled only while the tab has an icon and no contrast theme is on, and its own
+        /// header says why when it is not, because a tooltip on a disabled item is easy to miss.</summary>
+        private static void AddStyleMenus(ContextMenu menu, PinnedTab tab)
+        {
+            var icon = new MenuItem { Header = "Icon" };
+            var colour = new MenuItem { Header = TabStyleMenu.ColorHeader(true, false) };
+            icon.Items.Add(new MenuItem());
+            colour.Items.Add(new MenuItem());
+            icon.SubmenuOpened += (s, e) => { if (ReferenceEquals(e.OriginalSource, icon)) FillIconMenu(icon, tab); };
+            colour.SubmenuOpened += (s, e) => { if (ReferenceEquals(e.OriginalSource, colour)) FillColorMenu(colour, tab); };
+            Action state = () =>
+            {
+                bool hc = App.Theme != null && App.Theme.IsHighContrast;
+                bool hasIcon = TabIcons.Find(tab.IconId) != null;
+                colour.IsEnabled = TabStyleMenu.ColorEnabled(hasIcon, hc);
+                colour.Header = TabStyleMenu.ColorHeader(hasIcon, hc);
+            };
+            state();
+            menu.Opened += (s, e) => state();
+            menu.Items.Add(icon);
+            menu.Items.Add(colour);
+        }
+
+        private static void FillIconMenu(MenuItem parent, PinnedTab tab)
+        {
+            parent.Items.Clear();
+            var current = TabIcons.Find(tab.IconId);
+            parent.Items.Add(StyleChoice("None", null, null, current == null, () => PostStyle(tab, TabStyleField.Icon, null)));
+            parent.Items.Add(new Separator());
+            foreach (var info in TabIcons.All)
+            {
+                var i = info;
+                parent.Items.Add(StyleChoice(i.DisplayName, i.Glyph, null, current != null && current.Id == i.Id,
+                    () => PostStyle(tab, TabStyleField.Icon, i.Id)));
+            }
+        }
+
+        private static void FillColorMenu(MenuItem parent, PinnedTab tab)
+        {
+            parent.Items.Clear();
+            bool dark = App.Theme != null && App.Theme.IsDark;
+            var current = TabColors.Find(tab.ColorName);
+            parent.Items.Add(StyleChoice("None", null, null, current == null, () => PostStyle(tab, TabStyleField.Color, null)));
+            parent.Items.Add(new Separator());
+            foreach (var info in TabColors.All)
+            {
+                var c = info;
+                parent.Items.Add(StyleChoice(c.Name, "\uE91F", Frozen(dark ? c.Dark : c.Light), current != null && current.Name == c.Name,
+                    () => PostStyle(tab, TabStyleField.Color, c.Name)));
+            }
+        }
+
+        // One choice in an icon or colour submenu. The header shows the glyph or a swatch beside the name,
+        // so the automation name is set from the name alone. The check glyph and IsChecked follow
+        // SortChoice: the pane's template draws no check of its own.
+        private static MenuItem StyleChoice(string name, string glyph, Brush glyphBrush, bool isCurrent, Action choose)
+        {
+            object header = name;
+            if (glyph != null)
+            {
+                var row = new StackPanel { Orientation = Orientation.Horizontal };
+                var g = new TextBlock { Text = glyph, FontFamily = UiHelpers.IconFont(), FontSize = 14, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
+                if (glyphBrush != null) g.Foreground = glyphBrush;
+                row.Children.Add(g);
+                row.Children.Add(new TextBlock { Text = name, VerticalAlignment = VerticalAlignment.Center });
+                header = row;
+            }
+            var mi = new MenuItem { Header = header, IsCheckable = true, IsChecked = isCurrent };
+            System.Windows.Automation.AutomationProperties.SetName(mi, name);
+            if (isCurrent)
+                mi.Icon = new TextBlock { Text = "\uE73E", FontFamily = UiHelpers.IconFont(), FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+            mi.Click += (s, e) => { try { choose(); } catch (Exception ex) { Log.Error("menu action", ex); } };
+            return mi;
+        }
+
+        // Every style edit goes through the store's worker, one field at a time.
+        private static void PostStyle(PinnedTab tab, TabStyleField field, string value)
+        {
+            App.Groups.PostEdit(store => store.SetTabStyle(tab, field, value));
+        }
+
         private static MenuItem BuildSortMenu(PinnedTab tab)
         {
             return BuildSortMenu(tab.SortMode,

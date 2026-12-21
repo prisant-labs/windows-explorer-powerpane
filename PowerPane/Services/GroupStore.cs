@@ -220,10 +220,18 @@ namespace PowerPane.Services
         {
             // Serialize scans: they can run from the UI (mutations) and the watcher debounce
             // (worker) at the same time, and Materialize/recovery move things on disk.
-            lock (_scanLock) { return ScanCore(); }
+            lock (_scanLock) { return ScanCore(true); }
         }
 
-        private bool ScanCore()
+        /// <summary>Like <see cref="ScanOnce()"/>, but with readStyles false the scan does not read
+        /// the .pane-style marker, so tabs come back with no icon or colour (#369). For a store that
+        /// only lists groups and tabs, such as the Add to PowerPane picker, which draws no icons.</summary>
+        public bool ScanOnce(bool readStyles)
+        {
+            lock (_scanLock) { return ScanCore(readStyles); }
+        }
+
+        private bool ScanCore(bool readStyles)
         {
             var result = new List<PinnedGroup>();
             string root = null;
@@ -284,7 +292,7 @@ namespace PowerPane.Services
                             int torder; string tname;
                             Split(Path.GetFileName(sub), out torder, out tname);
                             var tab = new PinnedTab { Name = tname, FolderPath = sub, Order = torder };
-                            LoadPins(sub, tab);
+                            LoadPins(sub, tab, readStyles);
                             group.Tabs.Add(tab);
                         }
                         group.Tabs = OrderTabs(group.Tabs);
@@ -470,10 +478,25 @@ namespace PowerPane.Services
         // their stored order, display name, and creation time, and no target yet.
         private static List<PinnedFolder> ReadPinFiles(string tabDir, out PinSortMode mode)
         {
+            TabStyle style;
+            return ReadPinFiles(tabDir, false, out mode, out style);
+        }
+
+        // The same listing also finds the .pane-style marker (#369). A tab with no marker costs no
+        // further file system call, and a tab with one costs a single small read.
+        private static List<PinnedFolder> ReadPinFiles(string tabDir, bool readStyle, out PinSortMode mode, out TabStyle style)
+        {
             mode = PinSortMode.Manual;
+            style = TabStyle.None;
             var pins = new List<PinnedFolder>();
             foreach (var fi in new DirectoryInfo(tabDir).GetFiles())
             {
+                if (readStyle && string.Equals(fi.Name, TabStyle.MarkerFileName, StringComparison.OrdinalIgnoreCase))
+                {
+                    try { style = TabStyle.Parse(File.ReadAllText(fi.FullName)); }
+                    catch (Exception ex) { Log.Error("read the style marker", ex); }
+                    continue;
+                }
                 if (string.Equals(fi.Name, PinSorter.MarkerFileName, StringComparison.OrdinalIgnoreCase))
                 {
                     try { mode = PinSorter.ParseMarker(File.ReadAllText(fi.FullName)); }
@@ -489,10 +512,11 @@ namespace PowerPane.Services
             return pins;
         }
 
-        private static void LoadPins(string tabDir, PinnedTab tab)
+        private static void LoadPins(string tabDir, PinnedTab tab, bool readStyles)
         {
             PinSortMode mode;
-            foreach (var pin in ReadPinFiles(tabDir, out mode))
+            TabStyle style;
+            foreach (var pin in ReadPinFiles(tabDir, readStyles, out mode, out style))
             {
                 var target = ShellLink.ResolveTarget(pin.LinkPath) ?? string.Empty;
                 // Existence and file-vs-folder come from the background probe cache, never from a
@@ -504,6 +528,8 @@ namespace PowerPane.Services
                 tab.Items.Add(pin);
             }
             tab.SortMode = mode;
+            tab.IconId = style.IconId;
+            tab.ColorName = style.ColorName;
             tab.Items = PinSorter.Order(tab.Items, mode);
         }
 
@@ -1340,6 +1366,89 @@ namespace PowerPane.Services
                 ScanOnce(); RaiseChanged();
             }
             catch (Exception ex) { Log.Error("SetPinSort failed", ex); }
+        }
+
+        /// <summary>Set or clear one half of a tab's style: its icon or its icon colour (#369). The
+        /// marker is read from disk at the moment of the edit and only that one field changes, so two
+        /// edits made from stale snapshots both survive, and a line this build does not know stays.
+        /// An empty or unknown value clears the field, and clearing the icon clears the colour too.
+        /// Setting a colour on a tab with no icon is refused, because it would draw nothing. The marker
+        /// is replaced in one step and deleted when nothing is left. A tab that is gone, moved out of
+        /// the groups folder, or an implicit tab whose group has since gained tabs is refused with a
+        /// note, and no folder is ever created for it. Clearing a field on an implicit tab with no
+        /// marker returns before any numbered folder exists. Call it through <see cref="PostEdit"/>.</summary>
+        public void SetTabStyle(PinnedTab tab, TabStyleField field, string value)
+        {
+            if (tab == null || Stale(tab.FolderPath)) return;
+            try
+            {
+                bool implicitTab = IsGroupFolder(tab.FolderPath);
+                string dir = tab.FolderPath;
+                if (implicitTab)
+                {
+                    // The group had no tab folders when the pane drew it. If it has some now, the
+                    // snapshot is out of date and a new first tab would sit beside them.
+                    if (!Directory.Exists(dir) || Directory.GetDirectories(dir).Any(d => !IsTempName(Path.GetFileName(d))))
+                    {
+                        _info("ignored a style edit; the group changed under it");
+                        return;
+                    }
+                }
+                else if (!Directory.Exists(dir) || !IsGroupIn(Path.GetDirectoryName(dir.TrimEnd('\\', '/')), Root))
+                {
+                    _info("ignored a style edit; the tab folder is gone or moved");
+                    return;
+                }
+
+                var markerPath = implicitTab ? null : Path.Combine(dir, TabStyle.MarkerFileName);
+                string existing = null;
+                if (markerPath != null && File.Exists(markerPath))
+                {
+                    try { existing = File.ReadAllText(markerPath); }
+                    catch (Exception ex) { Log.Error("read the style marker", ex); return; }
+                }
+                if (field == TabStyleField.Color && TabColors.Find(value) != null && TabStyle.Parse(existing).IconId == null)
+                {
+                    _info("ignored a colour edit; the tab has no icon");
+                    return;
+                }
+                var merged = TabStyle.Merge(existing, field, value);
+                if (merged == null && existing == null) return;           // nothing to clear: no folder, no write
+                if (string.Equals(merged, existing, StringComparison.Ordinal)) return;
+
+                if (implicitTab)
+                {
+                    dir = EnsureTabDir(tab);
+                    markerPath = Path.Combine(dir, TabStyle.MarkerFileName);
+                }
+                if (merged == null) { DeleteStyleMarker(markerPath); }
+                else ReplaceFile(markerPath, merged);
+                ScanOnce(); RaiseChanged();
+            }
+            catch (Exception ex) { Log.Error("SetTabStyle failed", ex); }
+        }
+
+        private static void DeleteStyleMarker(string markerPath)
+        {
+            if (File.Exists(markerPath)) File.Delete(markerPath);
+        }
+
+        // Writes text beside the target under a name the scan ignores (not .lnk, and not a ~new~ or
+        // ~ord~ name), then swaps it in. A failed swap leaves the old bytes and removes the temp file.
+        private static void ReplaceFile(string target, string text)
+        {
+            var temp = Path.Combine(Path.GetDirectoryName(target), TabStyle.MarkerFileName + "." + Guid.NewGuid().ToString("N") + ".tmp");
+            try
+            {
+                File.WriteAllText(temp, text);
+                if (File.Exists(target)) File.Replace(temp, target, null);
+                else File.Move(temp, target);
+            }
+            catch
+            {
+                try { if (File.Exists(temp)) File.Delete(temp); } catch { /* best effort */ }
+                throw;
+            }
         }
 
         /// <summary>Write the A-to-Z order into the file names and leave the tab in Manual.</summary>

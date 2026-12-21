@@ -685,7 +685,7 @@ namespace PowerPane
                 if (items.Count == 0) { _pinIdleRounds++; FinishPinRound(); return; }
                 _pinIdleRounds = 0;
 
-                _pinGroups.ScanOnce();   // no watcher needed for a one-shot popup
+                _pinGroups.ScanOnce(false);   // no watcher needed for a one-shot popup; the picker draws no tab icons (#369)
                 var picker = new GroupPickerWindow(_pinGroups, items, PinMemory.Load(PinMemory.DefaultPath), !CrashGuard.InstanceHeld());
 
                 _pinPoll = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };

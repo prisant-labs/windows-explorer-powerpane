@@ -29,6 +29,8 @@ namespace PowerPane.Models
         public string FolderPath { get; set; }      // full path of the tab subfolder
         public int Order { get; set; }              // from the TT_ prefix
         public PinSortMode SortMode { get; set; }   // from the .pane-sort marker in the tab folder
+        public string IconId { get; set; }          // from the .pane-style marker: a TabIcons id, or null for none (#369)
+        public string ColorName { get; set; }       // from the .pane-style marker: a TabColors name, or null for none (#369)
         public List<PinnedFolder> Items { get; set; } = new List<PinnedFolder>();
     }
 
