@@ -268,6 +268,12 @@ namespace PowerPane.Models
         [DataMember(Name = "dropIntoFoldersNoAsk", Order = 60, EmitDefaultValue = false)]
         public bool DropIntoFoldersNoAsk { get; set; }
 
+        // What a double-click on a tab or a group's name does (#368): "rename" or "none". Null, or
+        // anything else, means Expand or collapse, the default, so a settings file that never changed
+        // it holds no key. HeaderClicks holds the ids and the rules.
+        [DataMember(Name = "headerDoubleClick", Order = 61, EmitDefaultValue = false)]
+        public string HeaderDoubleClick { get; set; }
+
         // What each click gesture does on a pane row (#269). Null, or a gesture missing from the
         // list, means that gesture's default, which is the click behaviour from before this setting:
         // a settings file from an older release therefore loads with every click unchanged.
@@ -512,6 +518,7 @@ namespace PowerPane.Models
             // After the quick actions, because a click bound to a custom command is checked against
             // the commands that survived NormalizeCustomCommands.
             PowerPane.Services.ClickActions.Normalize(this);
+            PowerPane.Services.HeaderClicks.Normalize(this);
             if (SshProfiles == null) SshProfiles = new List<SshProfile>();
             foreach (var sp in SshProfiles)
             {

@@ -52,6 +52,9 @@ namespace PowerPane.UI.Settings.Pages
                     "Choose what each click on a folder row does.", "mouse", "click", "middle click", "new window", "copy path", "ctrl", "shift");
                 yield return new SettingsSearchEntry(Id, FileClicksCardId, "Clicking a file",
                     "Choose what each click on a file row does.", "mouse", "click", "middle click", "containing folder", "copy path", "ctrl", "shift");
+                yield return new SettingsSearchEntry(Id, HeaderClicksCardId, "Double-clicking a tab or group name",
+                    "Choose whether a double-click on a tab or a group's name expands or collapses the group, renames it, or does nothing.",
+                    "double click", "double-click", "mouse", "tab", "group", "rename", "collapse", "expand");
             }
         }
 
@@ -142,6 +145,7 @@ namespace PowerPane.UI.Settings.Pages
 
         private const string FolderClicksCardId = "clicks-folder";
         private const string FileClicksCardId = "clicks-file";
+        private const string HeaderClicksCardId = "clicks-header";
         private const string MouseGlyph = "\uE962";   // Segoe Fluent Icons Mouse
 
         /// <summary>One card for folder rows and one for file rows, each with a box per click gesture
@@ -154,6 +158,23 @@ namespace PowerPane.UI.Settings.Pages
                 "What each click on a folder in the pane does. A quick action is listed once it applies to a folder, and runs only while it and the Quick actions section are on. In an Open or Save dialog, a new window opens the folder in the dialog instead.").Root);
             panel.Children.Add(BuildClickCard(ctx, true, FileClicksCardId, "Clicking a file",
                 "What each click on a pinned or recent file in the pane does.").Root);
+            panel.Children.Add(BuildHeaderClickCard(ctx));
+        }
+
+        /// <summary>What a double-click on a tab or a group's name does (#368). The pane reads the
+        /// choice when the double-click happens, so a change applies to the next one.</summary>
+        private static FrameworkElement BuildHeaderClickCard(SettingsPageContext ctx)
+        {
+            var settings = ctx.Settings;
+            var s = settings.Current;
+            var combo = ctx.Cards.Combo(HeaderClicks.Options(), HeaderClicks.Stored(s), id =>
+            {
+                HeaderClicks.Set(s, id);
+                settings.Save();
+            });
+            return ctx.Cards.Card(HeaderClicksCardId, MouseGlyph, "Double-clicking a tab or group name",
+                "What a double-click on a tab, or on the name of a group with one tab, does. Expand or collapse is the default. Rename is also in each tab's and group's menu.",
+                combo);
         }
 
         private static ExpanderCard BuildClickCard(SettingsPageContext ctx, bool forFile, string cardId, string title, string description)

@@ -1,5 +1,18 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- A setting for what a double-click on a tab, or on the name of a group with one tab, does: **Expand or collapse**, **Rename**, or **Do nothing**. It is under Settings, Keyboard and mouse, and a change applies to the next double-click. The group and tab menus also gain **Expand group** or **Collapse group** ([#368](https://github.com/prisant-labs/windows-explorer-powerpane/issues/368)).
+
+### Changed
+- A double-click on a tab or a group's name now expands or collapses the group by default, instead of renaming it. Rename is still in each tab's and group's menu, and choosing **Rename** in the new setting brings the old gesture back ([#368](https://github.com/prisant-labs/windows-explorer-powerpane/issues/368)).
+
+### Fixed
+- A double-click on the arrow of a group with several tabs toggles the group once. Before, it closed the group and opened it again ([#368](https://github.com/prisant-labs/windows-explorer-powerpane/issues/368)).
+- Renaming a collapsed group with one tab keeps it collapsed. Before, the group opened again after the rename ([#368](https://github.com/prisant-labs/windows-explorer-powerpane/issues/368)).
+- A quick double press on the "+" button in a group's name no longer starts a rename of the group ([#368](https://github.com/prisant-labs/windows-explorer-powerpane/issues/368)).
+
 ## [4.8.0] - 2026-12-19
 
 A release for finding and removing causes of an unsteady pane. One click in the tray now marks a glitch in the log, the log says more about what PowerPane was doing, and several small defects in how the pane attaches, listens and saves are fixed.

@@ -6,7 +6,7 @@ This page is for people who run, change or extend the UI suite. [README.md](READ
 
 | Path | What it holds | Runs where |
 |---|---|---|
-| `suite.txt` | The Sandbox suite list: 18 jobs, in order, with their timeouts and patterns | Read by `sandbox/run-suite.ps1` |
+| `suite.txt` | The Sandbox suite list: 19 jobs, in order, with their timeouts and patterns | Read by `sandbox/run-suite.ps1` |
 | `ci.txt` | The runner suite list, calibrated separately | Read by `ci/run-on-runner.ps1` |
 | `kit/guard.ps1` | The check that stops every kit script outside Windows Sandbox or a GitHub-hosted runner | Everywhere the kit runs |
 | `kit/world.ps1` | The demo world: invented folders, two PowerPane groups, the running app, one Explorer window, and `Reset-DemoWorld` | Sandbox and runner |
@@ -162,6 +162,7 @@ The two lists are calibrated separately. The runner is Windows Server 2025 with 
 | pin-to-top | Pin to top, sorting, drags, moving to a group, and a restart (#301) |
 | tab-drag | Reordering a group's tabs by drag: a tab moved right lands where the marker showed, the selected tab stays selected, a tab dropped on its own place renames nothing, the drop marker goes away when a tab is dragged off the row onto a pin, and a restart keeps the order (#333). It notes how often the drop marker showed during the drag |
 | tab-to-profile | Moving and copying one tab to another profile from its menu: a move takes the tab out of its group and makes it a group of one tab in the other profile with its pins in order, a copy leaves the tab in place, and the other profile shows both after a switch (#341) |
+| header-double-click | A double-click on a tab or a group's name under each choice (#368): Expand or collapse by default on an open and a collapsed group, a fast and a 300 ms pair on a single-tab header, one toggle from a double-click on a multi-tab arrow, the Expand group and Collapse group menu entries, the rename prompt with Rename chosen, a collapsed group that stays collapsed through a rename and a restart, a double press on a header's "+" that never renames, Do nothing, and a press after a tab drag. Sandbox only until it passes on the runner |
 | pin-hotkeys | Pin shortcuts Ctrl+Alt+1 to 9 (#299) |
 | duplicate-profile | Duplicate a profile (#300) |
 | profile-row | Hiding a profile from the profile row (#296) |

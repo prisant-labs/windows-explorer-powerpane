@@ -12,7 +12,7 @@ Before this suite, the UI checks were separate scripts that someone ran by hand,
 
 ## What the suite checks
 
-The suite has 18 jobs, and the runner runs all of them. Each job covers one area and makes many separate checks.
+The suite has 19 jobs. The runner runs 18 of them; `header-double-click`, the newest, joins it after its first pass there. Each job covers one area and makes many separate checks.
 
 | Area | What a person would notice if it broke |
 |---|---|
@@ -33,7 +33,7 @@ The suite never runs on your own desktop. It needs a desktop it is allowed to wr
 ```mermaid
 flowchart LR
     Build["A PowerPane build"] --> Choice{"Where?"}
-    Choice -->|"On your PC, by hand"| Sandbox["Windows Sandbox<br/>a disposable copy of Windows<br/>18 jobs, about 40 minutes"]
+    Choice -->|"On your PC, by hand"| Sandbox["Windows Sandbox<br/>a disposable copy of Windows<br/>19 jobs, about 40 minutes"]
     Choice -->|"On every pull request"| Runner["GitHub-hosted runner<br/>a disposable cloud machine<br/>18 jobs, the ui-smoke workflow"]
     Sandbox --> Verdict["One verdict:<br/>SUITE: PASS or SUITE: FAIL"]
     Runner --> Verdict
