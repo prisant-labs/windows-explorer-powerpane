@@ -261,12 +261,13 @@ A job stays out of `ci.txt` when it fails on the runner and passes in the Sandbo
 ## Adding a job
 
 1. Write the job in `jobs/<name>.ps1`, in Windows PowerShell 5.1 syntax, saved as UTF-8 with a byte-order mark. Start with `. C:\PowerPaneKit\suite-lib.ps1`, make each check with `Check`, and end with `Write-Result`.
-2. Use only the demo world's invented folders and names. A screenshot from a job is uploaded as a public artifact.
-3. Run it alone first: `pwsh -File tests/ui/sandbox/start.ps1 -Dev`, then `pwsh -File tests/ui/sandbox/job.ps1 -Name <name> -File tests/ui/jobs/<name>.ps1 -TimeoutSec 300`, then `stop.ps1`.
-4. Add a line to `suite.txt`, with a timeout about twice the job's usual run time. Put a job that changes the theme or leaves windows behind near the end.
-5. If you can, prove the job against a build that has its bug, and record that control in the "Evidence so far" table.
-6. Run the whole suite, because a job can pass alone and fail after another job.
-7. Add the job to `ci.txt` only after it has passed on the runner.
+2. Close a file dialog with `Close-StandardDialogs`, and wait for one with `Wait-NewDialog`, so a dialog that failed to close is reported instead of being read as the next one.
+3. Use only the demo world's invented folders and names. A screenshot from a job is uploaded as a public artifact.
+4. Run it alone first: `pwsh -File tests/ui/sandbox/start.ps1 -Dev`, then `pwsh -File tests/ui/sandbox/job.ps1 -Name <name> -File tests/ui/jobs/<name>.ps1 -TimeoutSec 300`, then `stop.ps1`.
+5. Add a line to `suite.txt`, with a timeout about twice the job's usual run time. Put a job that changes the theme or leaves windows behind near the end.
+6. If you can, prove the job against a build that has its bug, and record that control in the "Evidence so far" table.
+7. Run the whole suite, because a job can pass alone and fail after another job.
+8. Add the job to `ci.txt` only after it has passed on the runner.
 
 ## Troubleshooting
 
@@ -278,5 +279,7 @@ A job stays out of `ci.txt` when it fails on the runner and passes in the Sandbo
 | Every job scores `NO VERDICT` | The suite list could not be read, or the jobs printed nothing. Open a job's log. |
 | One job scores `TIMEOUT`, and later jobs pass | The job hung, and the runner restarted the Sandbox or killed the job. Its partial log is in the run folder. |
 | A job passes alone but fails in the suite | An earlier job left state the reset does not cover. Move the job earlier, or make the earlier job undo its change. |
+| "Windows refused the foreground" in a log | Another window held the foreground, such as the hidden Search window on Sandbox build 26100.10022. The kit then clicks the target's title bar, so the note alone is harmless. "was not sent" after it means the click did not help either. |
+| "stayed open after Escape" | Escape did not close a file dialog. Without a "was not sent" note, the dialog was in front and ignored the key, so suspect the app. With one, suspect the Sandbox. |
 | A job scores `ERRORS` | The job's script hit a PowerShell error. The error records are in its log, usually near the end. |
 | A scored run needs a second look with a changed pattern | `pwsh -File tests/ui/sandbox/run-suite.ps1 -Rescore tests/ui/out/runs/<run folder>` re-reads the logs without starting a Sandbox. |

@@ -67,13 +67,13 @@ function Shown-Folder([IntPtr]$d) {
   [void][QpMx.U]::EnumChildWindows($d, $cb, [IntPtr]::Zero)
   $script:shown
 }
-function Close-Dialogs { for ($i = 0; $i -lt 4 -and [QpIn]::FindVisibleByClass('#32770') -ne [IntPtr]::Zero; $i++) { Send-DialogKeys '{ESC}' }; Start-Sleep 1 }
+function Close-Dialogs { Close-StandardDialogs; Start-Sleep 1 }
 function Open-Dialog([string]$file) {
+  $before = [QpIn]::AllVisibleByClass('#32770')
   Start-Process powershell.exe -ArgumentList '-NoProfile', '-STA', '-WindowStyle', 'Hidden', '-File', $file | Out-Null
-  $deadline = (Get-Date).AddSeconds(15)
-  while ([QpIn]::FindVisibleByClass('#32770') -eq [IntPtr]::Zero -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 300 }
+  $d = Wait-NewDialog $before
   Start-Sleep 3
-  [QpIn]::FindVisibleByClass('#32770')
+  $d
 }
 function Width([IntPtr]$d) { $r = New-Object QpIn+RECT; [void][QpIn]::GetWindowRect($d, [ref]$r); $r.R - $r.L }
 function Set-DialogMode([string]$mode) {
