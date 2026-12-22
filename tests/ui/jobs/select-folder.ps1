@@ -54,9 +54,14 @@ function Address([IntPtr]$d) {
   [void][QpVf.U]::EnumChildWindows($d, $cb, [IntPtr]::Zero)
   $script:addr
 }
-function Close-Dialogs { for ($i = 0; $i -lt 4 -and [QpIn]::FindVisibleByClass('#32770') -ne [IntPtr]::Zero; $i++) { Send-DialogKeys '{ESC}' } }
-function Wait-Dialog { $deadline = (Get-Date).AddSeconds(15); while ([QpIn]::FindVisibleByClass('#32770') -eq [IntPtr]::Zero -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 300 }; Start-Sleep 3; [QpIn]::FindVisibleByClass('#32770') }
-function Open-Picker { Start-Process powershell.exe -ArgumentList '-NoProfile', '-STA', '-WindowStyle', 'Hidden', '-File', $picker | Out-Null; Wait-Dialog }
+function Close-Dialogs { Close-StandardDialogs }
+function Open-Picker {
+  $before = [QpIn]::AllVisibleByClass('#32770')
+  Start-Process powershell.exe -ArgumentList '-NoProfile', '-STA', '-WindowStyle', 'Hidden', '-File', $picker | Out-Null
+  $d = Wait-NewDialog $before
+  Start-Sleep 3
+  $d
+}
 function Width([IntPtr]$d) { $r = New-Object QpIn+RECT; [void][QpIn]::GetWindowRect($d, [ref]$r); $r.R - $r.L }
 
 # Explorer windows would show the same pin names, so close them; only the dialog's pane is clicked.

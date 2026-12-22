@@ -14,6 +14,8 @@ public static class QpIn {
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
@@ -35,6 +37,11 @@ public static class QpIn {
         IntPtr found = IntPtr.Zero;
         EnumWindows((h, l) => { if (IsWindowVisible(h) && Cls(h) == cls) { found = h; return false; } return true; }, IntPtr.Zero);
         return found;
+    }
+    public static IntPtr[] AllVisibleByClass(string cls) {
+        var found = new System.Collections.Generic.List<IntPtr>();
+        EnumWindows((h, l) => { if (IsWindowVisible(h) && Cls(h) == cls) found.Add(h); return true; }, IntPtr.Zero);
+        return found.ToArray();
     }
 }
 "@
@@ -209,12 +216,49 @@ function Invoke-ClickNameBelow([string]$Name, [string]$Below) {
     return $true
 }
 
+# Bring a window to the front and return whether it got there. SetForegroundWindow is only a request,
+# and Windows can refuse it when a background process such as a job asks. On Sandbox build 26100.10022
+# the hidden Search window holds the foreground after start and Windows refuses, so Escape never
+# reached the file dialogs: they piled up, and dialog-matrix clicked one and read another. A real
+# click on the title bar takes the foreground where the request, and a tap of Alt, did not.
+function Set-Foreground([IntPtr]$h) {
+    [void][QpIn]::SetForegroundWindow($h); Start-Sleep -Milliseconds 300
+    if ([QpIn]::GetForegroundWindow() -eq $h) { return $true }
+    $r = New-Object QpIn+RECT; [void][QpIn]::GetWindowRect($h, [ref]$r)
+    Write-Host "NOTE  Windows refused the foreground for '$([QpIn]::Txt($h))'; clicking its title bar"
+    Invoke-Click ([int](($r.L + $r.R) / 2)) ($r.T + 12)
+    return ([QpIn]::GetForegroundWindow() -eq $h)
+}
+
+# Close every open standard dialog with Escape. One that stays open is a failure, because Escape must
+# work in a dialog that holds a pane, and it is then closed with WM_CLOSE so that later steps start
+# clean. The FAIL line goes to the host, so a caller's output stays its own.
+function Close-StandardDialogs {
+    for ($i = 0; $i -lt 4 -and [QpIn]::FindVisibleByClass('#32770') -ne [IntPtr]::Zero; $i++) { [void](Send-DialogKeys '{ESC}') }
+    foreach ($h in [QpIn]::AllVisibleByClass('#32770')) {
+        Write-Host "FAIL  dialog '$([QpIn]::Txt($h))' stayed open after Escape; closing it with WM_CLOSE"
+        [void][QpIn]::PostMessage($h, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
+        Start-Sleep -Milliseconds 800
+    }
+}
+
+# Wait for a visible standard dialog that is not in $Before, and return it, or IntPtr.Zero. Waiting
+# for any visible dialog would return one that a failed close left behind.
+function Wait-NewDialog([IntPtr[]]$Before, [int]$TimeoutSec = 15) {
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    do {
+        foreach ($h in [QpIn]::AllVisibleByClass('#32770')) { if ($Before -notcontains $h) { return $h } }
+        Start-Sleep -Milliseconds 300
+    } while ((Get-Date) -lt $deadline)
+    return [IntPtr]::Zero
+}
+
 # Open a standard Save dialog from a separate process, the way another app would, and wait for it.
 function Open-SaveDialog {
+    $before = [QpIn]::AllVisibleByClass('#32770')
     $cmd = 'Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.SaveFileDialog; $d.InitialDirectory = ''C:\Demo''; $d.FileName = ''report.txt''; [void]$d.ShowDialog()'
     Start-Process powershell.exe -ArgumentList '-NoProfile', '-WindowStyle', 'Hidden', '-Command', $cmd | Out-Null
-    $deadline = (Get-Date).AddSeconds(10)
-    while ([QpIn]::FindVisibleByClass('#32770') -eq [IntPtr]::Zero -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 300 }
+    [void](Wait-NewDialog $before 10)
     Start-Sleep -Seconds 3   # PowerPane's dialog sweep runs about once a second
 }
 
@@ -258,7 +302,7 @@ function Test-DialogHasInsidePane {
 function Send-ExplorerKeys([string]$Keys) {
     $h = Get-ExplorerWindow
     if ($h -eq [IntPtr]::Zero) { 'no Explorer window'; return }
-    [void][QpIn]::SetForegroundWindow($h); Start-Sleep -Milliseconds 300
+    if (-not (Set-Foreground $h)) { Write-Host "NOTE  Explorer is not in front, so '$Keys' was not sent"; return }
     [System.Windows.Forms.SendKeys]::SendWait($Keys); Start-Sleep -Milliseconds 800
 }
 
@@ -276,7 +320,7 @@ function Close-Menu {
 function Send-DialogKeys([string]$Keys) {
     $h = [QpIn]::FindVisibleByClass('#32770')
     if ($h -eq [IntPtr]::Zero) { 'no dialog'; return }
-    [void][QpIn]::SetForegroundWindow($h); Start-Sleep -Milliseconds 300
+    if (-not (Set-Foreground $h)) { Write-Host "NOTE  the dialog is not in front, so '$Keys' was not sent"; return }
     [System.Windows.Forms.SendKeys]::SendWait($Keys); Start-Sleep -Milliseconds 800
 }
 
