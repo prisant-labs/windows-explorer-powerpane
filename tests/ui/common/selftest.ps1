@@ -82,6 +82,18 @@ try {
     Test-Case 'a timeout fails the suite' ((Get-SuiteOverall $rows) -eq 'FAIL (1 of 2 jobs)') (Get-SuiteOverall $rows)
     Test-Case 'all passes pass the suite' ((Get-SuiteOverall @($rows[0])) -eq 'PASS (1 jobs)') (Get-SuiteOverall @($rows[0]))
 
+    # Windows PowerShell writes a job's redirected output as UTF-16.
+    $utf16 = Join-Path $temp 'job.log'
+    $utf8 = Join-Path $temp 'job-kept.log'
+    [IO.File]::WriteAllText($utf16, "PASS  caf$([char]0xE9)`r`nRESULT: PASS`r`n", [Text.Encoding]::Unicode)
+    # A job that timed out may still hold its log open for writing.
+    $held = New-Object IO.FileStream($utf16, [IO.FileMode]::Open, [IO.FileAccess]::Write, [IO.FileShare]::Read)
+    try { $thrown = Get-Thrown { Copy-LogAsUtf8 $utf16 $utf8 } } finally { $held.Dispose() }
+    Test-Case 'a job log that is still open can be kept' ($thrown -eq '') $thrown
+    $bytes = if (Test-Path $utf8) { [IO.File]::ReadAllBytes($utf8) } else { @() }
+    Test-Case 'a job log is kept as UTF-8, so a plain search finds its lines' ($bytes.Count -gt 0 -and $bytes -notcontains 0)
+    Test-Case 'with the same text' ((Get-Content $utf8 -Raw -Encoding UTF8 -ErrorAction SilentlyContinue) -eq (Get-Content $utf16 -Raw))
+
     # The app's logs, one folder per job.
     $exchange = Join-Path $temp 'out'
     $run = Join-Path $temp 'run'

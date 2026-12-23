@@ -87,7 +87,7 @@ foreach ($job in $jobs) {
     $secs = [int]((Get-Date) - $t0).TotalSeconds
     Save-Shots $t0 $tag
     $partial = Join-Path $outIo "$tag.log"
-    if (Test-Path $partial) { Copy-Item $partial (Join-Path $OutDir "$tag.log") -Force }
+    if (Test-Path $partial) { Copy-LogAsUtf8 $partial (Join-Path $OutDir "$tag.log") }
     $v = if ($null -eq $text) { New-TimeoutVerdict $job.Timeout } else { Get-Verdict $text $job }
     "  $($v.Verdict)  passes=$($v.Passes) fails=$($v.Fails) known=$($v.Known) errors=$($v.Errors) $($secs) s $(if ($v.FirstFail) { '| ' + $v.FirstFail })"
     $rows += [pscustomobject]@{ Job = $job.Name; Tag = $tag; Verdict = $v.Verdict; Passes = $v.Passes; Fails = $v.Fails; Known = $v.Known; Errors = $v.Errors; Seconds = $secs; FirstFail = $v.FirstFail }

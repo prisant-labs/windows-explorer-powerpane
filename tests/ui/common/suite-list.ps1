@@ -58,6 +58,14 @@ function New-TimeoutVerdict([int]$Seconds) {
     [pscustomobject]@{ Verdict = 'TIMEOUT'; Passes = 0; Fails = 0; Known = 0; Errors = 0; FirstFail = "no result within $Seconds s" }
 }
 
+# Keeps a job's log as UTF-8. Windows PowerShell writes redirected output as UTF-16, and a plain search
+# finds nothing in that. The log is opened for sharing, because a job that timed out may still hold it.
+function Copy-LogAsUtf8([string]$From, [string]$To) {
+    $stream = New-Object IO.FileStream($From, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]'ReadWrite, Delete'))
+    try { $text = (New-Object IO.StreamReader($stream, [Text.Encoding]::UTF8, $true)).ReadToEnd() } finally { $stream.Dispose() }
+    Set-Content $To $text -Encoding UTF8 -NoNewline
+}
+
 # The kit saves the app's logs in <exchange>\out\app-logs-latest just before it deletes the app's data
 # (kit\world.ps1, Save-AppLogs). That happens in the reset before the next job, so the logs there always
 # belong to the job that just ended.

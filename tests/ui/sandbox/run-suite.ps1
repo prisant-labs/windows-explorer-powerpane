@@ -126,7 +126,7 @@ foreach ($job in $jobs) {
     Save-Shots $t0 $tag
     if ($null -eq $text) {
         $partial = Join-Path $outIo "$tag.log"
-        if (Test-Path $partial) { Copy-Item $partial (Join-Path $runDir "$tag.log") }
+        if (Test-Path $partial) { Copy-LogAsUtf8 $partial (Join-Path $runDir "$tag.log") }
         $v = New-TimeoutVerdict $job.Timeout
         "  TIMEOUT; restarting the Sandbox"
         # The restart discards the app's data, and no reset runs first to save its logs.
