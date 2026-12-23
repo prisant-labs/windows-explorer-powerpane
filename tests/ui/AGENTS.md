@@ -28,6 +28,8 @@ The suite passes only when its last line reads `SUITE: PASS`. A run that ends in
 | Whole suite on another build | `pwsh -File tests/ui/sandbox/run-suite.ps1 -Exe <path to PowerPane.exe> -Label <label>` |
 | Some jobs | `pwsh -File tests/ui/sandbox/run-suite.ps1 -Dev -Only tabs,settings` |
 | Re-score a run's logs without a Sandbox | `pwsh -File tests/ui/sandbox/run-suite.ps1 -Rescore tests/ui/out/runs/<run folder>` |
+| Chosen jobs on the runner, before they join `ci.txt` | `gh workflow run ui-probe.yml --ref <branch> -f jobs=<names> -f repeat=3`. Only when the maintainer asked for it, and never for a job that may fail on a branch with an open pull request |
+| The suite's own rules, safe on any machine | `pwsh -File tests/ui/common/selftest.ps1` |
 | One job by hand | `start.ps1 -Dev`, then `job.ps1 -Name <name> -File tests/ui/jobs/<name>.ps1 -TimeoutSec 300`, then `stop.ps1`, all in `tests/ui/sandbox/` |
 
 `-Exe` accepts a build from a worktree. The app's name comes from the exe's file name.
@@ -38,7 +40,8 @@ The suite passes only when its last line reads `SUITE: PASS`. A run that ends in
 - Keep the `C:\PowerPaneKit` and `C:\PowerPaneIO` paths. Both runners stage those exact folders.
 - A new job uses `suite-lib.ps1`'s `Check` and `Write-Result`. TECHNICAL.md's "Adding a job" lists the steps.
 - A job that fails because the app changed is out of date, not proof of a bug. Read the app's change first. When the job is wrong, fix the job and say in its header what changed and why.
-- `common/suite-list.ps1` holds the verdict rules for both runners. Change them there, never in one runner only.
+- `common/suite-list.ps1` holds the verdict rules for both runners. Change them there, never in one runner only, and add a case to `common/selftest.ps1`.
+- `common/app-log.ps1` matches the app's log lines by their text. A change to one of those lines needs the same change there and in `common/selftest.ps1`.
 - Write icon glyphs as escapes, as everywhere in the repository. `scripts/check-rules.ps1` reads these files too.
 
 ## Reporting a run
