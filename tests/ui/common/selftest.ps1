@@ -206,6 +206,7 @@ try {
         'A EVENT [glitch] the sample dialog B2 ran its own layout over the inside pane (no recorded action), so it was handed to the beside follower and that app''s later dialogs skip the inside attempt for the rest of this session.',
         'A EVENT [glitch] the sample dialog B3 changed width under the inside pane, so this dialog alone was handed to the beside follower.',
         'A EVENT [glitch] the sample dialog B4 closed on the folder path',
+        'B EVENT [glitch] the sample dialog B3 changed width under the inside pane, so this dialog alone was handed to the beside follower.',
         'A ERROR background work failed on PowerPaneWorker :: System.Exception: sample',
         '  inner -> System.Exception: [ERROR] sample',
         'A INFO  a line that only mentions [ERROR] and [crash]',
@@ -219,7 +220,8 @@ try {
     Test-Case 'strips are counted by what happened' ("$($c.StripsAppeared) $($c.StripsGone) $($c.StripsSurvived)" -eq '1 1 1')
     Test-Case 'the failed navigations are counted, each once' ($c.FailedNavigations -eq 6) $c.FailedNavigations
     Test-Case 'a new window that failed or was not repeated is no rescue' ($c.RescuedClicks -eq 1) $c.RescuedClicks
-    Test-Case 'a dialog that two places report is one hand-off' ($c.HandOffs -eq 2) $c.HandOffs
+    # B3 counts once in each session, because Windows can use a window handle again.
+    Test-Case 'a dialog that two places report is one hand-off, in each session' ($c.HandOffs -eq 3) $c.HandOffs
     Test-Case 'errors and crashes are counted by level and category, not by text' ("$($c.Errors) $($c.Crashes)" -eq '1 1') "$($c.Errors) $($c.Crashes)"
 
     # Freezes. A live line without its end line is the only trace of a freeze the job ended in.
@@ -244,11 +246,12 @@ try {
     Write-SampleLog '05-calm' @($started, $exited) | Out-Null
     Write-SampleLog '06-nopings' @($started, ($exited -replace 'pings 2210', 'pings 0')) | Out-Null
     Write-SampleLog '07-noexit' @($started) | Out-Null
+    Write-SampleLog '07-nostart' @($exited) | Out-Null
     Write-SampleLog '08-eventsonly' @('A EVENT [strip] appeared cabinet=A1') 'events.log' | Out-Null
     Write-SampleLog '09-empty' @() | Out-Null
 
     # The table.
-    $names = '01-counts', '02-ended', '03-open', '05-calm', '06-nopings', '07-noexit', '08-eventsonly', '09-empty', '10-missing'
+    $names = '01-counts', '02-ended', '03-open', '05-calm', '06-nopings', '07-noexit', '07-nostart', '08-eventsonly', '09-empty', '10-missing'
     $table = @(Format-AppLogSummary (Read-AppLogs $run $names))
     function Get-Cells([string]$Name) {
         $row = @($table | Where-Object { $_ -like "| $Name |*" })
@@ -259,7 +262,7 @@ try {
     Test-Case 'a counted freeze shows its step' ((Get-Cells '02-ended')[2] -like '2: *640 ms settings-open*') (Get-Cells '02-ended')[2]
     Test-Case 'a freeze that did not end says so, and no missing exit line hides it' ((Get-Cells '03-open')[2] -like '4: *2010 ms layout, did not end*') (Get-Cells '03-open')[2]
     Test-Case 'a measured job without a freeze reads 0' ((Get-Cells '05-calm')[2] -eq '0') (Get-Cells '05-calm')[2]
-    foreach ($name in '01-counts', '06-nopings', '07-noexit') {
+    foreach ($name in '01-counts', '06-nopings', '07-noexit', '07-nostart') {
         $cell = (Get-Cells $name)[2]
         Test-Case "freezes that were not measured read n/a ($name)" ($cell -eq 'n/a') $cell
     }
