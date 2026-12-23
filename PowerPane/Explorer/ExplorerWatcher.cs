@@ -27,6 +27,7 @@ namespace PowerPane.Explorer
         private readonly Dictionary<IntPtr, Waiting> _pending = new Dictionary<IntPtr, Waiting>();
         private int _arrivals;          // numbers the windows as they join the queue
         private bool _inAttachPass;     // building a pane can deliver events, the retry timer's tick included
+        private bool _disposed;         // set first in Dispose. UI thread only.
         // When each folder window that has no pane yet was shown, as Stopwatch stamps, for the "pane shown"
         // line (#378). An entry leaves when the pane is attached or the window is gone. One whose attach gave
         // up stays, because the sweep queues that window again and no new show event comes.
@@ -203,7 +204,7 @@ namespace PowerPane.Explorer
 
         private void OnLifecycleEvent(uint eventType, IntPtr hwnd, int idObject, int idChild, uint thread)
         {
-            if (idObject != NM.OBJID_WINDOW || idChild != 0 || hwnd == IntPtr.Zero) return;
+            if (_disposed || idObject != NM.OBJID_WINDOW || idChild != 0 || hwnd == IntPtr.Zero) return;
 
             if (eventType == NM.EVENT_OBJECT_DESTROY)
             {
@@ -345,6 +346,7 @@ namespace PowerPane.Explorer
 
         private void QueueAttach(IntPtr hwnd)
         {
+            if (_disposed) return; // it would start the retry timer again
             if (!_pending.ContainsKey(hwnd)) _pending[hwnd] = new Waiting { Arrival = ++_arrivals };
             if (!_retryTimer.IsEnabled) _retryTimer.Start();
         }
@@ -375,7 +377,7 @@ namespace PowerPane.Explorer
         /// close, so the foreground window and the order are read again on every pass.</summary>
         private void AttachPass()
         {
-            if (_inAttachPass) return;
+            if (_disposed || _inAttachPass) return;
             if (_pending.Count == 0) { _retryTimer.Stop(); return; }
 
             _inAttachPass = true;
@@ -455,6 +457,10 @@ namespace PowerPane.Explorer
                 }
                 return false;
             }
+
+            // A message delivered during the build can have replaced this watcher, after a change in
+            // Settings. Nothing would manage or remove a pane stored now.
+            if (_disposed) { win.Dispose(); return true; }
 
             _windows[hwnd] = win;
             TrackAttached(win, true);
@@ -577,11 +583,20 @@ namespace PowerPane.Explorer
 
         public void Dispose()
         {
+            // First, so that an event or a tick already on its way does nothing, and a pane being built
+            // now is not stored.
+            _disposed = true;
             _stopEnforcer = true;
             try { _burstSignal.Set(); } catch { } // wake the enforcer out of its idle wait so it can exit
             try { if (_enforcer != null && !_enforcer.Join(200)) { } } catch { }
             try { _burstSignal.Dispose(); } catch { }
             lock (_snapLock) { _attached.Clear(); PaneCounts.SetExplorerInside(0); } // #361
+
+            // The hooks go before the panes, so removing a pane cannot bring an event back here.
+            try { _lifecycleHook?.Dispose(); } catch { }
+            try { _locationHook?.Dispose(); } catch { }
+            try { _foregroundHook?.Dispose(); } catch { }
+            try { _moveSizeHook?.Dispose(); } catch { }
 
             try { _retryTimer?.Stop(); } catch { }
             try { _sweepTimer?.Stop(); } catch { }
@@ -594,10 +609,6 @@ namespace PowerPane.Explorer
             _pending.Clear();
             _shown.Clear();
 
-            try { _lifecycleHook?.Dispose(); } catch { }
-            try { _locationHook?.Dispose(); } catch { }
-            try { _foregroundHook?.Dispose(); } catch { }
-            try { _moveSizeHook?.Dispose(); } catch { }
             try { _deviceSink?.Dispose(); } catch { }
         }
     }
