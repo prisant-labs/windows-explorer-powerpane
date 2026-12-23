@@ -620,7 +620,7 @@ namespace PowerPane.UI
                     data.SetData(TabFormat, new TabRef { GroupFolder = group.FolderPath, TabFolder = tab.FolderPath });
                     SidebarControl.SuppressAutoHide = true;
                     // No floating ghost for tabs; the inline placeholder is the preview.
-                    DragDrop.DoDragDrop(btn, data, DragDropEffects.Move);
+                    RunDrag(btn, data);
                 }
                 catch (Exception ex) { Log.Error("tab drag", ex); }
                 finally { SidebarControl.SuppressAutoHide = false; RemoveTabPlaceholder(); }
@@ -820,7 +820,7 @@ namespace PowerPane.UI
                     var data = new DataObject();
                     data.SetData(GroupFormat, new GroupRef { FolderPath = group.FolderPath });
                     StartGhost(source, e);
-                    DragDrop.DoDragDrop(source, data, DragDropEffects.Move);
+                    RunDrag(source, data);
                 }
                 catch (Exception ex) { Log.Error("group drag", ex); }
                 finally { EndGhost(); }
@@ -944,6 +944,16 @@ namespace PowerPane.UI
 
         private void EndMaybeDrag() { _maybeDrag = false; _pressedSource = null; }
 
+        // Every drag of the pane goes through here, so a freeze line written during one says "step drag" (#375).
+        // The drag's own loop runs no posted work until the mouse moves a second time. A drag held still after
+        // its first move therefore reads as a freeze, though the pane and Explorer still answer messages.
+        private static void RunDrag(DependencyObject source, DataObject data)
+        {
+            string step = UiStep.Enter("drag");
+            try { DragDrop.DoDragDrop(source, data, DragDropEffects.Move); }
+            finally { UiStep.Leave(step); }
+        }
+
         // ---- pins ----
         private void WirePinDragSource(FrameworkElement source, PinnedFolder pin)
         {
@@ -957,7 +967,7 @@ namespace PowerPane.UI
                     var data = new DataObject();
                     data.SetData(PinFormat, new PinRef { LinkPath = pin.LinkPath });
                     StartGhost(source, e);
-                    DragDrop.DoDragDrop(source, data, DragDropEffects.Move);
+                    RunDrag(source, data);
                 }
                 catch (Exception ex) { Log.Error("pin drag", ex); }
                 finally { EndGhost(); }

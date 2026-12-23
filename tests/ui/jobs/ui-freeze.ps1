@@ -228,7 +228,10 @@ if ($ready) {
                 Check 'the drag shows its drop marker' (Test-Marker 'Clients' $labels) "Clients labels: $labels before the drag"
                 Note "while the drag began: $(Get-Said (Get-FreezeLines $from))"
                 Save-ExplorerWindow 'uifreeze-02-drag'
+                $from = (Read-Log).Count
                 Test-Loop 'a tab drag held still' 4 { Test-Marker 'Clients' $labels }
+                $said = Get-Said (Get-FreezeLines $from)
+                Check '  its line names the drag as the step' ($said -match 'step drag$') $said
                 # Back to where it began, so the drop changes nothing.
                 for ($i = 1; $i -le 6; $i++) { [void][QpIn]::SetCursorPos([int]($other.X + 2 + ($at[0] - $other.X - 2) * $i / 6), $at[1]); Start-Sleep -Milliseconds 60 }
             }
