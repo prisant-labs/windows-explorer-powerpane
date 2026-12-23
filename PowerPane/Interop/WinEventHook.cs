@@ -104,6 +104,12 @@ namespace PowerPane.Interop
             else Log.Error(message, ex);
         }
 
+        /// <summary>When Windows raised the event now being delivered, in milliseconds on the
+        /// Environment.TickCount clock. A busy thread receives an event long after that, so a subscriber
+        /// that times something needs this and not the time it was called (#378). It is meaningful only
+        /// inside a sink, on the UI thread, where every hook here is installed.</summary>
+        internal uint EventTime { get; private set; }
+
         /// <summary>Number of native hooks installed, for tests.</summary>
         internal int NativeHookCount { get { lock (_gate) return _registrations.Count; } }
 
@@ -121,7 +127,7 @@ namespace PowerPane.Interop
                 {
                     reg = new Registration { Min = min, Max = max, Thread = thread };
                     var captured = reg;
-                    reg.Proc = (hook, e, h, o, c, t, time) => Deliver(captured, e, h, o, c, t);
+                    reg.Proc = (hook, e, h, o, c, t, time) => Deliver(captured, e, h, o, c, t, time);
                     reg.Handle = _install(min, max, reg.Proc);
                     if (reg.Handle == IntPtr.Zero)
                     {
@@ -174,13 +180,17 @@ namespace PowerPane.Interop
             return reg.Min.ToString("X") + "-" + reg.Max.ToString("X");
         }
 
-        private void Deliver(Registration reg, uint eventType, IntPtr hwnd, int idObject, int idChild, uint thread)
+        private void Deliver(Registration reg, uint eventType, IntPtr hwnd, int idObject, int idChild, uint thread, uint time)
         {
+            // A sink that drives another window pumps messages, so a delivery can arrive inside this one.
+            uint outer = EventTime;
+            EventTime = time;
             foreach (var sink in reg.Sinks)
             {
                 try { sink(eventType, hwnd, idObject, idChild, thread); }
                 catch (Exception ex) { _onError("WinEvent handler threw", ex); }
             }
+            EventTime = outer;
         }
     }
 }
