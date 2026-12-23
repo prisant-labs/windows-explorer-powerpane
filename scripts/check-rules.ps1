@@ -366,6 +366,26 @@ foreach ($f in Get-SourceFiles 'PowerPane' @('*.cs')) {
     }
 }
 
+# 12. In inside mode a pane's UI thread shares Explorer's input queue, so starting a program, or writing a
+#     shortcut to a target that may be on a dead share, can stall Explorer too (#379). Code under
+#     PowerPane/UI/ starts programs through Launcher, opens a new window through OpenNewWindowAsync, and
+#     writes shortcuts through a group edit. SetPinTarget is called only on the store that PostEdit passes
+#     in, never on App.Groups. Services/ is left out, because many program starts are right there. The
+#     match is case-sensitive, unlike -match.
+$uiBlocking = [regex]'\bProcess\.Start\s*\(|\bOpenNewWindow\s*\(|\bShellLink\.Create\s*\(|\bGroups\??\.SetPinTarget\s*\('
+foreach ($f in Get-SourceFiles 'PowerPane/UI' @('*.cs')) {
+    $rel = Get-RelativePath $f
+    $n = 0
+    foreach ($line in Get-Content $f.FullName) {
+        $n++
+        $code = ($line -split '//', 2)[0]
+        foreach ($m in $uiBlocking.Matches($code)) {
+            $call = $m.Value.TrimEnd([char[]]'( ')
+            $failures.Add("${rel}:$n calls $call directly. Under PowerPane/UI/, use Launcher, OpenNewWindowAsync, or a PostEdit on App.Groups.")
+        }
+    }
+}
+
 if ($failures.Count -gt 0) {
     Write-Host "check-rules: $($failures.Count) violation(s) of the rules in AGENTS.md"
     $failures | ForEach-Object { Write-Host "  $_" }
