@@ -366,6 +366,53 @@ foreach ($f in Get-SourceFiles 'PowerPane' @('*.cs')) {
     }
 }
 
+# 12. In inside mode a pane's UI thread shares Explorer's input queue, so starting a program, or writing a
+#     shortcut to a target that may be on a dead share, can stall Explorer too (#379). Code under
+#     PowerPane/UI/ starts programs through Launcher, opens a new window through OpenNewWindowAsync, and
+#     writes shortcuts through a group edit. SetPinTarget is called only on the store that PostEdit passes
+#     in, never on App.Groups. Services/ is left out, because many program starts are right there. The
+#     match is case-sensitive, unlike -match.
+$uiBlocking = [regex]'\bProcess\.Start\s*\(|\bOpenNewWindow\s*\(|\bShellLink\.Create\s*\(|\bGroups\??\.SetPinTarget\s*\('
+foreach ($f in Get-SourceFiles 'PowerPane/UI' @('*.cs')) {
+    $rel = Get-RelativePath $f
+    $n = 0
+    foreach ($line in Get-Content $f.FullName) {
+        $n++
+        $code = ($line -split '//', 2)[0]
+        foreach ($m in $uiBlocking.Matches($code)) {
+            $call = $m.Value.TrimEnd([char[]]'( ')
+            $failures.Add("${rel}:$n calls $call directly. Under PowerPane/UI/, use Launcher, OpenNewWindowAsync, or a PostEdit on App.Groups.")
+        }
+    }
+}
+
+# 13. Launcher's public methods are what keep those starts off the UI thread, and no test calls them,
+#     because they would start a program. So each one must be a single call that passes its default
+#     post: a method handed its own post runs the start on the thread that clicked, and every test
+#     still passes.
+$launcherCode = (Get-Content (Join-Path $root 'PowerPane/Services/Launcher.cs') |
+    ForEach-Object { ($_ -split '//', 2)[0] }) -join "`n"
+$launcherPosts = [ordered]@{
+    'Open(string target)'                            = 'DefaultOpenPost'
+    'StartProgram(string exePath, string arguments)' = 'DefaultStartPost'
+}
+foreach ($signature in $launcherPosts.Keys) {
+    $post = $launcherPosts[$signature]
+    $pattern = 'public static void ' + [regex]::Escape($signature) + '\s*\{\s*\w+\([^;{}]*\b' + $post + '\b[^;{}]*\);\s*\}'
+    if ($launcherCode -cnotmatch $pattern) {
+        $failures.Add("PowerPane/Services/Launcher.cs: the public $signature must be one call that passes $post, so the start runs on the launch lane.")
+    }
+}
+# A new method that started a program where it is called would pass the check above and rule 12. So every
+# other public or internal method there takes the post it starts through, as the two test seams do.
+$launcherMethod = [regex]'\b(?:public|internal)\s+static\s+[^=;{}()]*?\b(\w+)\s*\(([^()]*)\)'
+foreach ($m in $launcherMethod.Matches($launcherCode)) {
+    $parameters = ($m.Groups[2].Value -replace '\s+', ' ').Trim()
+    $signature = "$($m.Groups[1].Value)($parameters)"
+    if ($launcherPosts.Contains($signature) -or $parameters -cmatch '\bAction<Action> post\b') { continue }
+    $failures.Add("PowerPane/Services/Launcher.cs: $signature takes no post. A new way in must post to the launch lane, so add it to rule 13 in scripts/check-rules.ps1.")
+}
+
 if ($failures.Count -gt 0) {
     Write-Host "check-rules: $($failures.Count) violation(s) of the rules in AGENTS.md"
     $failures | ForEach-Object { Write-Host "  $_" }

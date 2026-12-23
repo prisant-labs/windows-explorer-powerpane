@@ -12,7 +12,7 @@ Before this suite, the UI checks were separate scripts that someone ran by hand,
 
 ## What the suite checks
 
-The suite is a list of jobs. The runner runs most of them; `header-double-click`, `tab-style`, `ui-freeze`, `hung-window` and `orphan-window`, the newest, join it once they have passed there. Each job covers one area and makes many separate checks.
+The suite is a list of jobs. The runner runs most of them. [TECHNICAL.md](TECHNICAL.md) lists the others under "Where each check runs", with the reason for each. Each job covers one area and makes many separate checks.
 
 | Area | What a person would notice if it broke |
 |---|---|

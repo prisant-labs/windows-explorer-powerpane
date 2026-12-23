@@ -5,6 +5,8 @@
 # a note: one Escape closes the menu, the host's focus goes back to the window that had it before the
 # right-click, Rename still takes typing, and a Save As dialog survives the Escape that closes its
 # pane's menu. Escape is sent once, because a second one would cancel the dialog.
+# The Quick actions submenu also copies the path of a pin whose folder is gone (#381). Before that fix a
+# disk check came first, so nothing was copied and that check printed the clipboard's old text, 'before'.
 #   pwsh -File tests\ui\sandbox\job.ps1 -Name pinmenucheck -File tests\ui\jobs\pin-menus.ps1 -TimeoutSec 300
 . C:\PowerPaneKit\helpers.ps1
 
@@ -102,6 +104,15 @@ if (Test-Path $SettingsPath) {
 } else {
     [IO.File]::WriteAllText($SettingsPath, '{"sections":[{"type":"quickactions","visible":true,"order":7}]}', (New-Object Text.UTF8Encoding($false)))
 }
+# A pin whose folder is gone, made while the app is closed. The folder exists while the shortcut is saved,
+# so the pin is an ordinary folder pin that lost its folder. The row's own name, Gone pin, is not the
+# folder's, so nothing else on the screen can have it.
+$gone = 'C:\Demo\Gone'
+New-Item -ItemType Directory -Force $gone | Out-Null
+$lnk = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $env:APPDATA 'PowerPane\Groups\02_Reference\01_Docs\004_Gone pin.lnk'))
+$lnk.TargetPath = $gone
+$lnk.Save()
+Remove-Item $gone -Recurse -Force
 Start-Process $Exe
 Start-Sleep -Seconds 8
 Set-ExplorerMaximized
@@ -155,6 +166,19 @@ $clip = Get-Clipboard
 "clipboard: $clip"
 Check '  the clipboard holds the pin path in quotes' ($clip -eq '"C:\Demo\Reference\Manuals"')
 Test-CommandClosed 'submenu action'
+
+'== a copy action on a pin whose folder is gone (#381) =='
+Set-Clipboard -Value 'before'
+Check 'the folder is gone' (-not (Test-Path $gone))
+Check 'right-click the pin of the missing folder' (Right-Click 'Gone pin')
+Check '  open its Quick actions submenu' (Invoke-ClickName 'Quick actions')
+Start-Sleep -Milliseconds 600
+Save-Screen 'pinmenucheck-missing'
+Check '  run Copy path in quotes' (Invoke-ClickName 'Copy path in quotes')
+Start-Sleep -Seconds 2
+$clip = Get-Clipboard
+Check '  the clipboard holds the missing folder path in quotes' ($clip -eq '"C:\Demo\Gone"') "clipboard: $clip"
+Test-CommandClosed 'missing folder'
 
 '== a plain menu command =='
 Set-Clipboard -Value 'before'

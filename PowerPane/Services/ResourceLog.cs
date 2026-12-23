@@ -192,9 +192,9 @@ namespace PowerPane.Services
         }
 
         /// <summary>The same line with the pane counts and lane counters added after every existing field:
-        /// "panes inside N beside N, tabs N, lanes general D/Wms/Rms nav D/Wms/Rms settings D/Wms/Rms".
-        /// D is the waiting depth, W the oldest waiting job's age, R the running job's age, in whole
-        /// milliseconds (#361).</summary>
+        /// "panes inside N beside N, tabs N, lanes general D/Wms/Rms nav D/Wms/Rms settings D/Wms/Rms
+        /// uistate D/Wms/Rms query D/Wms/Rms launch D/Wms/Rms". D is the waiting depth, W the oldest
+        /// waiting job's age, R the running job's age, in whole milliseconds (#361).</summary>
         internal static string Format(long privateBytes, long workingSetBytes, long managedBytes,
             int handles, int threads, int gdi, int user, int gen2Collections, TimeSpan uptime,
             int panesInside, int panesBeside, int followedTabs, LaneCounters[] lanes)

@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Windows;
@@ -105,7 +104,7 @@ namespace PowerPane.UI
         {
             try
             {
-                if (rec.IsFile) Process.Start(new ProcessStartInfo(rec.TargetPath) { UseShellExecute = true });
+                if (rec.IsFile) Launcher.Open(rec.TargetPath);
                 else _navigate(rec.TargetPath);
             }
             catch (Exception ex) { Log.Error("open recent", ex); }
@@ -128,7 +127,7 @@ namespace PowerPane.UI
             else
             {
                 menu.Items.Add(Item("Open", () => _navigate(rec.TargetPath)));
-                menu.Items.Add(Item("Open in new window", () => ExplorerNavigator.OpenNewWindow(rec.TargetPath)));
+                menu.Items.Add(Item("Open in new window", () => ExplorerNavigator.OpenNewWindowAsync(rec.TargetPath)));
             }
 
             // Files pin as file shortcuts now, so a recent file pins itself, not just its folder.

@@ -117,7 +117,7 @@ namespace PowerPane.UI
         {
             var menu = new ContextMenu();
             menu.Items.Add(Item("Open", () => _navigate(ThisPcPath)));
-            menu.Items.Add(Item("Open in new window", () => ExplorerNavigator.OpenNewWindow(ThisPcPath)));
+            menu.Items.Add(Item("Open in new window", () => ExplorerNavigator.OpenNewWindowAsync(ThisPcPath)));
             menu.Items.Add(new Separator());
             // The row is the anchor. With none, the prompt would anchor to whatever is under the pointer
             // when the click is raised, which is the hidden menu's item or what lies beneath it.
@@ -145,7 +145,7 @@ namespace PowerPane.UI
         {
             var menu = new ContextMenu();
             menu.Items.Add(Item("Open", () => _navigate(d.RootPath)));
-            menu.Items.Add(Item("Open in new window", () => ExplorerNavigator.OpenNewWindow(d.RootPath)));
+            menu.Items.Add(Item("Open in new window", () => ExplorerNavigator.OpenNewWindowAsync(d.RootPath)));
             menu.Items.Add(Item("Copy path", () =>
             {
                 try { Clipboard.SetText(d.RootPath); } catch (Exception ex) { Log.Error("clipboard", ex); }

@@ -620,7 +620,7 @@ namespace PowerPane.UI
                     data.SetData(TabFormat, new TabRef { GroupFolder = group.FolderPath, TabFolder = tab.FolderPath });
                     SidebarControl.SuppressAutoHide = true;
                     // No floating ghost for tabs; the inline placeholder is the preview.
-                    DragDrop.DoDragDrop(btn, data, DragDropEffects.Move);
+                    RunDrag(btn, data);
                 }
                 catch (Exception ex) { Log.Error("tab drag", ex); }
                 finally { SidebarControl.SuppressAutoHide = false; RemoveTabPlaceholder(); }
@@ -820,7 +820,7 @@ namespace PowerPane.UI
                     var data = new DataObject();
                     data.SetData(GroupFormat, new GroupRef { FolderPath = group.FolderPath });
                     StartGhost(source, e);
-                    DragDrop.DoDragDrop(source, data, DragDropEffects.Move);
+                    RunDrag(source, data);
                 }
                 catch (Exception ex) { Log.Error("group drag", ex); }
                 finally { EndGhost(); }
@@ -944,6 +944,16 @@ namespace PowerPane.UI
 
         private void EndMaybeDrag() { _maybeDrag = false; _pressedSource = null; }
 
+        // Every drag the pane starts goes through here, so a freeze line written during one says "step drag"
+        // (#375). Posted work was seen not to run between the move that starts the drag and the next move. A
+        // drag held still there reads as a freeze, though the pane and Explorer still answer sent messages.
+        private static void RunDrag(DependencyObject source, DataObject data)
+        {
+            string step = UiStep.Enter("drag");
+            try { DragDrop.DoDragDrop(source, data, DragDropEffects.Move); }
+            finally { UiStep.Leave(step); }
+        }
+
         // ---- pins ----
         private void WirePinDragSource(FrameworkElement source, PinnedFolder pin)
         {
@@ -957,7 +967,7 @@ namespace PowerPane.UI
                     var data = new DataObject();
                     data.SetData(PinFormat, new PinRef { LinkPath = pin.LinkPath });
                     StartGhost(source, e);
-                    DragDrop.DoDragDrop(source, data, DragDropEffects.Move);
+                    RunDrag(source, data);
                 }
                 catch (Exception ex) { Log.Error("pin drag", ex); }
                 finally { EndGhost(); }
@@ -1403,17 +1413,40 @@ namespace PowerPane.UI
                 if (typed == null) return;
                 typed = typed.Trim().Trim('"');
                 if (typed.Length == 0) return;
-                if (string.Equals(typed, pin.TargetPath, StringComparison.OrdinalIgnoreCase)) return;
                 // The prompt pumps messages, so the profile can change while it is open, and this pin
                 // would then belong to the profile just left (#68).
                 if (App.Groups == null || !App.Groups.IsCurrent(pin.LinkPath)) return;
 
-                ShellLink.Create(pin.LinkPath, typed);
-                Log.Info("pin \"" + pin.DisplayName + "\" now points at " + typed + ".");
-                MovePinShortcut(pin.TargetPath, typed);
-                if (App.Groups != null) App.Groups.Reload();
+                var settings = App.Settings;
+                // An unchanged path is the store's to notice: this row can still show the target from
+                // before an earlier edit, and typing that target again is how a person takes it back.
+                PostPinTarget(pin, typed, settings == null ? null : settings.Current.ActiveProfile);
             }
             catch (Exception ex) { Log.Error("edit the path of '" + (pin == null ? "" : pin.DisplayName) + "'", ex); }
+        }
+
+        // The write and its rescan go to the worker (#379), because the target may be on a share that
+        // does not answer. Static, so the posted work holds no section or control (#69).
+        private static void PostPinTarget(PinnedFolder pin, string target, Profile profile)
+        {
+            var name = pin.DisplayName;
+            App.Groups.PostEdit(store =>
+            {
+                string leftTarget;
+                if (store.SetPinTarget(pin, target, out leftTarget))
+                    WorkQueue.PostUI(() => PinTargetWritten(name, profile, leftTarget, target));
+            });
+        }
+
+        // Back on the UI thread, after a write that worked.
+        private static void PinTargetWritten(string name, Profile profile, string leftTarget, string newTarget)
+        {
+            try
+            {
+                Log.Info("pin \"" + name + "\" now points at " + newTarget + ".");
+                ApplyMovedShortcut(profile, leftTarget, newTarget);
+            }
+            catch (Exception ex) { Log.Error("edit the path of '" + name + "'", ex); }
         }
 
         /// <summary>"Assign shortcut" for a folder pin (#299): None and the numbers 1 to 9, with the
@@ -1487,16 +1520,16 @@ namespace PowerPane.UI
         }
 
         // A pin shortcut belongs to a folder, so when Edit path points a pin at another folder the
-        // key follows it (#299). Only another pin still pointing at the old folder keeps it there.
-        private static void MovePinShortcut(string oldTarget, string newTarget)
+        // key follows it (#299). leftTarget is null when another pin still points at the old folder,
+        // and the key then stays there (see GroupStore.SetPinTarget).
+        private static void ApplyMovedShortcut(Profile profile, string leftTarget, string newTarget)
         {
             var settings = App.Settings;
-            var profile = settings == null ? null : settings.Current.ActiveProfile;
-            if (profile == null || PinHotkeyModel.SlotOf(profile.PinHotkeys, oldTarget) == 0) return;
-            int others = PinHotkeyModel.FolderPinTargets(App.Groups == null ? null : App.Groups.Groups)
-                .Count(t => PinPickerModel.PathKey(t) == PinPickerModel.PathKey(oldTarget));
-            if (others > 1) return;   // this pin was one of several on that folder, and the others keep the key
-            profile.PinHotkeys = PinHotkeyModel.MigrateTarget(profile.PinHotkeys, oldTarget, newTarget);
+            if (settings == null || profile == null) return;
+            // The edit was made in one profile; a switch since then must not write into another.
+            if (!ReferenceEquals(settings.Current.ActiveProfile, profile)) return;
+            if (PinHotkeyModel.SlotOf(profile.PinHotkeys, leftTarget) == 0) return;
+            profile.PinHotkeys = PinHotkeyModel.MigrateTarget(profile.PinHotkeys, leftTarget, newTarget);
             settings.Save();
         }
 
@@ -1519,7 +1552,7 @@ namespace PowerPane.UI
             else
             {
                 menu.Items.Add(Item("Open", () => { if (pin.Exists) _navigate(pin.TargetPath); }));
-                menu.Items.Add(Item("Open in new window", () => ExplorerNavigator.OpenNewWindow(pin.TargetPath)));
+                menu.Items.Add(Item("Open in new window", () => ExplorerNavigator.OpenNewWindowAsync(pin.TargetPath)));
                 var quickActions = BuildQuickActionsSubmenu(pin.TargetPath);
                 if (quickActions != null) menu.Items.Add(quickActions);
                 var shortcut = BuildPinShortcutSubmenu(pin);
@@ -1826,12 +1859,7 @@ namespace PowerPane.UI
 
         private static void OpenPinFile(PinnedFolder pin)
         {
-            try
-            {
-                System.Diagnostics.Process.Start(
-                    new System.Diagnostics.ProcessStartInfo(pin.TargetPath) { UseShellExecute = true });
-            }
-            catch (Exception ex) { Log.Error("open pinned file", ex); }
+            Launcher.Open(pin.TargetPath);
         }
 
         private static void SafeClipboard(string text)

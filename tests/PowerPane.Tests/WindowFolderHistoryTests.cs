@@ -132,6 +132,51 @@ namespace PowerPane.Tests
                 WindowFolderHistory.Recent(window)), Is.False);
         }
 
+        // RecentTracker's query waits for Explorer, and records its answer only if the history has not
+        // moved on meanwhile (#374).
+        [Test]
+        public void RecordIfUnchanged_Cases()
+        {
+            object now;
+
+            // No history, when the token was taken and still.
+            var window = new IntPtr(0x7E5901);
+            object none = WindowFolderHistory.Token(window);
+            Assert.That(none, Is.Null);
+            Assert.That(WindowFolderHistory.RecordIfUnchanged(window, @"C:\Demo", none, out now), Is.True);
+            Assert.That(WindowFolderHistory.Recent(window), Is.EqualTo(new[] { @"C:\Demo" }));
+            Assert.That(now, Is.Not.Null.And.SameAs(WindowFolderHistory.Token(window)));
+
+            // The history changed while the caller waited: a different folder arrived.
+            object old = now;
+            WindowFolderHistory.Record(window, @"C:\Demo\Sub");
+            Assert.That(WindowFolderHistory.RecordIfUnchanged(window, @"C:\Other", old, out now), Is.False);
+            Assert.That(WindowFolderHistory.Recent(window), Is.EqualTo(new[] { @"C:\Demo\Sub", @"C:\Demo" }));
+            Assert.That(now, Is.SameAs(WindowFolderHistory.Token(window)));
+
+            // The newest folder is already the answer, with an old token and with a current one.
+            foreach (var token in new[] { old, WindowFolderHistory.Token(window) })
+            {
+                object before = WindowFolderHistory.Token(window);
+                Assert.That(WindowFolderHistory.RecordIfUnchanged(window, @"c:\demo\sub\", token, out now), Is.True);
+                Assert.That(now, Is.SameAs(before), "nothing is written");
+                Assert.That(WindowFolderHistory.Recent(window), Is.EqualTo(new[] { @"C:\Demo\Sub", @"C:\Demo" }));
+            }
+
+            // A current token and a new folder.
+            Assert.That(WindowFolderHistory.RecordIfUnchanged(window, @"C:\Other",
+                WindowFolderHistory.Token(window), out now), Is.True);
+            Assert.That(WindowFolderHistory.Recent(window)[0], Is.EqualTo(@"C:\Other"));
+
+            // Evicted while the caller waited: more windows than are kept have recorded since.
+            object evicted = WindowFolderHistory.Token(window);
+            for (int i = 0; i < 40; i++) WindowFolderHistory.Record(new IntPtr(0x7E5A00 + i), @"C:\Demo");
+            Assert.That(WindowFolderHistory.Token(window), Is.Null, "the window was evicted");
+            Assert.That(WindowFolderHistory.RecordIfUnchanged(window, @"C:\Demo", evicted, out now), Is.False);
+            Assert.That(WindowFolderHistory.Recent(window), Is.Empty);
+            Assert.That(now, Is.Null);
+        }
+
         [TestCase(@"C:\Demo\Sub", @"C:\Demo\Sub")]
         [TestCase(@"C:\", @"C:\")]
         [TestCase(@"\\server\share\Sub", @"\\server\share\Sub")]

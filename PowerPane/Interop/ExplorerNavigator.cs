@@ -827,6 +827,13 @@ namespace PowerPane.Interop
             }
         }
 
+        /// <summary><see cref="OpenNewWindow"/> on the navigation lane, for a click on the UI thread:
+        /// starting explorer.exe is process work (#379).</summary>
+        public static void OpenNewWindowAsync(string path)
+        {
+            WorkQueue.PostNavigation("open-window", () => OpenNewWindow(path));
+        }
+
         // ---- late-bound COM helpers -----------------------------------------
 
         private const BindingFlags CallFlags = BindingFlags.InvokeMethod;

@@ -40,9 +40,9 @@ namespace PowerPane.Tests
                     (message, ex) => Errors.Add(message));
             }
 
-            public void Fire(int hook, uint evt)
+            public void Fire(int hook, uint evt, uint time = 0)
             {
-                Installed[hook].Invoke(new IntPtr(hook + 1), evt, new IntPtr(0x1234), 0, 0, 7, 0);
+                Installed[hook].Invoke(new IntPtr(hook + 1), evt, new IntPtr(0x1234), 0, 0, 7, time);
             }
         }
 
@@ -86,6 +86,30 @@ namespace PowerPane.Tests
             Assert.DoesNotThrow(() => native.Fire(0, Location));
             Assert.That(reached, Is.True);
             Assert.That(native.Errors, Is.EqualTo(new[] { "WinEvent handler threw" }));
+        }
+
+        [Test]
+        public void EventTime_IsTheDeliveredEventsOwnTime_AlsoAroundANestedDelivery()
+        {
+            // A busy thread receives an event late, so a subscriber that times something reads when
+            // Windows raised it (#378). A delivery inside a delivery must not leave its time behind.
+            var native = new FakeNative();
+            var hub = native.Hub();
+            var seen = new List<uint>();
+            bool nested = false;
+            hub.Attach(Location, Location, (e, h, o, c, t) =>
+            {
+                seen.Add(hub.EventTime);
+                if (nested) return;
+                nested = true;
+                native.Fire(0, Location, 2000);
+                seen.Add(hub.EventTime);
+            });
+            hub.Attach(Location, Location, (e, h, o, c, t) => seen.Add(hub.EventTime));
+
+            native.Fire(0, Location, 1000);
+
+            Assert.That(seen, Is.EqualTo(new uint[] { 1000, 2000, 2000, 1000, 1000 }));
         }
 
         [Test]
