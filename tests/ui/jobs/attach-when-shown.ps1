@@ -6,7 +6,8 @@
 # and fails the line checks.
 # Then PowerPane restarts with six windows open. It must build one pane per attach pass, so no two
 # "attach pass=" lines share a number, and every pane must show within 5 s of "ExplorerWatcher started". A
-# build that attaches every queued window in one pass writes six lines with the same number.
+# build that attaches every queued window in one pass writes six lines with the same number. The window in
+# front must get the first pane, even when another window is queued ahead of it.
 #   pwsh -File tests\ui\sandbox\job.ps1 -Name attachshown -File tests\ui\jobs\attach-when-shown.ps1 -TimeoutSec 300
 # pane.ps1 is loaded before suite-lib.ps1, so Check and Write-Result are the suite library's.
 . C:\PowerPaneKit\helpers.ps1
@@ -27,6 +28,7 @@ public static class AttachShown {
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
     [DllImport("kernel32.dll")] static extern IntPtr CreateWaitableTimerExW(IntPtr attributes, IntPtr name, uint flags, uint access);
     [DllImport("kernel32.dll")] static extern bool SetWaitableTimer(IntPtr timer, ref long due, int period, IntPtr routine, IntPtr arg, bool resume);
     [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr h, uint ms);
@@ -200,13 +202,29 @@ function Test-Restart {
     foreach ($w in $windows) { [void]$made.Add($w) }
     Check 'restart: six folder windows are open' ($windows.Count -eq 6) "$($windows.Count) windows"
 
+    # The window in front gets the first pane, whatever its place in the queue. PowerPane queues the windows
+    # as FindWindowEx lists them, which is Z-order, so the front window is normally queued first anyway, and
+    # a build that ignored the foreground would pass. So another window is made topmost, which lists it
+    # ahead of the front window without taking the foreground.
+    $front = [IntPtr]::Zero
+    $arranged = $false
+    if ($windows.Count -ge 2) {
+        $front = [IntPtr]$windows[0]
+        [void](Set-Foreground $front)   # first: the topmost window could take this one's title-bar click
+        # HWND_TOPMOST, with no move, size or activation
+        [void][AttachShown]::SetWindowPos([IntPtr]$windows[1], [IntPtr](-1), 0, 0, 0, 0, 0x13)
+        Start-Sleep -Milliseconds 500
+        $order = @(Get-VisibleCabinets)
+        $arranged = [QpIn]::GetForegroundWindow() -eq $front -and $order.Count -eq 6 -and $order[0] -eq $windows[1]
+    }
+
     $old = @(Get-StartedSessions)
-    $front = [QpIn]::GetForegroundWindow()
     Start-Process $script:Exe
     [void](Wait-Until { @(Get-StartedSessions | Where-Object { $old -notcontains $_ }).Count -gt 0 } 20000)
     $session = Get-StartedSessions | Where-Object { $old -notcontains $_ } | Select-Object -Last 1
     Check 'restart: ExplorerWatcher started again' ([bool]$session)
     if (-not $session) { return }
+    $stillFront = [QpIn]::GetForegroundWindow() -eq $front
 
     $hexes = @($windows | ForEach-Object { '{0:X}' -f $_ })
     [void](Wait-Until {
@@ -243,7 +261,15 @@ function Test-Restart {
     Check 'restart: every pane shows within 5 s of "ExplorerWatcher started"' ($times.Count -eq 6 -and $slowest -le 5000) "$($times.Count) of 6, the last after $slowest ms"
     Write-Host "NOTE  restart: panes shown $(@($times | Sort-Object) -join ', ') ms after ExplorerWatcher started"
     $firstHex = @($passes | ForEach-Object { $_.Hex }) | Select-Object -First 1
-    Write-Host ("NOTE  restart: the window in front at start was {0:X}, and the first pane went to {1}" -f $front.ToInt64(), $firstHex)
+    $frontHex = '{0:X}' -f $front.ToInt64()
+    if ($arranged -and $stillFront) {
+        $said = "in front $frontHex, queued first $('{0:X}' -f $windows[1]), first pane $firstHex. " +
+            'A front window that was not ready would lose its turn'
+        Check 'restart: the first pane goes to the window in front' ($firstHex -ceq $frontHex) $said
+    } else {
+        Write-Host ("NOTE  restart: the front window's priority was not judged (arranged before the start: $arranged, " +
+            "still in front after it: $stillFront); in front $frontHex, first pane $firstHex")
+    }
 }
 
 try {
