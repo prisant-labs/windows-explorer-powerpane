@@ -58,6 +58,35 @@ function New-TimeoutVerdict([int]$Seconds) {
     [pscustomobject]@{ Verdict = 'TIMEOUT'; Passes = 0; Fails = 0; Known = 0; Errors = 0; FirstFail = "no result within $Seconds s" }
 }
 
+# The kit saves the app's logs in <exchange>\out\app-logs-latest just before it deletes the app's data
+# (kit\world.ps1, Save-AppLogs). That happens in the reset before the next job, so the logs there always
+# belong to the job that just ended.
+function Clear-LatestAppLogs([string]$OutIo) {
+    $latest = Join-Path $OutIo 'app-logs-latest'
+    if (Test-Path $latest) { Remove-Item $latest -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+# Moves those logs to <run>\app-logs\<tag>, where the tag names the job that ended. $Lost says why the
+# logs cannot be that job's, such as a timeout that restarted the Sandbox. A job without logs gets one
+# "no log collected" line and no folder. It never throws, because missing evidence must not end a run.
+function Receive-AppLogs([string]$OutIo, [string]$RunDir, [string]$Tag, [string]$Lost) {
+    $latest = Join-Path $OutIo 'app-logs-latest'
+    $to = Join-Path $RunDir "app-logs\$Tag"
+    if (-not $Lost -and -not (Test-Path (Join-Path $latest 'debug.log'))) { $Lost = 'the kit saved none' }
+    if (-not $Lost) {
+        try {
+            # Copied and then deleted, not moved: a hosted runner keeps the two folders on different drives.
+            New-Item -ItemType Directory -Force (Split-Path $to -Parent) | Out-Null
+            Copy-Item $latest $to -Recurse -Force -ErrorAction Stop
+        } catch {
+            $Lost = $_.Exception.Message
+            if (Test-Path $to) { Remove-Item $to -Recurse -Force -ErrorAction SilentlyContinue }
+        }
+    }
+    Clear-LatestAppLogs $OutIo
+    if ($Lost) { "  no log collected for ${Tag}: $Lost" }
+}
+
 # Returns the summary as Markdown lines: a header that names the build, then one row per job.
 function Format-SuiteSummary([string]$Title, [string]$Exe, [string]$Label, [double]$Minutes, [string]$Overall, $Rows) {
     $info = Get-Item $Exe

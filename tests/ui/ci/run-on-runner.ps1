@@ -67,12 +67,18 @@ if ($null -eq $world -or $world -notmatch 'running: True') { throw "The demo wor
 
 $rows = @()
 $n = 0
+$tag = ''
 foreach ($job in $jobs) {
     $n++
+    $ended = $tag
     $tag = '{0:00}-{1}' -f $n, $job.Name
     if ($n -gt 1) {
         $resetLog = Invoke-RunnerJob "$tag-reset" (Join-Path $ui 'kit\reset-world.ps1') 150
         Set-Content (Join-Path $OutDir "$tag-reset.log") $(if ($null -eq $resetLog) { 'reset timed out' } else { $resetLog })
+        # Also after a timeout of the job or of this reset: the machine is the same one, so what the kit
+        # saved is still the log of the job that ended. A reset that stopped before it deleted the app's
+        # data leaves those lines at the start of the next job's log too.
+        Receive-AppLogs $outIo $OutDir $ended ''
     }
     $t0 = Get-Date
     "[$n/$($jobs.Count)] $($job.Name) (timeout $($job.Timeout) s)"
@@ -86,9 +92,10 @@ foreach ($job in $jobs) {
     $rows += [pscustomobject]@{ Job = $job.Name; Verdict = $v.Verdict; Passes = $v.Passes; Fails = $v.Fails; Known = $v.Known; Errors = $v.Errors; Seconds = $secs; FirstFail = $v.FirstFail }
 }
 
-# Keep the app's own logs with the run: they hold the attach and timing lines the jobs read.
-$logs = Join-Path $env:APPDATA "$app\Logs"
-if (Test-Path $logs) { Copy-Item $logs (Join-Path $OutDir 'app-logs') -Recurse -Force }
+# No reset follows the last job, so the kit closes the app and saves that job's logs here.
+$saveLog = Invoke-RunnerJob '99-app-logs' (Join-Path $ui 'kit\save-app-logs.ps1') 90
+Set-Content (Join-Path $OutDir '99-app-logs.log') $(if ($null -eq $saveLog) { 'saving the app logs timed out' } else { $saveLog })
+Receive-AppLogs $outIo $OutDir $tag ''
 
 $overall = Get-SuiteOverall $rows
 $minutes = [Math]::Round(((Get-Date) - $started).TotalMinutes, 1)

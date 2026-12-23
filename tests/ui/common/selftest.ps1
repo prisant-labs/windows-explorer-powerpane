@@ -1,6 +1,7 @@
-﻿# Checks the rules in common\ that both runners trust, on sample text: how a suite list is read and how
-# a job's log is scored. It starts no app, loads nothing from kit\, and never looks at the desktop, so
-# it is safe on any machine. It writes only to its own folder under the system temp folder.
+﻿# Checks the rules in common\ that both runners trust, on sample text: how a suite list is read, how a
+# job's log is scored, and which app log belongs to which job. It starts no app, loads nothing from
+# kit\, and never looks at the desktop, so it is safe on any machine. It writes only to its own folder
+# under the system temp folder.
 #
 # run-suite.ps1 and the UI workflows call it first, so a broken rule stops a run in a second instead of
 # after half an hour. It is not part of build-and-test, which gets no UI step.
@@ -79,6 +80,35 @@ try {
     $rows = @([pscustomobject]@{ Verdict = 'PASS' }, [pscustomobject]@{ Verdict = 'TIMEOUT' })
     Test-Case 'a timeout fails the suite' ((Get-SuiteOverall $rows) -eq 'FAIL (1 of 2 jobs)') (Get-SuiteOverall $rows)
     Test-Case 'all passes pass the suite' ((Get-SuiteOverall @($rows[0])) -eq 'PASS (1 jobs)') (Get-SuiteOverall @($rows[0]))
+
+    # The app's logs, one folder per job.
+    $exchange = Join-Path $temp 'out'
+    $run = Join-Path $temp 'run'
+    $latest = Join-Path $exchange 'app-logs-latest'
+    New-Item -ItemType Directory -Force $exchange, $run | Out-Null
+    function Set-SampleLatest([string]$Text) {
+        New-Item -ItemType Directory -Force $latest | Out-Null
+        Set-Content (Join-Path $latest 'debug.log') $Text
+        Set-Content (Join-Path $latest 'events.log') $Text
+    }
+    Set-SampleLatest 'first job'
+    $said = @(Receive-AppLogs $exchange $run '01-tabs' '')
+    $kept = Join-Path $run 'app-logs\01-tabs\debug.log'
+    Test-Case 'the saved logs move to a folder named for the job that ended' ((Test-Path $kept) -and (Get-Content $kept) -eq 'first job') "$said"
+    Test-Case 'events.log moves with debug.log' (Test-Path (Join-Path $run 'app-logs\01-tabs\events.log'))
+    Test-Case 'the saved logs are gone afterwards, so no other job can get them' (-not (Test-Path $latest))
+    Test-Case 'a move that worked prints nothing' ($said.Count -eq 0) "$said"
+    $said = @(Receive-AppLogs $exchange $run '02-settings' '')
+    Test-Case 'a job whose logs were never saved reads "no log collected"' ("$said" -like '*no log collected*02-settings*') "$said"
+    Test-Case 'and gets no folder' (-not (Test-Path (Join-Path $run 'app-logs\02-settings')))
+    Set-SampleLatest 'logs of a half-finished reset'
+    $said = @(Receive-AppLogs $exchange $run '03-edges' 'the reset after it timed out')
+    Test-Case 'a job whose logs were lost says why' ("$said" -like '*no log collected*03-edges*the reset after it timed out*') "$said"
+    Test-Case 'and leaves nothing for the next job to pick up' (-not (Test-Path $latest) -and -not (Test-Path (Join-Path $run 'app-logs\03-edges')))
+    Set-SampleLatest 'logs from before a restart'
+    Clear-LatestAppLogs $exchange
+    Test-Case 'a restart empties the saved logs' (-not (Test-Path $latest))
+    Test-Case 'emptying them twice is harmless' ((Get-Thrown { Clear-LatestAppLogs $exchange }) -eq '')
 }
 finally {
     if (Test-Path $temp) { Remove-Item $temp -Recurse -Force -ErrorAction SilentlyContinue }
