@@ -44,6 +44,22 @@ function Find-PaneFor([IntPtr]$Owner) {
     }
     return [IntPtr]::Zero
 }
+# Waits until the owner's pane exists and is on screen, for at most 40 s, and returns it, or zero. The
+# job used to look once, about 7 s after starting the app. On a busy PC the app needs longer, and every
+# sample then read hidden (2026-12-23: found in 7 runs with a start of 5.4 s or less, missed at 6.2 s
+# and 8.5 s). If the pane never comes, the checks fail as they did before.
+function Wait-PaneFor([IntPtr]$Owner) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $h = Find-PaneFor $Owner
+        if ($h -ne [IntPtr]::Zero -and [QpDrag]::IsWindowVisible($h)) { break }
+        Start-Sleep -Milliseconds 250
+    } while ($clock.Elapsed.TotalSeconds -lt 40)
+    Write-Host ("waited {0:N1} s more for the pane: {1}" -f $clock.Elapsed.TotalSeconds, $(if ($h -ne [IntPtr]::Zero) { 'found' } else { 'it never came' }))
+    # Let a pane that has just appeared settle beside its window before the first sample.
+    if ($clock.Elapsed.TotalSeconds -gt 0.5) { Start-Sleep -Milliseconds 1500 }
+    return $h
+}
 function Stop-PowerPane {
     if (Get-Process PowerPane -ErrorAction SilentlyContinue) {
         Start-Process 'C:\PowerPane\PowerPane.exe' -ArgumentList '--exit' -Wait
@@ -172,7 +188,7 @@ $qp = (Get-Process PowerPane | Select-Object -First 1).Id
 $cab = Get-ExplorerWindow
 $resetCab = { [QpDrag]::ShowWindow($cab, 9) | Out-Null; [QpDrag]::SetWindowPos($cab, [IntPtr]::Zero, $cabRect[0], $cabRect[1], $cabRect[2], $cabRect[3], 0x0004) | Out-Null; Start-Sleep -Milliseconds 1200 }
 & $resetCab
-$pane = Find-PaneFor $cab
+$pane = Wait-PaneFor $cab
 Test-Edges 'explorer' $cab $pane $resetCab
 
 # Save dialog with a beside pane (dialogMode=beside).
@@ -184,6 +200,7 @@ Start-Process 'C:\PowerPane\PowerPane.exe'; Start-Sleep -Seconds 6
 $qp = (Get-Process PowerPane | Select-Object -First 1).Id
 Open-SaveDialog
 $dlg = [QpIn]::FindVisibleByClass('#32770')
+[void](Wait-PaneFor $dlg)
 "dialog pane kind: $(Get-DialogPaneKind)"
 $resetDlg = { [QpDrag]::SetWindowPos($dlg, [IntPtr]::Zero, $dlgRect[0], $dlgRect[1], $dlgRect[2], $dlgRect[3], 0x0004) | Out-Null; Start-Sleep -Milliseconds 1500 }
 & $resetDlg

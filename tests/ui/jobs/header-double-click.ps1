@@ -31,7 +31,19 @@ function Set-Choice([string]$Id) {
     if ($Id) { $s | Add-Member -NotePropertyName 'headerDoubleClick' -NotePropertyValue $Id }
     [IO.File]::WriteAllText($settingsPath, ($s | ConvertTo-Json -Depth 12), (New-Object Text.UTF8Encoding $false))
 }
-function Restart-With([string]$Id) { Stop-Pane; Set-Choice $Id; Start-Pane }
+# Starts the app and waits until the pane shows its tabs, for at most 40 s. Start-Pane alone waits a
+# fixed 10 s. On a busy PC the pane took 14.5 s, so the next step did not find its tab (2026-12-23). If
+# the tabs never come, the next check fails as it did before.
+function Start-PaneReady {
+    Start-Pane
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $ready = [bool](Find-InPane 'Borealis' 40)
+    if (-not $ready -or $clock.Elapsed.TotalSeconds -gt 2) {
+        Note ("waited {0:N1} s more for the pane: {1}" -f $clock.Elapsed.TotalSeconds, $(if ($ready) { 'its tabs are there' } else { 'they never came' }))
+        Start-Sleep -Milliseconds 1500
+    }
+}
+function Restart-With([string]$Id) { Stop-Pane; Set-Choice $Id; Start-PaneReady }
 
 # The Projects group's shown pin: which tab is selected, or '' when the group is collapsed.
 function Projects-Pin { (@(Get-PaneTexts | Where-Object { $pins -contains $_.Name } | ForEach-Object { $_.Name }) -join ' | ') }
@@ -62,7 +74,7 @@ function Click-Tab([string]$Name) { [void](Click-Pane $Name); Start-Sleep -Milli
 Stop-Pane
 Build-World
 Set-Choice $null
-Start-Pane
+Start-PaneReady
 Save-ExplorerWindow 'headerdc-00-start'
 
 '== 1. default (Expand or collapse): a tab in an open group =='
