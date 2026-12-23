@@ -5,7 +5,8 @@
 # A suite list has one job per line: name | script | timeout in seconds | fail pattern | pass pattern |
 # known pattern. Columns are separated by a "|" with a space on each side, so a pattern may use "|"
 # without spaces for alternation. A "-" leaves a column empty. Lines starting with # are notes.
-# Script paths are relative to tests\ui.
+# Script paths are relative to tests\ui. A name in -Only that the list does not hold throws, because a
+# run that quietly left out a misspelled job would still end in SUITE: PASS.
 function Read-SuiteList([string]$Path, [string]$Root, [string[]]$Only) {
     $jobs = foreach ($line in Get-Content $Path) {
         if ($line -match '^\s*(#|$)') { continue }
@@ -17,7 +18,9 @@ function Read-SuiteList([string]$Path, [string]$Root, [string[]]$Only) {
     }
     # pwsh -File passes "-Only a,b" as the single string "a,b", so split it here.
     if ($Only) {
-        $Only = @($Only | ForEach-Object { $_.Split(',') } | ForEach-Object { $_.Trim() })
+        $Only = @($Only | ForEach-Object { $_.Split(',') } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+        $unknown = @($Only | Where-Object { @($jobs | ForEach-Object { $_.Name }) -notcontains $_ })
+        if ($unknown.Count) { throw "No job named $($unknown -join ', ') in $(Split-Path $Path -Leaf)." }
         $jobs = @($jobs | Where-Object { $Only -contains $_.Name })
     }
     if (-not $jobs) { throw 'No suite jobs selected.' }

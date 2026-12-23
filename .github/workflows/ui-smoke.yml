@@ -27,6 +27,10 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 8.0.x
+      # Seconds, and it needs no build: a broken list or verdict rule stops the run here.
+      - name: Check the suite's own rules
+        shell: pwsh
+        run: ./tests/ui/common/selftest.ps1
       - name: Build the app
         shell: pwsh
         run: ./scripts/build.ps1 -Configuration Release

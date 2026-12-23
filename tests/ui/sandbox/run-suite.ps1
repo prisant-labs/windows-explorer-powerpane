@@ -16,6 +16,9 @@ param([string]$Exe, [switch]$Dev, [string[]]$Only, [string]$Label, [switch]$Keep
 $ErrorActionPreference = 'Stop'
 $ui = Split-Path $PSScriptRoot -Parent
 $repo = Split-Path (Split-Path $ui -Parent) -Parent
+# The rules that read the lists and the logs are checked before a Sandbox opens for half an hour.
+& (Join-Path $ui 'common\selftest.ps1')
+if ($LASTEXITCODE -ne 0) { throw 'The suite''s own rules failed their self-test; see the list above.' }
 . (Join-Path $ui 'common\suite-list.ps1')
 if (-not $Suite) { $Suite = Join-Path $ui 'suite.txt' }
 if (-not $OutDir) { $OutDir = Join-Path $ui 'out\runs' }
