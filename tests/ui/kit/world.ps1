@@ -132,15 +132,35 @@ function Reset-DemoWorld {
     Get-Process notepad, charmap, mspaint -ErrorAction SilentlyContinue | Stop-Process -Force
 
     $shellApp = New-Object -ComObject Shell.Application
-    # Quit closes one tab, so a window with two tabs stays open with the other one. Once, three such windows
-    # outlived hung-window, and click-actions then read the folder of the wrong window (run 51246168351).
-    for ($round = 0; $round -lt 8 -and @($shellApp.Windows()).Count; $round++) {
-        foreach ($w in @($shellApp.Windows())) { try { $w.Quit() } catch { } }
-        Start-Sleep -Seconds 1
+    foreach ($w in @($shellApp.Windows())) { try { $w.Quit() } catch { } }
+    Start-Sleep -Seconds 2
+    # Quit can close one tab of a window that has two, and more calls then leave the window as it is. Three
+    # such windows once outlived hung-window, and click-actions read the folder of the wrong one (run
+    # 51246168351). Closing a window by its handle takes all its tabs.
+    if (-not ('WorldWin' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+public static class WorldWin {
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t);
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+    public static IntPtr[] Folders() {
+        var list = new List<IntPtr>();
+        for (var h = FindWindowEx(IntPtr.Zero, IntPtr.Zero, "CabinetWClass", null); h != IntPtr.Zero; h = FindWindowEx(IntPtr.Zero, h, "CabinetWClass", null)) list.Add(h);
+        return list.ToArray();
     }
-    Start-Sleep -Seconds 1
-    $left = @($shellApp.Windows()).Count
-    if ($left) { "reset: $left folder window(s) or tab(s) did not close" }
+    public static void Close(IntPtr h) { PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero); }
+}
+'@
+    }
+    $left = @([WorldWin]::Folders())
+    if ($left.Count) {
+        foreach ($h in $left) { [WorldWin]::Close($h) }
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        while (@([WorldWin]::Folders()).Count -and $clock.ElapsedMilliseconds -lt 8000) { Start-Sleep -Milliseconds 100 }
+        "reset: closed $($left.Count) folder window(s) by handle, $(@([WorldWin]::Folders()).Count) still open"
+    }
     # A pointer that the last job left on the pane's gear opened its tooltip when the new pane appeared under
     # it. The tooltip covered the gear, and profile-row's click on it was lost.
     Add-Type -AssemblyName System.Windows.Forms
