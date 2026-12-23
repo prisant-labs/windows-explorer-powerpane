@@ -425,8 +425,10 @@ try {
     $m = Invoke-SampleMerge 'merge-good' 'success'
     Test-Case 'two good parts pass' ($m.Code -eq 0 -and $m.Said -like '*SUITE: PASS (2 jobs)*') "exit $($m.Code): $($m.Said)"
     Test-Case 'the joined summary holds the rows of every part' ($m.Summary -like '*| tabs | PASS |*| settings | PASS |*') $m.Summary
-    Test-Case 'the joined summary holds the app-log table of every part' ($m.Summary -like '*## What the app logged*| 01-tabs |*| 02-settings |*') $m.Summary
-    Test-Case 'the workflow summary gets the same' ($m.Step -like '*| tabs | PASS |*| 02-settings |*') $m.Step
+    # The counts are part of the pattern: a log that was not found still gets a row, 'no log collected'.
+    $logRows = '| 01-tabs | 0 | n/a | 0 | 0 | 0 | 0 | 0 |*| 02-settings | 0 | n/a | 0 | 0 | 0 | 0 | 0 |'
+    Test-Case 'the joined summary holds the app-log table of every part' ($m.Summary -like "*## What the app logged*$logRows*") $m.Summary
+    Test-Case 'the workflow summary gets the same' ($m.Step -like "*| tabs | PASS |*| settings | PASS |*$logRows*") $m.Step
     $m = Invoke-SampleMerge 'merge-cancelled' 'cancelled'
     Test-Case 'a cancelled part gives exit code 1' ($m.Code -eq 1 -and $m.Said -like '*SUITE: FAIL*' -and $m.Summary -like '*cancelled*') "exit $($m.Code): $($m.Said)"
     Remove-Item (Join-Path $joined 'ui-smoke-2') -Recurse -Force
