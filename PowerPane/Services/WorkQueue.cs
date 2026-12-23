@@ -22,6 +22,10 @@ namespace PowerPane.Services
     /// with no time limit, and on the general lane everything else there waited for as long as Explorer
     /// took to answer. One desktop's log holds general-lane jobs of up to 48 seconds that fit this query
     /// (prisant-labs/windows-explorer-powerpane#374).
+    ///
+    /// Starting a program the user clicked has one too. It ran on the UI thread, where a file on a slow
+    /// share could hold the pane and Explorer, and on the general lane a click would wait behind a large
+    /// copy or its prompt (prisant-labs/windows-explorer-powerpane#379).
     /// </summary>
     internal static class WorkQueue
     {
@@ -38,9 +42,12 @@ namespace PowerPane.Services
         // tab's handle fails from an MTA thread.
         private static readonly WorkLane ExplorerQueries = new WorkLane("PowerPaneExplorerQuery");
 
+        // Program starts (#379). STA like every lane, which shell launches expect.
+        private static readonly WorkLane Launches = new WorkLane("PowerPaneLauncher");
+
         /// <summary>Queue work on the general worker. Never blocks the caller. <paramref name="job"/>
         /// names the work in the slow-job line, the stalled-job line, and the failure line (#375), here
-        /// and in the three methods below. Pass a fixed lower-case literal, never text that holds a path
+        /// and in the four methods below. Pass a fixed lower-case literal, never text that holds a path
         /// or anything a user typed. scripts/check-rules.ps1 fails on anything else.</summary>
         public static void Post(string job, Action work) { General.Post(job, work); }
 
@@ -58,8 +65,12 @@ namespace PowerPane.Services
         /// could wait for as long as Explorer takes (#374).</summary>
         public static void PostExplorerQuery(string job, Action work) { ExplorerQueries.Post(job, work); }
 
+        /// <summary>Queue the start of a program the user clicked: a file, a web address, or an app.
+        /// Only <see cref="Launcher"/> posts here, so a launch waits only for an earlier launch.</summary>
+        public static void PostLaunch(string job, Action work) { Launches.Post(job, work); }
+
         /// <summary>How many lanes <see cref="Snapshot"/> fills.</summary>
-        internal const int LaneCount = 5;
+        internal const int LaneCount = 6;
 
         /// <summary>Fills <paramref name="lanes"/> with each lane's waiting depth, job ages, and running
         /// job, by name, for the resource line and the stalled-job check (#361). The caller owns the
@@ -73,6 +84,7 @@ namespace PowerPane.Services
             lanes[2] = SettingsWrites.Counters("settings");
             lanes[3] = UiState.LaneCounters();
             lanes[4] = ExplorerQueries.Counters("query");
+            lanes[5] = Launches.Counters("launch");
         }
 
         /// <summary>Run on the WPF UI thread without waiting for it.</summary>

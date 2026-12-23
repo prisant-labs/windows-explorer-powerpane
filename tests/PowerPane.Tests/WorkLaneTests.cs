@@ -115,6 +115,35 @@ namespace PowerPane.Tests
             Assert.That(finished.Wait(Timeout), Is.True);
         }
 
+        // Program starts have a lane of their own too (#379), so a click on a file never waits behind a
+        // copy. This uses the app's real lanes, as the two above do.
+        [Test]
+        public void PostLaunch_GeneralBlocked_StillRuns()
+        {
+            var blocked = new ManualResetEventSlim();
+            var release = new ManualResetEventSlim();
+            var finished = new ManualResetEventSlim();
+            var launched = new ManualResetEventSlim();
+            // Other tests leave work on both lanes. Wait that out first, so only the job below holds one.
+            var generalIdle = new ManualResetEventSlim();
+            var launchIdle = new ManualResetEventSlim();
+            WorkQueue.Post("test-job", generalIdle.Set);
+            WorkQueue.PostLaunch("test-job", launchIdle.Set);
+            Assert.That(generalIdle.Wait(DrainTimeout), Is.True);
+            Assert.That(launchIdle.Wait(DrainTimeout), Is.True);
+            try
+            {
+                WorkQueue.Post("test-job", () => { blocked.Set(); release.Wait(Timeout - 1000); finished.Set(); });
+                Assert.That(blocked.Wait(Timeout), Is.True);
+                WorkQueue.PostLaunch("test-job", launched.Set);
+
+                Assert.That(launched.Wait(Timeout), Is.True);
+                Assert.That(finished.IsSet, Is.False, "it ran while the general lane was still busy");
+            }
+            finally { release.Set(); }
+            Assert.That(finished.Wait(Timeout), Is.True);
+        }
+
         [Test]
         public void PostExplorerQuery_RunsOnAnStaThread()
         {
@@ -299,7 +328,7 @@ namespace PowerPane.Tests
             var lanes = new LaneCounters[WorkQueue.LaneCount];
             WorkQueue.Snapshot(lanes);
             foreach (var c in lanes) names.Add(c.Name);
-            Assert.That(names, Is.EqualTo(new[] { "general", "nav", "settings", "uistate", "query" }));
+            Assert.That(names, Is.EqualTo(new[] { "general", "nav", "settings", "uistate", "query", "launch" }));
         }
     }
 }
