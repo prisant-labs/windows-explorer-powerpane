@@ -61,9 +61,7 @@ namespace PowerPane.UI
                         if (navigate != null) navigate(path);
                         break;
                     case ClickOutcome.OpenNewWindow:
-                        // Starting explorer.exe is process work, so it leaves the UI thread on the lane
-                        // for navigations the user clicked, as the quick switcher's new window does.
-                        WorkQueue.PostNavigation("open-window", () => ExplorerNavigator.OpenNewWindow(path));
+                        ExplorerNavigator.OpenNewWindowAsync(path);
                         break;
                     case ClickOutcome.OpenParent:
                     case ClickOutcome.OpenContainingFolder:

@@ -436,7 +436,7 @@ namespace PowerPane.UI
             else
             {
                 menu.Items.Add(MakeItem("Open", () => _navigate(path)));
-                menu.Items.Add(MakeItem("Open in new window", () => ExplorerNavigator.OpenNewWindow(path)));
+                menu.Items.Add(MakeItem("Open in new window", () => ExplorerNavigator.OpenNewWindowAsync(path)));
 
                 // Offered only in a pane hosted by a file dialog, because that is the only time there
                 // is an app for the folder to be the default of. Resolved when the menu opens rather

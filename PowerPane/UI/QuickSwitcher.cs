@@ -98,7 +98,7 @@ namespace PowerPane.UI
                     break;
                 default:
                     App.Recents?.RecordNavigation(path);
-                    WorkQueue.PostNavigation("open-window", () => ExplorerNavigator.OpenNewWindow(path));
+                    ExplorerNavigator.OpenNewWindowAsync(path);
                     break;
             }
         }

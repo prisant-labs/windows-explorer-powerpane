@@ -1519,7 +1519,7 @@ namespace PowerPane.UI
             else
             {
                 menu.Items.Add(Item("Open", () => { if (pin.Exists) _navigate(pin.TargetPath); }));
-                menu.Items.Add(Item("Open in new window", () => ExplorerNavigator.OpenNewWindow(pin.TargetPath)));
+                menu.Items.Add(Item("Open in new window", () => ExplorerNavigator.OpenNewWindowAsync(pin.TargetPath)));
                 var quickActions = BuildQuickActionsSubmenu(pin.TargetPath);
                 if (quickActions != null) menu.Items.Add(quickActions);
                 var shortcut = BuildPinShortcutSubmenu(pin);

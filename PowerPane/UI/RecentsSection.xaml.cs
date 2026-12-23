@@ -127,7 +127,7 @@ namespace PowerPane.UI
             else
             {
                 menu.Items.Add(Item("Open", () => _navigate(rec.TargetPath)));
-                menu.Items.Add(Item("Open in new window", () => ExplorerNavigator.OpenNewWindow(rec.TargetPath)));
+                menu.Items.Add(Item("Open in new window", () => ExplorerNavigator.OpenNewWindowAsync(rec.TargetPath)));
             }
 
             // Files pin as file shortcuts now, so a recent file pins itself, not just its folder.
