@@ -16,6 +16,7 @@
 - A double-click on the arrow of a group with several tabs toggles the group once. Before, it closed the group and opened it again ([#368](https://github.com/prisant-labs/windows-explorer-powerpane/issues/368)).
 - Renaming a collapsed group with one tab keeps it collapsed. Before, the group opened again after the rename ([#368](https://github.com/prisant-labs/windows-explorer-powerpane/issues/368)).
 - A quick double press on the "+" button in a group's name no longer starts a rename of the group ([#368](https://github.com/prisant-labs/windows-explorer-powerpane/issues/368)).
+- A late answer about a folder that a window has since left no longer moves that folder to the top of Recent ([#374](https://github.com/prisant-labs/windows-explorer-powerpane/issues/374)).
 
 ## [4.8.0] - 2026-12-19
 
