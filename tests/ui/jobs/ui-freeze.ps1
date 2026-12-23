@@ -53,6 +53,17 @@ public static class UiFreeze {
         finally { if (status == 0) NtResumeProcess(h); CloseHandle(h); }
         return status == 0 ? "ok" : "NtSuspendProcess returned " + status;
     }
+    // A clock of this process, which PowerPane cannot hold up: the longest time between two 20 ms sleeps.
+    static volatile bool _beating; static long _gap; static Thread _beat;
+    public static void StartClock() {
+        _gap = 0; _beating = true;
+        _beat = new Thread(() => {
+            var w = System.Diagnostics.Stopwatch.StartNew(); long last = 0;
+            while (_beating) { Thread.Sleep(20); long now = w.ElapsedMilliseconds; _gap = Math.Max(_gap, now - last); last = now; }
+        });
+        _beat.IsBackground = true; _beat.Start();
+    }
+    public static long StopClock() { _beating = false; _beat.Join(); return _gap; }
     // Stops the thread first, so that a ping is out and has no answer when the whole process stops.
     public static string StopThreadThenProcess(uint thread, uint process, int leadMs, int ms) {
         IntPtr h = OpenThread(0x0002, false, thread);
@@ -76,20 +87,39 @@ function Get-Said($Lines) {
     if ($said.Count) { $said -join ' / ' } else { 'no freeze line' }
 }
 
+# The watch voids a ping when a tick comes 750 ms or more after the last one. Ticks are 250 ms apart, so a pause
+# of about 500 ms can do that. 450 leaves room for a tick that was a little late already.
+$pauseMs = 450
+$script:repeats = 0   # stops tried again, each of which left a voided ping
+
 # One pixel of real mouse movement. It counts as input, which SetCursorPos does not, and the watch sends
 # no ping after 10 s without input.
 function Send-Input { [QpIn]::mouse_event(0x0001, 1, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 50 }
 
 # Stops the UI thread for 1.2 s and checks that this gave exactly one freeze line. A ping can go out up to
 # 250 ms after the stop, so the line can say about 950 ms.
+# When the whole PC stands still during the stop, the watch's own timer is late, and it must void the ping
+# instead of logging it. A Sandbox on a busy PC does that: one session of 40 stops had five pauses of 1.39 s or
+# more and missed five freezes, and 280 stops beside a steady clock missed none. So a stop without its line is
+# tried again, but only when this process's own clock paused too. A miss with a steady clock fails at once.
+# A shorter pause can delay the ping instead, and the line then says less, by as much as the pause at most.
 function Test-Stop([string]$What) {
-    Send-Input
-    $from = (Read-Log).Count; $fromEvents = (Read-Log 'events.log').Count
-    $stopped = [UiFreeze]::StopThread($uiThread, 1200)
-    Start-Sleep -Milliseconds 1000
-    $lines = @(Get-FreezeLines $from)
+    for ($try = 1; ; $try++) {
+        Send-Input
+        $from = (Read-Log).Count; $fromEvents = (Read-Log 'events.log').Count
+        [UiFreeze]::StartClock()
+        $stopped = [UiFreeze]::StopThread($uiThread, 1200)
+        Start-Sleep -Milliseconds 1000
+        $gap = [UiFreeze]::StopClock()
+        $lines = @(Get-FreezeLines $from)
+        if ($lines.Count -or $gap -lt $pauseMs -or $try -ge 4) { break }
+        Note "${What}: the PC itself stood still for $gap ms, so this stop says nothing. Try $($try + 1)"
+        $script:repeats++
+        Start-Sleep -Seconds 2
+    }
+    $least = 900; if ($gap -ge 100) { $least = [Math]::Max(500, 900 - $gap) }
     $ms = -1; if ($lines.Count -eq 1 -and $lines[0] -match 'did not answer for (\d+) ms, step \S+$') { $ms = [int]$Matches[1] }
-    Check "$What gives one freeze line" ($stopped -eq 'ok' -and $ms -ge 900 -and $ms -le 1900) "stop: $stopped; $(Get-Said $lines)"
+    Check "$What gives one freeze line" ($stopped -eq 'ok' -and $ms -ge $least -and $ms -le 1900) "stop: $stopped; $(Get-Said $lines); at least $least ms expected; longest pause of the PC: $gap ms, try $try"
     Check "  the same line is in events.log" (@(Get-FreezeLines $fromEvents 'events.log').Count -eq 1) (Get-Said (Get-FreezeLines $fromEvents 'events.log'))
 }
 
@@ -220,7 +250,8 @@ if ($ready) {
             Check 'the exit line counts every freeze, and all are in the log' ($freezes -eq $ended -and $notWritten -eq 0) "$(Get-Said $exit); $ended end lines"
             # The cases above need about 20 s with input, at up to four pings a second.
             Check 'pings were sent all along' ($pings -ge 40) "$pings pings"
-            Check 'the stop of the whole process voided a ping' ($voided -ge 1) "$voided voided"
+            # Each stop that was tried again left a voided ping of its own.
+            Check 'the stop of the whole process voided a ping' ($voided -ge 1 + $script:repeats) "$voided voided, $script:repeats stops tried again"
         } else { Check 'the app wrote one exit line' $false "$($exit.Count) lines: $(Get-Said $exit)" }
         Start-Pane
     }
