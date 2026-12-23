@@ -263,13 +263,20 @@ try {
     if ($ready) {
         '== 2. the main Explorer process restarts =='
         $restart = $true
-        $ready = Restart-Taskbar
+        # Explorer sometimes puts the window back in its new list, and then there is nothing to test. Two of the
+        # first three runs on a GitHub-hosted runner did that. Why is not known, so it restarts again.
+        for ($try = 1; $try -le 4; $try++) {
+            $ready = Restart-Taskbar
+            if (-not $ready) { break }
+            $list = Read-List
+            $open = [OrphanWin]::Shown($window)
+            $listed = $list.Handles.Contains($window.ToInt64())
+            if (-not $open -or -not $listed) { break }
+            Note "restart ${try}: Explorer lists the window again, $($list.Said)"
+        }
         Check 'setup: a new taskbar came within 60 s' $ready
     }
     if ($ready) {
-        $list = Read-List
-        $open = [OrphanWin]::Shown($window)
-        $listed = $list.Handles.Contains($window.ToInt64())
         $ready = $open -and $list.Complete -and -not $listed
         $said = "window $id open: $open, listed: $listed, $($list.Said)"; if (-not $ready) { $said = "setup not reproduced: $said" }
         Check 'setup: the window is still open and Explorer no longer lists it' $ready $said
