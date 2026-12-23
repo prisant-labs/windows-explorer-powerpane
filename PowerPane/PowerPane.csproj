@@ -122,6 +122,7 @@
     <Compile Include="Services\QuickSwitcherSearch.cs" />
     <Compile Include="Themes\Fluent\Controls\AnimationFactorToValueConverter.cs" />
     <Compile Include="Services\ShellLink.cs" />
+    <Compile Include="Services\Launcher.cs" />
     <Compile Include="Services\SshfsService.cs" />
     <Compile Include="Services\FileDropOps.cs" />
     <Compile Include="Services\UiState.cs" />

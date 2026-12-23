@@ -1826,12 +1826,7 @@ namespace PowerPane.UI
 
         private static void OpenPinFile(PinnedFolder pin)
         {
-            try
-            {
-                System.Diagnostics.Process.Start(
-                    new System.Diagnostics.ProcessStartInfo(pin.TargetPath) { UseShellExecute = true });
-            }
-            catch (Exception ex) { Log.Error("open pinned file", ex); }
+            Launcher.Open(pin.TargetPath);
         }
 
         private static void SafeClipboard(string text)

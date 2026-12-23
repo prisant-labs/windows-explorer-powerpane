@@ -88,8 +88,7 @@ namespace PowerPane.UI
         /// <summary>Opens a file in its default program, as a file row's left click always has.</summary>
         public static void OpenFile(string path)
         {
-            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true }); }
-            catch (Exception ex) { Log.Error("open '" + path + "'", ex); }
+            Launcher.Open(path);
         }
 
         private static void RunQuickAction(AppSettings settings, string action, string folder)

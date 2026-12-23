@@ -402,11 +402,7 @@ namespace PowerPane.UI
                 {
                     // The file's program takes the foreground, so focus is not handed back.
                     CloseQuietly();
-                    WorkQueue.Post("open-file", () =>
-                    {
-                        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true }); }
-                        catch (Exception ex) { Log.Error("quick switcher open file", ex); }
-                    });
+                    Launcher.Open(path);
                     return;
                 }
 

@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Windows;
@@ -105,7 +104,7 @@ namespace PowerPane.UI
         {
             try
             {
-                if (rec.IsFile) Process.Start(new ProcessStartInfo(rec.TargetPath) { UseShellExecute = true });
+                if (rec.IsFile) Launcher.Open(rec.TargetPath);
                 else _navigate(rec.TargetPath);
             }
             catch (Exception ex) { Log.Error("open recent", ex); }

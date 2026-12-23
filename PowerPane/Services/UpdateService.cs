@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Reflection;
@@ -93,16 +92,12 @@ namespace PowerPane.Services
             });
         }
 
-        /// <summary>Opens the latest release's page in the default browser, off the UI thread because
-        /// starting a process goes through the shell. The update notice goes here rather than to the
+        /// <summary>Opens the latest release's page in the default browser, through
+        /// <see cref="Launcher"/>, off the UI thread because starting a process goes through the shell. The update notice goes here rather than to the
         /// installer, so the user reads what changed and starts the download themselves (#176).</summary>
         public static void OpenReleasePage()
         {
-            WorkQueue.Post("open-link", () =>
-            {
-                try { Process.Start(new ProcessStartInfo(ReleasesPage) { UseShellExecute = true }); }
-                catch (Exception ex) { Log.Error("open the release page", ex); }
-            });
+            Launcher.Open(ReleasesPage);
         }
 
         private static UpdateCheckResult Check()

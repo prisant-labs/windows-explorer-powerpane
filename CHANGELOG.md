@@ -18,6 +18,8 @@
 - A quick double press on the "+" button in a group's name no longer starts a rename of the group ([#368](https://github.com/prisant-labs/windows-explorer-powerpane/issues/368)).
 - Icons, group edits, drops and quick actions no longer queue behind PowerPane's background question of which folder Explorer shows. A slow Explorer could take many seconds to answer it, and everything behind it waited too ([#374](https://github.com/prisant-labs/windows-explorer-powerpane/issues/374)).
 - A late answer about a folder that a window has since left no longer moves that folder to the top of Recent ([#374](https://github.com/prisant-labs/windows-explorer-powerpane/issues/374)).
+- Opening a file or an app from the pane, and the download links on the SSH settings page, now starts the program off PowerPane's UI thread, on a background lane of its own. A pane inside Explorer shares Explorer's input through that thread ([#379](https://github.com/prisant-labs/windows-explorer-powerpane/issues/379)).
+- A file opened from the quick switcher, the links on the About page and the release page from the update notice no longer wait behind a copy or a group edit that is still running ([#379](https://github.com/prisant-labs/windows-explorer-powerpane/issues/379)).
 
 ## [4.8.0] - 2026-12-19
 

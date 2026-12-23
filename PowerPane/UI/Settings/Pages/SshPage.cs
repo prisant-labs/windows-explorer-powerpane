@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -16,9 +15,9 @@ namespace PowerPane.UI.Settings.Pages
     // 068301b. SshfsService.IsInstalled() was that page's one disk check on the UI thread
     // (SettingsPanel.xaml.cs line 671): StartInstallCheck below moves it onto WorkQueue and shows
     // the setup cards once it answers. Add connection's drive-letter probe also runs on WorkQueue,
-    // since adding a connection is saving a setting. Everything else here --
-    // SshfsService.Mount/Unmount, Process.Start for a download link, Clipboard.SetText for the
-    // winget commands -- keeps the same direct call the old handler made; moving the rest as well
+    // since adding a connection is saving a setting. A download link opens through Launcher (#379).
+    // Everything else here -- SshfsService.Mount/Unmount and Clipboard.SetText for the winget
+    // commands -- keeps the same direct call the old handler made; moving the rest as well
     // was judged out of scope for this page, and is tracked in #97 (whether Settings needs its own
     // UI thread).
 
@@ -187,8 +186,7 @@ namespace PowerPane.UI.Settings.Pages
 
         private static void OpenUrl(string url)
         {
-            try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
-            catch (Exception ex) { Log.Error("SshPage: open " + url, ex); }
+            Launcher.Open(url);
         }
 
         // ---- connection cards -------------------------------------------------

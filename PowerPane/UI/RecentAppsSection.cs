@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -181,23 +180,7 @@ namespace PowerPane.UI
 
         private static void Launch(string exePath, string arguments)
         {
-            try
-            {
-                if (string.IsNullOrEmpty(exePath)) { Log.Info("a recent app row carried no path."); return; }
-                if (!File.Exists(exePath))
-                {
-                    Log.Info("\"" + exePath + "\" is no longer on disk, so the row did not open it.");
-                    return;
-                }
-                Log.Info("opening " + exePath + " " + (arguments ?? "") + "from the recent apps list.");
-                Process.Start(new ProcessStartInfo(exePath)
-                {
-                    Arguments = arguments ?? "",
-                    UseShellExecute = true,
-                    WorkingDirectory = Path.GetDirectoryName(exePath) ?? ""
-                });
-            }
-            catch (Exception ex) { Log.Error("open '" + exePath + "'", ex); }
+            Launcher.StartProgram(exePath, arguments);
         }
 
         private static MenuItem Item(string header, Action action)
