@@ -1,0 +1,58 @@
+name: ui-probe
+# Runs chosen UI jobs on a GitHub-hosted runner, one, three or five times each, by hand. It shows whether
+# a new job passes there before the job joins tests/ui/ci.txt. A job outside ci.txt runs without its
+# known pattern from suite.txt, so a failure that is accepted in the Sandbox fails here.
+#
+# It is its own workflow, not a manual trigger on ui-smoke, because a green ui-smoke made of one chosen
+# job would read as a full pass. GitHub may list its result among the checks of a pull request on the same
+# commit. Run a job that may fail, such as a control, on a branch without an open pull request.
+on:
+  workflow_dispatch:
+    inputs:
+      jobs:
+        description: Job names from tests/ui/ci.txt or suite.txt, separated by commas
+        required: true
+        type: string
+      repeat:
+        description: How many times to run each job
+        required: true
+        type: choice
+        options: ['1', '3', '5']
+        default: '3'
+permissions:
+  contents: read
+# A group of its own for each run, so a probe never cancels anything and nothing cancels it.
+concurrency:
+  group: ui-probe-${{ github.run_id }}
+jobs:
+  ui-probe:
+    # The runner image ci.txt is calibrated for. ui-smoke.yml pins the same one.
+    runs-on: windows-2025
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 8.0.x
+      - name: Check the suite's own rules
+        shell: pwsh
+        run: ./tests/ui/common/selftest.ps1
+      - name: Build the app
+        shell: pwsh
+        run: ./scripts/build.ps1 -Configuration Release
+      # The inputs arrive through env, not ${{ }} inside the script, so a job name can never become code.
+      - name: Run the chosen jobs
+        shell: pwsh
+        env:
+          PROBE_JOBS: ${{ inputs.jobs }}
+          PROBE_REPEAT: ${{ inputs.repeat }}
+        run: ./tests/ui/ci/run-on-runner.ps1 -Exe "$env:GITHUB_WORKSPACE\PowerPane\bin\x64\Release\PowerPane.exe" -OutDir "$env:RUNNER_TEMP\ui-probe" -Probe -Only "$env:PROBE_JOBS" -Repeat $env:PROBE_REPEAT
+      # The screenshots show only the runner's demo folders and the app, never a developer's desktop.
+      - name: Keep the logs and screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ui-probe
+          path: ${{ runner.temp }}/ui-probe/
+          if-no-files-found: warn
+          retention-days: 14

@@ -58,6 +58,28 @@ try {
         Test-Case "$list can be read" ($thrown -eq '') $thrown
     }
 
+    # A probe on the runner: chosen jobs, repeated, that need not be in ci.txt yet.
+    $probe = @(Read-ProbeList $sampleCi $sampleSuite $temp @('edges,settings'))
+    Test-Case 'a probe runs the jobs it was given, in that order' (($probe.Name -join ',') -eq 'edges,settings') ($probe.Name -join ',')
+    Test-Case 'a probed job outside ci.txt has no known pattern' ($probe[0].KnownPattern -eq '' -and $probe[0].Timeout -eq 400) $probe[0].KnownPattern
+    Test-Case 'so a failure the Sandbox accepts fails the probe' ((Get-Verdict "FAIL  left edge: one sample`r`nRESULT: FAIL 1" $probe[0]).Verdict -eq 'FAIL')
+    Test-Case 'a probed job in ci.txt keeps the line it has there' ($probe[1].KnownPattern -like 'slow*') $probe[1].KnownPattern
+    $probe = @(Read-ProbeList $sampleCi $sampleSuite $temp @('tabs'))
+    Test-Case 'ci.txt is read before suite.txt' ($probe.Count -eq 1 -and $probe[0].FailPattern -eq '') $probe[0].FailPattern
+    $thrown = Get-Thrown { Read-ProbeList $sampleCi $sampleSuite $temp @('tabs,typo') }
+    Test-Case 'a probe stops at an unknown job name and names it' ($thrown -like '*typo*') "threw '$thrown'"
+    foreach ($none in @($null, @(''), @(' , '))) {
+        Test-Case 'a probe without a job name stops, instead of running every job' ((Get-Thrown { Read-ProbeList $sampleCi $sampleSuite $temp $none }) -ne '')
+    }
+    $probe = @(Expand-SuiteRepeat (Read-ProbeList $sampleCi $sampleSuite $temp @('tabs,style')) 3)
+    Test-Case 'each repeat is a row of its own' (($probe.Name -join ',') -eq 'tabs #1,tabs #2,tabs #3,style #1,style #2,style #3') ($probe.Name -join ',')
+    Test-Case 'a repeat runs the same script' (@($probe | Where-Object { $_.File -like '*tabs.ps1' }).Count -eq 3)
+    Test-Case 'one repeat keeps the plain name' ((@(Expand-SuiteRepeat $all 1).Name -join ',') -eq 'tabs,settings')
+    Test-Case 'a file name holds no "#" and no space' ((Get-JobTag 2 'tabs #2') -eq '02-tabs-2') (Get-JobTag 2 'tabs #2')
+    Test-Case 'a plain job keeps its file name' ((Get-JobTag 7 'settings') -eq '07-settings') (Get-JobTag 7 'settings')
+    $rows = @([pscustomobject]@{ Verdict = 'PASS' }, [pscustomobject]@{ Verdict = 'FAIL' }, [pscustomobject]@{ Verdict = 'PASS' })
+    Test-Case 'one failed repeat fails the run' ((Get-SuiteOverall $rows) -eq 'FAIL (1 of 3 jobs)') (Get-SuiteOverall $rows)
+
     # The verdict rules.
     $plain = [pscustomobject]@{ FailPattern = ''; PassPattern = ''; KnownPattern = '' }
     $known = [pscustomobject]@{ FailPattern = ''; PassPattern = ''; KnownPattern = 'one sample' }

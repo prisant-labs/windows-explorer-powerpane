@@ -107,7 +107,7 @@ $tag = ''
 foreach ($job in $jobs) {
     $n++
     $ended = $tag
-    $tag = '{0:00}-{1}' -f $n, $job.Name
+    $tag = Get-JobTag $n $job.Name
     if (-not $fresh) {
         $resetLog = Invoke-SandboxJob "$tag-reset" $resetFile 150
         if ($null -eq $resetLog) {

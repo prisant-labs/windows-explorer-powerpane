@@ -2,6 +2,11 @@
 # and writes the run summary. Both runners must read a job the same way, so the rules live here once.
 # Runs on the host or the runner, never inside a job. Works in PowerShell 7 and Windows PowerShell 5.1.
 
+# pwsh -File passes "-Only a,b" as the single string "a,b", so it is split here.
+function Split-JobNames([string[]]$Only) {
+    $Only | ForEach-Object { "$_".Split(',') } | ForEach-Object { $_.Trim() } | Where-Object { $_ }
+}
+
 # A suite list has one job per line: name | script | timeout in seconds | fail pattern | pass pattern |
 # known pattern. Columns are separated by a "|" with a space on each side, so a pattern may use "|"
 # without spaces for alternation. A "-" leaves a column empty. Lines starting with # are notes.
@@ -16,9 +21,8 @@ function Read-SuiteList([string]$Path, [string]$Root, [string[]]$Only) {
             FailPattern = $(if ($f.Count -gt 3) { $f[3] } else { '' }); PassPattern = $(if ($f.Count -gt 4) { $f[4] } else { '' })
             KnownPattern = $(if ($f.Count -gt 5) { $f[5] } else { '' }) }
     }
-    # pwsh -File passes "-Only a,b" as the single string "a,b", so split it here.
     if ($Only) {
-        $Only = @($Only | ForEach-Object { $_.Split(',') } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+        $Only = @(Split-JobNames $Only)
         $unknown = @($Only | Where-Object { @($jobs | ForEach-Object { $_.Name }) -notcontains $_ })
         if ($unknown.Count) { throw "No job named $($unknown -join ', ') in $(Split-Path $Path -Leaf)." }
         $jobs = @($jobs | Where-Object { $Only -contains $_.Name })
@@ -27,6 +31,39 @@ function Read-SuiteList([string]$Path, [string]$Root, [string[]]$Only) {
     foreach ($j in $jobs) { if (-not (Test-Path $j.File)) { throw "Suite job $($j.Name): $($j.File) is missing." } }
     return @($jobs)
 }
+
+# The jobs of a probe, which tries jobs on the runner before they join ci.txt. A job comes from ci.txt when
+# it is there. Otherwise it comes from suite.txt without its known pattern, because a failure that is
+# accepted in the Sandbox must not pass on the runner. The names are required: a probe that ran the whole
+# list by accident would hold a runner for hours.
+function Read-ProbeList([string]$CiList, [string]$SuiteList, [string]$Root, [string[]]$Only) {
+    $names = @(Split-JobNames $Only | Select-Object -Unique)
+    if (-not $names.Count) { throw 'A probe needs the names of its jobs. Pass them with -Only.' }
+    $ci = Read-SuiteList $CiList $Root $null
+    $suite = Read-SuiteList $SuiteList $Root $null
+    $unknown = @($names | Where-Object { $ci.Name -notcontains $_ -and $suite.Name -notcontains $_ })
+    if ($unknown.Count) { throw "No job named $($unknown -join ', ') in $(Split-Path $CiList -Leaf) or $(Split-Path $SuiteList -Leaf)." }
+    foreach ($name in $names) {
+        $job = $ci | Where-Object { $_.Name -eq $name } | Select-Object -First 1
+        if (-not $job) {
+            $job = $suite | Where-Object { $_.Name -eq $name } | Select-Object -First 1
+            $job.KnownPattern = ''
+        }
+        $job
+    }
+}
+
+# Lists each job as many times as it should run, as "tabs #1", "tabs #2". Each repeat is a row of its own,
+# so one failed repeat fails the run.
+function Expand-SuiteRepeat($Jobs, [int]$Repeat) {
+    foreach ($job in $Jobs) {
+        if ($Repeat -le 1) { $job; continue }
+        for ($i = 1; $i -le $Repeat; $i++) { $copy = $job.PSObject.Copy(); $copy.Name = "$($job.Name) #$i"; $copy }
+    }
+}
+
+# The start of every file name a job leaves in the run folder, such as 07-settings or 02-tabs-2.
+function Get-JobTag([int]$Number, [string]$Name) { '{0:00}-{1}' -f $Number, ($Name -replace ' #', '-') }
 
 # Reads a job's verdict from its log. A RESULT line decides; otherwise FAIL and PASS lines, plus the
 # suite list's own patterns for jobs that predate those lines. A FAIL line that matches the job's known
