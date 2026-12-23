@@ -960,6 +960,81 @@ namespace PowerPane.Tests
 
         private static PinnedTab MainTab(TwoProfiles f) { f.Store.ScanOnce(); return f.Store.Groups[0].Tabs[0]; }
 
+        // ---- Edit path as a group edit (#379) ---------------------------------
+
+        [Test]
+        public void SetPinTarget_ChangesOnlyTheTarget()
+        {
+            using (var f = new TwoProfiles())
+            {
+                Touch(MainDir(f), "001_Zephyr.lnk");
+                Touch(MainDir(f), "002!_Apollo.lnk");
+                Touch(MainDir(f), "003_Borealis.lnk");
+                var pin = MainTab(f).Items.Single(p => p.DisplayName == "Apollo");
+                var before = FileNames(MainDir(f));
+                // A missing folder inside the test's own directory: the target is taken as typed.
+                var missing = Path.Combine(f.Temp.Path, "Not there");
+
+                Assert.That(f.Store.SetPinTarget(pin, missing), Is.True);
+
+                Assert.That(FileNames(MainDir(f)), Is.EqualTo(before));
+                Assert.That(ShellLink.ResolveTarget(pin.LinkPath), Is.EqualTo(missing));
+                var tab = f.Store.Groups[0].Tabs[0];
+                Assert.That(Names(tab), Is.EqualTo(new[] { "Apollo", "Zephyr", "Borealis" }));
+                Assert.That(tab.Items[0].PinnedToTop, Is.True);
+                Assert.That(tab.Items[0].TargetPath, Is.EqualTo(missing), "the store has published the new target");
+                Assert.That(f.Notes, Is.Empty);
+            }
+        }
+
+        [TestCase(null)]
+        [TestCase("  ")]
+        public void SetPinTarget_BlankTarget_IsRefused(string target)
+        {
+            using (var f = new TwoProfiles())
+            {
+                Touch(MainDir(f), "001_Apollo.lnk");
+                var pin = MainTab(f).Items[0];
+                var old = ShellLink.ResolveTarget(pin.LinkPath);
+
+                Assert.That(f.Store.SetPinTarget(pin, target), Is.False);
+                Assert.That(ShellLink.ResolveTarget(pin.LinkPath), Is.EqualTo(old));
+            }
+        }
+
+        [Test]
+        public void SetPinTarget_LinkGoneOrStale_CreatesNothing()
+        {
+            using (var f = new TwoProfiles())
+            {
+                Touch(MainDir(f), "001_Apollo.lnk");
+                var pin = MainTab(f).Items[0];
+                // A rename that ran first changed the file name. Writing the old one would add a second pin.
+                f.Store.RenamePin(pin, "Borealis");
+                var before = f.Tree();
+
+                Assert.That(f.Store.SetPinTarget(pin, f.Temp.Path), Is.False);
+
+                Assert.That(f.Tree(), Is.EqualTo(before));
+                Assert.That(f.Notes, Is.EqualTo(new[]
+                {
+                    "edit path: the pin was renamed, moved or removed before the edit ran, so its target was not changed"
+                }));
+
+                // After a profile switch the shortcut is still there, and is left as it was.
+                var renamed = MainTab(f).Items[0];
+                var old = ShellLink.ResolveTarget(renamed.LinkPath);
+                f.Notes.Clear();
+                f.SwitchToB();
+
+                Assert.That(f.Store.SetPinTarget(renamed, f.Temp.Path), Is.False);
+
+                Assert.That(f.Tree(), Is.EqualTo(before));
+                Assert.That(ShellLink.ResolveTarget(renamed.LinkPath), Is.EqualTo(old));
+                Assert.That(f.Notes.Count, Is.EqualTo(1));
+            }
+        }
+
         [Test]
         public void Scan_WithoutAMarker_ShowsTheStoredOrder()
         {

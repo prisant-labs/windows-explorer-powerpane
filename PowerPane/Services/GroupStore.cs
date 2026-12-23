@@ -131,7 +131,7 @@ namespace PowerPane.Services
         }
 
         // Called on the UI thread when the groups folder setting changes, usually a profile switch, and
-        // after edits made outside the store, such as a pin's new path.
+        // by the tray's Reload groups.
         public void Reload()
         {
             if (DropIfRootChanged()) RaiseChanged();
@@ -458,8 +458,8 @@ namespace PowerPane.Services
         private bool Stale(params string[] paths) { return Refuse(paths, BelongsTo); }
         private bool StaleGroup(params string[] groupPaths) { return Refuse(groupPaths, IsGroupIn); }
 
-        /// <summary>For an edit made outside the store, such as a pin's new path: true when path is in
-        /// the current groups folder. Notes a refusal in the log, like the store's own edits.</summary>
+        /// <summary>For a UI handler that asks before it goes on, such as after a prompt: true when path
+        /// is in the current groups folder. Notes a refusal in the log, like the store's own edits.</summary>
         internal bool IsCurrent(string path) { return path != null && !Stale(path); }
 
         private bool Refuse(string[] paths, Func<string, string, bool> owned)
@@ -1259,6 +1259,31 @@ namespace PowerPane.Services
                 if (!string.Equals(dest, folder.LinkPath, StringComparison.OrdinalIgnoreCase))
                     File.Move(folder.LinkPath, dest);
             });
+        }
+
+        /// <summary>Points a pin at another target and keeps its file name, so its name, place and
+        /// pinned-to-top flag stay. The target is taken as typed. True when the shortcut was written.
+        /// Call it on the store that <see cref="PostEdit"/> passes in, because the write and the rescan
+        /// can both wait on a slow disk (#379).</summary>
+        public bool SetPinTarget(PinnedFolder folder, string target)
+        {
+            if (folder == null || string.IsNullOrWhiteSpace(target) || Stale(folder.LinkPath)) return false;
+            // A rename or a reorder that ran before this edit changed the shortcut's file name, and
+            // writing the old name would make a second pin. Losing the edit is safer.
+            if (!File.Exists(folder.LinkPath))
+            {
+                _info("edit path: the pin was renamed, moved or removed before the edit ran, so its target was not changed");
+                return false;
+            }
+            try { ShellLink.Create(folder.LinkPath, target); }
+            catch (Exception ex)
+            {
+                Log.Error("edit the path of '" + folder.DisplayName + "'", ex);
+                return false;
+            }
+            // No Reload: that would also rebuild the file watcher for nothing.
+            ScanOnce(); RaiseChanged();
+            return true;
         }
 
         /// <summary>Pin a pin to the top of its tab, or unpin it (#301). Only the flag in the file name

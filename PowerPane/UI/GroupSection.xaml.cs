@@ -1408,12 +1408,38 @@ namespace PowerPane.UI
                 // would then belong to the profile just left (#68).
                 if (App.Groups == null || !App.Groups.IsCurrent(pin.LinkPath)) return;
 
-                ShellLink.Create(pin.LinkPath, typed);
-                Log.Info("pin \"" + pin.DisplayName + "\" now points at " + typed + ".");
-                MovePinShortcut(pin.TargetPath, typed);
-                if (App.Groups != null) App.Groups.Reload();
+                var settings = App.Settings;
+                var profile = settings == null ? null : settings.Current.ActiveProfile;
+                // Asked before the edit is posted: the count includes this pin, so it is right only
+                // before the rescan.
+                PostPinTarget(pin, typed, profile, ShortcutFollows(pin.TargetPath));
             }
             catch (Exception ex) { Log.Error("edit the path of '" + (pin == null ? "" : pin.DisplayName) + "'", ex); }
+        }
+
+        // The write and its rescan go to the worker (#379), because the target may be on a share that
+        // does not answer. Static, so the posted work holds no section or control (#69).
+        private static void PostPinTarget(PinnedFolder pin, string target, Profile profile, bool shortcutFollows)
+        {
+            var name = pin.DisplayName;
+            var oldTarget = pin.TargetPath;
+            App.Groups.PostEdit(store =>
+            {
+                if (store.SetPinTarget(pin, target))
+                    WorkQueue.PostUI(() => PinTargetWritten(name, profile, oldTarget, target, shortcutFollows));
+            });
+        }
+
+        // Back on the UI thread, after a write that worked.
+        private static void PinTargetWritten(string name, Profile profile, string oldTarget, string newTarget,
+            bool shortcutFollows)
+        {
+            try
+            {
+                Log.Info("pin \"" + name + "\" now points at " + newTarget + ".");
+                if (shortcutFollows) ApplyMovedShortcut(profile, oldTarget, newTarget);
+            }
+            catch (Exception ex) { Log.Error("edit the path of '" + name + "'", ex); }
         }
 
         /// <summary>"Assign shortcut" for a folder pin (#299): None and the numbers 1 to 9, with the
@@ -1488,14 +1514,22 @@ namespace PowerPane.UI
 
         // A pin shortcut belongs to a folder, so when Edit path points a pin at another folder the
         // key follows it (#299). Only another pin still pointing at the old folder keeps it there.
-        private static void MovePinShortcut(string oldTarget, string newTarget)
+        private static bool ShortcutFollows(string oldTarget)
         {
             var settings = App.Settings;
             var profile = settings == null ? null : settings.Current.ActiveProfile;
-            if (profile == null || PinHotkeyModel.SlotOf(profile.PinHotkeys, oldTarget) == 0) return;
+            if (profile == null || PinHotkeyModel.SlotOf(profile.PinHotkeys, oldTarget) == 0) return false;
             int others = PinHotkeyModel.FolderPinTargets(App.Groups == null ? null : App.Groups.Groups)
                 .Count(t => PinPickerModel.PathKey(t) == PinPickerModel.PathKey(oldTarget));
-            if (others > 1) return;   // this pin was one of several on that folder, and the others keep the key
+            return others <= 1;   // with more, the other pins on that folder keep the key
+        }
+
+        private static void ApplyMovedShortcut(Profile profile, string oldTarget, string newTarget)
+        {
+            var settings = App.Settings;
+            if (settings == null || profile == null) return;
+            // The edit was made in one profile; a switch since then must not write into another.
+            if (!ReferenceEquals(settings.Current.ActiveProfile, profile)) return;
             profile.PinHotkeys = PinHotkeyModel.MigrateTarget(profile.PinHotkeys, oldTarget, newTarget);
             settings.Save();
         }
