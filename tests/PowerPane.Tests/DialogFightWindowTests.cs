@@ -15,6 +15,19 @@ namespace PowerPane.Tests
             return fight.Note(now, putBack, false, 1024, 700);
         }
 
+        // Environment.TickCount turns negative after 24.9 days without a restart and stays negative for
+        // the next 24.9. A window that was never opened counted as begun at tick 0, so while the clock
+        // was negative it never ended and every pass of the dialog's life added up.
+        [TestCase(1000, TestName = "Note_SlowPasses_NeverHandOver_AtAnyClock: positive ticks")]
+        [TestCase(int.MinValue + 1000, TestName = "Note_SlowPasses_NeverHandOver_AtAnyClock: negative ticks")]
+        [TestCase(int.MaxValue - 5000, TestName = "Note_SlowPasses_NeverHandOver_AtAnyClock: across the wrap")]
+        public void Note_SlowPasses_NeverHandOver_AtAnyClock(int start)
+        {
+            var fight = new DialogFightWindow();
+            for (int i = 0; i < 30; i++)
+                Assert.That(Pass(fight, unchecked(start + i * 2000), 2), Is.False, "pass " + (i + 1) + ", 2 s after the one before");
+        }
+
         [Test]
         public void Note_ThirteenPutBacksInTheWindow_HandOver()
         {

@@ -11,7 +11,8 @@ namespace PowerPane.Explorer
         internal const int WindowMs = 1500;
         internal const int MaxPasses = 12;
 
-        private int _start;
+        private bool _open;   // false until the first pass: no tick value can stand for "never"
+        private int _start;   // the tick of the pass that began the current window
 
         /// <summary>Passes counted in the current window.</summary>
         public int Passes { get; private set; }
@@ -20,8 +21,19 @@ namespace PowerPane.Explorer
         /// over.</summary>
         public bool Note(int now, int putBack, bool sizeChanged, int width, int height)
         {
-            if (now - _start > WindowMs) { _start = now; Passes = 0; }
+            // Environment.TickCount is negative for every other 24.9 days that Windows runs, and wraps.
+            // Only the time since the window began means anything, and an age below zero is a window
+            // too old to measure.
+            int elapsed = unchecked(now - _start);
+            if (!_open || elapsed < 0 || elapsed > WindowMs) Restart(now);
             return ++Passes > MaxPasses;
+        }
+
+        private void Restart(int now)
+        {
+            _open = true;
+            _start = now;
+            Passes = 0;
         }
     }
 }

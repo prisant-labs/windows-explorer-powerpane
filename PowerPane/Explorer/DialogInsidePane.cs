@@ -217,6 +217,9 @@ namespace PowerPane.Explorer
                 _attached = true;
                 _shiftedOnce = true;
                 _attachTick = Environment.TickCount;
+                // From zero, the throttle in Relayout would read as "just ran" while the tick count
+                // is negative (#376).
+                _lastFullPass = _attachTick;
                 _lastW = newW;
                 _lastH = _origWinH;
                 Log.Info("dialog inside pane attached to " + _dlg.ToString("X") +
