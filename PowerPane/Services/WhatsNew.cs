@@ -22,18 +22,20 @@ namespace PowerPane.Services
         }
 
         /// <summary>The version these lines describe, spelled as its release tag spells it after the "v".</summary>
-        public const string Version = "4.8.0";
+        public const string Version = "4.9.0";
 
         public static readonly Item[] Items =
         {
-            new Item("Mark a glitch",
-                "Saw the pane misbehave? Right-click the tray icon and choose Troubleshooting, Mark a glitch. The log then has the moment and the numbers around it."),
-            new Item("Steadier attaching",
-                "A window Windows kept ready in the background gets time to settle before the pane attaches, and a window drag reads the tab in front."),
-            new Item("Lighter on Explorer",
-                "Expanding and collapsing no longer saves to disk on the thread the pane shares with Explorer."),
-            new Item("New in 4.7.1",
-                "A click in the pane opens the folder in the tab in front, and a dialog that refuses the pane is left alone."),
+            new Item("Folder clicks",
+                "A click works while another Explorer window is hung, opens a new window if Explorer lost track of yours, and uses the front tab."),
+            new Item("Double-click changed",
+                "A double-click on a tab now expands or collapses its group. To rename instead, see Settings, Keyboard and mouse."),
+            new Item("Tab icons and colours",
+                "Right-click a tab and choose Icon, then Icon colour if you like. Nothing changes until you do."),
+            new Item("File dialogs",
+                "Moving a dialog just after it opens no longer pushes the pane out beside it, and a dialog that refuses the pane is left alone."),
+            new Item("Background work and startup",
+                "More slow work runs in the background, and with several windows open, panes now appear one at a time."),
         };
     }
 }
