@@ -1,6 +1,7 @@
-﻿# Shared by sandbox\run-suite.ps1 and ci\run-on-runner.ps1: reads a suite list, scores a job's log,
-# and writes the run summary. Both runners must read a job the same way, so the rules live here once.
-# Runs on the host or the runner, never inside a job. Works in PowerShell 7 and Windows PowerShell 5.1.
+﻿# Shared by sandbox\run-suite.ps1, ci\run-on-runner.ps1 and ci\merge-shards.ps1: reads a suite list,
+# scores a job's log, splits a list into parts and judges them, and writes the run summary. Both runners
+# must read a job the same way, so the rules live here once. Runs on the host or the runner, never inside
+# a job. Works in PowerShell 7 and Windows PowerShell 5.1.
 
 # pwsh -File passes "-Only a,b" as the single string "a,b", so it is split here.
 function Split-JobNames([string[]]$Only) {
@@ -64,6 +65,88 @@ function Expand-SuiteRepeat($Jobs, [int]$Repeat) {
 
 # The start of every file name a job leaves in the run folder, such as 07-settings or 02-tabs-2.
 function Get-JobTag([int]$Number, [string]$Name) { '{0:00}-{1}' -f $Number, ($Name -replace ' #', '-') }
+
+# The ui-smoke workflow splits its list into unbroken parts and runs each part on a runner of its own. The
+# split reads only the timeout column, so no job name is written down anywhere else and a new job always
+# lands in a part: a job belongs to the part that holds the middle of its timeout range.
+#
+# Returns the steps of one part, in order. Number counts from the start of the whole list, so a job's file
+# names do not depend on the split. Reset and Ended count from the start of the part, because each part is
+# a new machine: its first job needs no reset, and no job ran before it. One part of one is the whole list.
+function Get-SuitePlan($Jobs, [int]$Shard = 1, [int]$Of = 1) {
+    if ($Of -lt 1 -or $Shard -lt 1 -or $Shard -gt $Of) { throw "There is no part $Shard of $Of." }
+    $total = ($Jobs | Measure-Object Timeout -Sum).Sum
+    $before = 0; $number = 0; $ended = ''
+    foreach ($job in $Jobs) {
+        $number++
+        # Twice the middle over twice the total, so that no half second has to be rounded.
+        $part = [Math]::Floor((2 * $before + $job.Timeout) * $Of / (2 * $total)) + 1
+        $before += $job.Timeout
+        if ($part -ne $Shard) { continue }
+        $tag = Get-JobTag $number $job.Name
+        [pscustomobject]@{ Job = $job; Number = $number; Tag = $tag; Reset = ($ended -ne ''); Ended = $ended }
+        $ended = $tag
+    }
+}
+
+# What one part leaves for the job that joins them: part.json in its run folder. The runner writes it before
+# the first job and again after each one, so a part that is stopped still leaves the rows it had.
+function Save-SuitePart([string]$RunDir, $Part) {
+    New-Item -ItemType Directory -Force $RunDir | Out-Null
+    ConvertTo-Json -InputObject $Part -Depth 4 | Set-Content (Join-Path $RunDir 'part.json') -Encoding UTF8
+}
+
+# The parts found under a folder, in part order, each with the folder it was found in. A part is found by
+# its file, not by a folder name: the download action gives each artifact a folder of its own, except when
+# there is only one. A file that cannot be read is left out, so its part counts as missing.
+function Read-SuiteParts([string]$Dir) {
+    if (-not (Test-Path $Dir)) { return }
+    $found = foreach ($file in Get-ChildItem $Dir -Recurse -File -Filter part.json) {
+        try {
+            $part = Get-Content $file.FullName -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
+            $part | Add-Member -NotePropertyName Dir -NotePropertyValue $file.DirectoryName -PassThru
+        } catch { Write-Warning "$($file.FullName) cannot be read, so its part counts as missing: $($_.Exception.Message)" }
+    }
+    $found | Sort-Object Shard
+}
+
+# Everything that keeps a split run from passing, one line each. No line means it passed. $BuildResult and
+# $ShardResult say how GitHub ended the workflow's other jobs, and anything but 'success' counts, because a
+# skipped or cancelled job must never read as a pass. The rows are then checked on their own: every job of
+# the list needs exactly one, and it must be a PASS, which a job with only accepted known failures is.
+function Get-ShardProblems($Jobs, $Reported, [string]$BuildResult, [string]$ShardResult) {
+    if ($BuildResult -ne 'success') { "The build job ended as '$BuildResult', not 'success'." }
+    if ($ShardResult -ne 'success') { "The ui-shard parts ended as '$ShardResult', not 'success'." }
+    $found = @($Reported | Where-Object { $_ })
+    if (-not $found.Count) { 'There is no part with a result.' }
+    else {
+        $counts = @($found | ForEach-Object { $_.Of } | Sort-Object -Unique)
+        if ($counts.Count -gt 1) { "The parts disagree on how many parts there are: $($counts -join ', ')." }
+        $of = $counts[-1]
+        foreach ($k in 1..$of) {
+            $mine = @($found | Where-Object { $_.Shard -eq $k })
+            if (-not $mine.Count) { "Part $k of $of left no result." }
+            elseif ($mine.Count -gt 1) { "Part $k of $of has $($mine.Count) results." }
+            elseif (-not $mine[0].Finished) { "Part $k of $of did not finish." }
+        }
+        foreach ($part in $found) {
+            if ($part.Shard -lt 1 -or $part.Shard -gt $of) { "There is a result for part $($part.Shard) of $of." }
+        }
+        $builds = @($found | ForEach-Object { $_.Hash } | Sort-Object -Unique)
+        if ($builds.Count -gt 1) { "The parts tested different builds: SHA-256 starts $($builds -join ' and ')." }
+    }
+    $rows = @($found | ForEach-Object { $_.Rows } | Where-Object { $_ })
+    foreach ($job in $Jobs) {
+        $mine = @($rows | Where-Object { $_.Job -eq $job.Name })
+        if (-not $mine.Count) { "The job $($job.Name) has no row." }
+        elseif ($mine.Count -gt 1) { "The job $($job.Name) has $($mine.Count) rows." }
+    }
+    $listed = @($Jobs | ForEach-Object { $_.Name })
+    foreach ($row in $rows) {
+        if ($listed -notcontains $row.Job) { "There is a row for $($row.Job), which the list does not hold." }
+        if ($row.Verdict -ne 'PASS') { "$($row.Job): $($row.Verdict). $($row.FirstFail)".Trim() }
+    }
+}
 
 # Reads a job's verdict from its log. A RESULT line decides; otherwise FAIL and PASS lines, plus the
 # suite list's own patterns for jobs that predate those lines. A FAIL line that matches the job's known
@@ -145,17 +228,29 @@ function Receive-AppLogs([string]$OutIo, [string]$RunDir, [string]$Tag, [string]
     if ($Lost) { "  no log collected for ${Tag}: $Lost" }
 }
 
-# Returns the summary as Markdown lines: a header that names the build, then one row per job.
-function Format-SuiteSummary([string]$Title, [string]$Exe, [string]$Label, [double]$Minutes, [string]$Overall, $Rows) {
+# The start of the SHA-256 of a build, which tells two builds of one version apart.
+function Get-BuildHash([string]$Exe) { (Get-FileHash $Exe -Algorithm SHA256).Hash.Substring(0, 12) }
+
+# The words a summary uses to name the build that was tested.
+function Get-BuildNote([string]$Exe) {
     $info = Get-Item $Exe
-    $hash = (Get-FileHash $Exe -Algorithm SHA256).Hash.Substring(0, 12)
+    "``$($info.Name)``, file version $($info.VersionInfo.FileVersion), SHA-256 starts $(Get-BuildHash $Exe), written $($info.LastWriteTime.ToString('s'))"
+}
+
+# Returns the table of a summary as Markdown lines: one row per job.
+function Format-SuiteTable($Rows) {
+    '| Job | Verdict | Passes | Fails | Known | Errors | Seconds | First failure |'
+    '|---|---|---|---|---|---|---|---|'
+    foreach ($row in $Rows) { "| $($row.Job) | $($row.Verdict) | $($row.Passes) | $($row.Fails) | $($row.Known) | $($row.Errors) | $($row.Seconds) | $($row.FirstFail -replace '\|', '/') |" }
+}
+
+# Returns the summary as Markdown lines: a header that names the build, then the table.
+function Format-SuiteSummary([string]$Title, [string]$Exe, [string]$Label, [double]$Minutes, [string]$Overall, $Rows) {
     $md = @("# $Title", '',
-        "- Build: ``$($info.Name)``, file version $($info.VersionInfo.FileVersion), SHA-256 starts $hash, written $($info.LastWriteTime.ToString('s')).",
+        "- Build: $(Get-BuildNote $Exe).",
         "- Label: $(if ($Label) { $Label } else { 'none' }). Took $Minutes minutes.",
-        "- Verdict: **$Overall**.", '',
-        '| Job | Verdict | Passes | Fails | Known | Errors | Seconds | First failure |', '|---|---|---|---|---|---|---|---|')
-    $md += $Rows | ForEach-Object { "| $($_.Job) | $($_.Verdict) | $($_.Passes) | $($_.Fails) | $($_.Known) | $($_.Errors) | $($_.Seconds) | $($_.FirstFail -replace '\|', '/') |" }
-    return $md
+        "- Verdict: **$Overall**.", '')
+    return $md + @(Format-SuiteTable $Rows)
 }
 
 function Get-SuiteOverall($Rows) {

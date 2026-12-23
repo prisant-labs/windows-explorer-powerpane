@@ -1,7 +1,11 @@
 name: ui-smoke
-# Runs the UI suite in tests/ui on a GitHub-hosted Windows runner: it builds the app, starts it on the
+# Runs the UI suite in tests/ui on GitHub-hosted Windows runners: it builds the app, starts it on each
 # runner's desktop against invented demo folders, and drives Explorer and file dialogs through UI
-# Automation. tests/ui/TECHNICAL.md explains the jobs and the verdicts.
+# Automation. tests/ui/TECHNICAL.md explains the jobs, the parts and the verdicts.
+#
+# The suite runs in parts, side by side, to shorten the wait. One job builds the app, each ui-shard job
+# runs one unbroken part of tests/ui/ci.txt, and the ui-smoke job joins their results. Only that last one
+# speaks for the whole run.
 #
 # This is not a required check, and it must stay separate from ci.yml's build-and-test job, which is
 # the only check branch protection requires. Whether ui-smoke should ever become required is the
@@ -14,18 +18,18 @@ on:
     paths-ignore: ['**/*.md', 'docs/**']
 permissions:
   contents: read
-# A newer push to the same pull request makes an older run pointless, and a run takes about half an hour.
+# A newer push to the same pull request makes an older run pointless, and a run holds several runners.
 # Each push to main gets a group of its own, so two quick merges both keep their result.
 concurrency:
   group: ui-smoke-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
+# Every upload says overwrite, so that running the failed jobs again can replace what they left before.
 jobs:
-  ui-smoke:
+  # One build, so that every part tests the same file.
+  build:
     # Not windows-latest, which can move to a new Windows: ci.txt is calibrated for Server 2025.
     runs-on: windows-2025
-    # The job timeouts in ci.txt add up to 110 minutes. A run that this limit stops writes no summary, so
-    # it leaves room for several timeouts and their resets, though not for every job to time out.
-    timeout-minutes: 130
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
@@ -38,17 +42,81 @@ jobs:
       - name: Build the app
         shell: pwsh
         run: ./scripts/build.ps1 -Configuration Release
+      # The name must not match the ui-smoke-<part> pattern that the last job downloads.
+      - name: Hand the app to the parts
+        uses: actions/upload-artifact@v7
+        with:
+          name: ui-app
+          path: |
+            PowerPane/bin/x64/Release/PowerPane.exe
+            PowerPane/bin/x64/Release/PowerPane.exe.config
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+  ui-shard:
+    needs: build
+    runs-on: windows-2025
+    # A part that this limit stops has not finished, so ui-smoke fails and names the jobs without a row.
+    timeout-minutes: 50
+    strategy:
+      # A failed part must not stop the others, so that one run reports every job.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Fetch the app
+        uses: actions/download-artifact@v8
+        with:
+          name: ui-app
+          path: ${{ runner.temp }}/app
       # The runner script refuses to run anywhere but a GitHub-hosted runner, because the kit deletes
       # PowerPane's data and drives the desktop. The jobs themselves run under Windows PowerShell 5.1.
-      - name: Run the UI suite
+      # The number of parts comes from the matrix, so the two cannot disagree.
+      - name: Run one part of the UI suite
         shell: pwsh
-        run: ./tests/ui/ci/run-on-runner.ps1 -Exe "$env:GITHUB_WORKSPACE\PowerPane\bin\x64\Release\PowerPane.exe" -OutDir "$env:RUNNER_TEMP\ui-smoke"
+        run: ./tests/ui/ci/run-on-runner.ps1 -Exe "$env:RUNNER_TEMP\app\PowerPane.exe" -OutDir "$env:RUNNER_TEMP\ui-smoke" -Shard ${{ matrix.shard }} -Of ${{ strategy.job-total }}
       # The screenshots show only the runner's demo folders and the app, never a developer's desktop.
       - name: Keep the logs and screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ui-smoke-${{ matrix.shard }}
+          path: ${{ runner.temp }}/ui-smoke/
+          if-no-files-found: warn
+          overwrite: true
+          retention-days: 14
+  ui-smoke:
+    needs: [build, ui-shard]
+    # GitHub reports a skipped job as a success, so this job must never be skipped. Without this line it
+    # would be skipped whenever a part failed. Each step has it too, because a job whose steps are all
+    # skipped, after a cancelled run, would also read as a success.
+    if: always()
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        if: always()
+      - name: Fetch what the parts left
+        if: always()
+        uses: actions/download-artifact@v8
+        with:
+          pattern: ui-smoke-[0-9]*
+          path: ${{ runner.temp }}/parts
+      # Fails unless every job above succeeded and every job of ci.txt has exactly one row, a pass.
+      - name: Join the parts
+        if: always()
+        shell: pwsh
+        env:
+          BUILD_RESULT: ${{ needs.build.result }}
+          SHARD_RESULT: ${{ needs.ui-shard.result }}
+        run: ./tests/ui/ci/merge-shards.ps1 -PartsDir "$env:RUNNER_TEMP\parts" -OutDir "$env:RUNNER_TEMP\ui-smoke" -BuildResult "$env:BUILD_RESULT" -ShardResult "$env:SHARD_RESULT"
+      - name: Keep the joined summary
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: ui-smoke
           path: ${{ runner.temp }}/ui-smoke/
           if-no-files-found: warn
+          overwrite: true
           retention-days: 14
