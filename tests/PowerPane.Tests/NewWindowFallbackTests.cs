@@ -61,10 +61,11 @@ namespace PowerPane.Tests
             Assert.That(_log[1], Is.EqualTo(@"a new window for 'C:\Demo\Projects' was opened a moment ago, so this click opened no other."));
 
             // Nine clicks queued behind a slow Explorer. The last job runs a minute later, and its click
-            // was still made before the window opened. Windows paths ignore case.
+            // was still made before the window opened. The clicks span 16 seconds, so 5 seconds counted from
+            // the first click instead of from the opening would open more. Windows paths ignore case.
             SetUp();
             for (int i = 0; i < 9; i++)
-                Click(WindowA, i % 2 == 0 ? Projects : Projects.ToUpperInvariant(), clickedAt: 1000 + i * 200, runsAt: 20000 + i * 8000);
+                Click(WindowA, i % 2 == 0 ? Projects : Projects.ToUpperInvariant(), clickedAt: 1000 + i * 2000, runsAt: 20000 + i * 8000);
             Assert.That(_opened.Count, Is.EqualTo(1));
         }
 

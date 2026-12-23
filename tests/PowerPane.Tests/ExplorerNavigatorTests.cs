@@ -257,9 +257,10 @@ namespace PowerPane.Tests
             Assert.That(IsComplete(new FakeList(ok, WindowThatThrows(Com(CallRejected)))), Is.False, "Explorer rejected the call");
             Assert.That(IsComplete(new FakeList(ok, WindowThatThrows(Com(RetryLater)))), Is.False, "Explorer said try later");
 
-            Assert.That(IsComplete(new FakeList(ok).Counts(Throws(Com(ServerGone)))), Is.False, "Count failed");
-            Assert.That(IsComplete(new FakeList(ok).Counts(() => null)), Is.False, "Count gave nothing");
-            Assert.That(IsComplete(new FakeList(ok).Counts(() => "many")), Is.False, "Count gave no number");
+            // The second answer is 0, so a reader that took the failed first one for 0 would see the two agree.
+            Assert.That(IsComplete(new FakeList(ok).Counts(Throws(Com(ServerGone)), () => 0)), Is.False, "Count failed");
+            Assert.That(IsComplete(new FakeList(ok).Counts(() => null, () => 0)), Is.False, "Count gave nothing");
+            Assert.That(IsComplete(new FakeList(ok).Counts(() => "many", () => 0)), Is.False, "Count gave no number");
             Assert.That(IsComplete(new FakeList(ok).Counts(() => 1, () => 0)), Is.False, "a window closed during the read");
             Assert.That(IsComplete(new FakeList(ok).Counts(() => 1, () => 2)), Is.False, "a window opened during the read");
             Assert.That(IsComplete(new FakeList(ok).Counts(() => 1, Throws(Com(ServerGone)))), Is.False, "the second Count failed");
