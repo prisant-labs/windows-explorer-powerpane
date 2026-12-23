@@ -26,7 +26,7 @@ namespace PowerPane.Services
         private static Timer _timer;
         private static Timer _stallTimer;
         private static bool _errorLogged;
-        private static readonly object StallGate = new object();
+        internal static readonly object StallGate = new object();
         // The stalled-job check runs 86,400 times a day, so it keeps its arrays. Only StallTick uses
         // them, under StallGate. BuildLine takes its own, because WriteNow runs it on another thread.
         private static readonly LaneCounters[] _stallLanes = new LaneCounters[WorkQueue.LaneCount];
@@ -127,19 +127,21 @@ namespace PowerPane.Services
             }
         }
 
-        private static void StallTick()
+        internal static void StallTick()
         {
+            // A tick writes the log under the gate. A tick that finds the gate taken is dropped, not
+            // queued: with a log disk that does not answer, every waiting tick would hold one more
+            // thread-pool thread each second. The next tick still sees a job that is still running.
+            if (!Monitor.TryEnter(StallGate)) return;
             try
             {
-                lock (StallGate)
-                {
-                    WorkQueue.Snapshot(_stallLanes);
-                    var stalled = StalledLanes(_stallLanes, _stallReported, StallAfterMs);
-                    for (int n = 0; n < stalled.Count; n++)
-                        Log.Event("lane", FormatStallLine(_stallLanes[stalled[n]]));
-                }
+                WorkQueue.Snapshot(_stallLanes);
+                var stalled = StalledLanes(_stallLanes, _stallReported, StallAfterMs);
+                for (int n = 0; n < stalled.Count; n++)
+                    Log.Event("lane", FormatStallLine(_stallLanes[stalled[n]]));
             }
             catch { }
+            finally { Monitor.Exit(StallGate); }
         }
 
         /// <summary>The event text for a job that is still running past the limit. The name comes last,

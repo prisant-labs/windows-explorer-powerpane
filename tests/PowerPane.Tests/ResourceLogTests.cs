@@ -166,6 +166,25 @@ namespace PowerPane.Tests
         }
 
         [Test]
+        public void StallTick_WhileATickIsStillRunning_ReturnsAtOnce()
+        {
+            // A tick writes the log while it holds the gate. With a log disk that does not answer,
+            // ticks that wait for the gate would each hold a thread-pool thread, one more every second.
+            // The lanes are idle here, so the tick has nothing to write.
+            var tick = new Thread(ResourceLog.StallTick) { IsBackground = true };
+            bool returned;
+            Monitor.Enter(ResourceLog.StallGate);
+            try
+            {
+                tick.Start();
+                returned = tick.Join(5000);
+            }
+            finally { Monitor.Exit(ResourceLog.StallGate); }
+
+            Assert.That(returned, Is.True);
+        }
+
+        [Test]
         public void StallCheck_CatchesASixSecondJobAtEveryPhase()
         {
             // The bug: the check ran every 5 seconds for jobs already past 5 seconds, so a job of D
