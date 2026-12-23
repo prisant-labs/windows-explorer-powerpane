@@ -94,11 +94,11 @@ namespace PowerPane.UI
                     break;
                 case TargetKind.FileDialog:
                     var dlg = target;
-                    WorkQueue.PostNavigation(() => DialogNavigator.Navigate(dlg, path));
+                    WorkQueue.PostNavigation("navigate-dialog", () => DialogNavigator.Navigate(dlg, path));
                     break;
                 default:
                     App.Recents?.RecordNavigation(path);
-                    WorkQueue.PostNavigation(() => ExplorerNavigator.OpenNewWindow(path));
+                    WorkQueue.PostNavigation("open-window", () => ExplorerNavigator.OpenNewWindow(path));
                     break;
             }
         }
@@ -402,7 +402,7 @@ namespace PowerPane.UI
                 {
                     // The file's program takes the foreground, so focus is not handed back.
                     CloseQuietly();
-                    WorkQueue.Post(() =>
+                    WorkQueue.Post("open-file", () =>
                     {
                         try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true }); }
                         catch (Exception ex) { Log.Error("quick switcher open file", ex); }
@@ -432,7 +432,7 @@ namespace PowerPane.UI
             _box.IsReadOnly = true;
             ShowStatus("Running " + def.Name + "…");
             var hostWindow = _target;
-            WorkQueue.Post(() =>
+            WorkQueue.Post("quick-action", () =>
             {
                 string message;
                 try

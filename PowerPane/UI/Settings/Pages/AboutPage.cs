@@ -451,7 +451,7 @@ namespace PowerPane.UI.Settings.Pages
         /// rather than running inline on the UI thread as the old handler did.</summary>
         private static void OpenUrl(string url)
         {
-            WorkQueue.Post(() =>
+            WorkQueue.Post("open-link", () =>
             {
                 try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
                 catch (Exception ex) { Log.Error("open " + url, ex); }

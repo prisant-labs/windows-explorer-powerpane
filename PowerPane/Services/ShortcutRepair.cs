@@ -44,7 +44,7 @@ namespace PowerPane.Services
         /// touches the shell and the profile folder, neither of which belongs on the UI thread.</summary>
         public static void EnsureStartMenu()
         {
-            WorkQueue.Post(() =>
+            WorkQueue.Post("start-menu-link", () =>
             {
                 try
                 {

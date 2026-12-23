@@ -293,7 +293,7 @@ namespace PowerPane.UI.Settings.Pages
                 _duplicateRunning = true;
                 go.IsEnabled = false; cancel.IsEnabled = false; box.IsEnabled = false;
                 say("Copying…");
-                WorkQueue.Post(() =>
+                WorkQueue.Post("profile-copy", () =>
                 {
                     string groupsPath = SettingsStore.CopyProfileGroups(request);
                     WorkQueue.PostUI(() =>
@@ -420,7 +420,7 @@ namespace PowerPane.UI.Settings.Pages
                 var v = TextPrompt.Ask("New group name", "");
                 if (string.IsNullOrWhiteSpace(v)) return;
                 string root = ctx.Settings.ExpandedGroupsPathFor(p);
-                WorkQueue.Post(() =>
+                WorkQueue.Post("group-create", () =>
                 {
                     GroupStore.CreateGroupFolder(root, v);
                     // GroupStore.Reload() is documented as UI-thread-only (raises Changed and touches
@@ -488,7 +488,7 @@ namespace PowerPane.UI.Settings.Pages
                 slot.Children.Add(ctx.Cards.ConfirmRow(DeleteQuestion(name, tabs), "Delete",
                     onConfirm: () =>
                     {
-                        WorkQueue.Post(() =>
+                        WorkQueue.Post("group-delete", () =>
                         {
                             GroupStore.DeleteGroupFolder(folder);
                             WorkQueue.PostUI(() =>
@@ -522,7 +522,7 @@ namespace PowerPane.UI.Settings.Pages
         private void CommitReorder(SettingsPageContext ctx, int profileIndex, Profile p, string root, List<string> newOrder)
         {
             if (newOrder == null) return; // already at an end; the button should be disabled, but guard anyway
-            WorkQueue.Post(() =>
+            WorkQueue.Post("group-order", () =>
             {
                 Log.Info("group order in \"" + root + "\" is now " +
                          string.Join(", ", newOrder.Select(f => Path.GetFileName(f))) + ".");
@@ -571,7 +571,7 @@ namespace PowerPane.UI.Settings.Pages
                 var dest = others[combo.SelectedIndex];
                 bool doCopy = copy.IsChecked == true;
                 string destRoot = ctx.Settings.ExpandedGroupsPathFor(dest.Item1);
-                WorkQueue.Post(() =>
+                WorkQueue.Post("group-move", () =>
                 {
                     bool did = MoveOrCopy(folder, destRoot, doCopy);
                     WorkQueue.PostUI(() =>
@@ -732,7 +732,7 @@ namespace PowerPane.UI.Settings.Pages
 
         private static void LoadOnWorker<T>(SettingsPageContext ctx, Func<T> read, Action<T> onLoaded)
         {
-            WorkQueue.Post(() =>
+            WorkQueue.Post("settings-read", () =>
             {
                 var result = read();
                 WorkQueue.PostUI(() =>

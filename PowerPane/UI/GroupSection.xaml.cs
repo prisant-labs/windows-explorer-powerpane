@@ -1575,7 +1575,7 @@ namespace PowerPane.UI
                 if (!QuickActionsSection.IsAvailable(def)) continue;
 
                 var folder = targetPath;
-                menu.Items.Add(Item(def.Name, () => WorkQueue.Post(() => QuickActionRunner.Run(def, folder, null))));
+                menu.Items.Add(Item(def.Name, () => WorkQueue.Post("quick-action", () => QuickActionRunner.Run(def, folder, null))));
             }
             return menu.Items.Count > 0 ? menu : null;
         }

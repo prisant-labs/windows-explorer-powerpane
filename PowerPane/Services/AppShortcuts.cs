@@ -33,7 +33,7 @@ namespace PowerPane.Services
                 if (_map != null || _loading) return;
                 _loading = true;
             }
-            WorkQueue.Post(() =>
+            WorkQueue.Post("start-menu-scan", () =>
             {
                 var built = Scan();
                 lock (Gate) { _map = built; _loading = false; }

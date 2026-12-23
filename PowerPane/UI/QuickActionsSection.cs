@@ -85,7 +85,7 @@ namespace PowerPane.UI
         {
             if (_detached || _toggles.Count == 0) return;
             var rows = _toggles.ToArray();
-            WorkQueue.Post(() =>
+            WorkQueue.Post("toggle-states", () =>
             {
                 var states = new bool?[rows.Length];
                 for (int i = 0; i < rows.Length; i++) states[i] = ExplorerViewOptions.IsOn(rows[i].Id);
@@ -226,7 +226,7 @@ namespace PowerPane.UI
             row.MouseLeftButtonDown += (s, e) => press.Down();
 
             var hostWindow = _hostWindow;
-            Action run = () => WorkQueue.Post(() =>
+            Action run = () => WorkQueue.Post("quick-action", () =>
             {
                 string message = QuickActionRunner.RunInWindow(def, hostWindow);
                 if (message != null) WorkQueue.PostUI(() => ShowMessage(row, text, def, message));

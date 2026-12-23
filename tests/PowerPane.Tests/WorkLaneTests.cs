@@ -25,9 +25,9 @@ namespace PowerPane.Tests
             for (int i = 0; i < 20; i++)
             {
                 int n = i;
-                lane.Post(() => { lock (seen) seen.Add(n); });
+                lane.Post("test-job", () => { lock (seen) seen.Add(n); });
             }
-            lane.Post(done.Set);
+            lane.Post("test-job", done.Set);
 
             Assert.That(done.Wait(Timeout), Is.True);
             Assert.That(seen, Is.EqualTo(System.Linq.Enumerable.Range(0, 20)));
@@ -40,8 +40,8 @@ namespace PowerPane.Tests
             Exception reported = null;
             var lane = new WorkLane("test-failure", (message, ex) => reported = ex);
             var done = new ManualResetEventSlim();
-            lane.Post(() => { throw new InvalidOperationException("expected by the test"); });
-            lane.Post(done.Set);
+            lane.Post("test-job", () => { throw new InvalidOperationException("expected by the test"); });
+            lane.Post("test-job", done.Set);
 
             Assert.That(done.Wait(Timeout), Is.True);
             Assert.That(reported, Is.InstanceOf<InvalidOperationException>());
@@ -54,7 +54,7 @@ namespace PowerPane.Tests
             var lane = new WorkLane("test-sta");
             var apartment = ApartmentState.Unknown;
             var done = new ManualResetEventSlim();
-            lane.Post(() => { apartment = Thread.CurrentThread.GetApartmentState(); done.Set(); });
+            lane.Post("test-job", () => { apartment = Thread.CurrentThread.GetApartmentState(); done.Set(); });
 
             Assert.That(done.Wait(Timeout), Is.True);
             Assert.That(apartment, Is.EqualTo(ApartmentState.STA));
@@ -70,8 +70,8 @@ namespace PowerPane.Tests
             var clicked = new ManualResetEventSlim();
             try
             {
-                general.Post(() => release.Wait(Timeout));
-                navigation.Post(clicked.Set);
+                general.Post("test-job", () => release.Wait(Timeout));
+                navigation.Post("test-job", clicked.Set);
 
                 Assert.That(clicked.Wait(Timeout), Is.True);
                 Assert.That(release.IsSet, Is.False);
@@ -84,8 +84,8 @@ namespace PowerPane.Tests
         {
             var lane = new WorkLane("test-null");
             var done = new ManualResetEventSlim();
-            lane.Post(null);
-            lane.Post(done.Set);
+            lane.Post("test-job", null);
+            lane.Post("test-job", done.Set);
 
             Assert.That(done.Wait(Timeout), Is.True);
         }
@@ -100,10 +100,10 @@ namespace PowerPane.Tests
             var release = new ManualResetEventSlim();
             try
             {
-                lane.Post(() => release.Wait(Timeout));
+                lane.Post("test-job", () => release.Wait(Timeout));
                 // Post() reports the depth synchronously on this thread, so no wait is needed: the
                 // lane thread stays blocked on the first item for the whole loop below.
-                for (int i = 0; i < 30; i++) lane.Post(() => { });
+                for (int i = 0; i < 30; i++) lane.Post("test-job", () => { });
 
                 Assert.That(lines, Is.EqualTo(new[] { "test-depth queue depth 25" }));
             }
@@ -167,6 +167,49 @@ namespace PowerPane.Tests
             Assert.That(c.Depth, Is.EqualTo(0));
             Assert.That(c.OldestWaitingMs, Is.EqualTo(0));
             Assert.That(c.RunningMs, Is.EqualTo(0));
+            Assert.That(c.RunningJob, Is.Null);
+        }
+
+        // Job names, so a slow or stalled job says what it was (#375).
+
+        [Test]
+        public void SlowLine_EndsWithTheJobName()
+        {
+            // The old text comes first, so whatever matched the line before still matches it.
+            Assert.That(WorkLane.FormatSlowLine("PowerPaneWorker", 7221, 1, "recent-query"),
+                Is.EqualTo("task on PowerPaneWorker ran 7221 ms; 1 waiting; job recent-query"));
+        }
+
+        [Test]
+        public void Post_FailingItem_NamesTheJob()
+        {
+            var messages = new List<string>();
+            var lane = new WorkLane("test-failure-name", (message, ex) => { lock (messages) messages.Add(message); });
+            var done = new ManualResetEventSlim();
+            lane.Post("failing-job", () => { throw new InvalidOperationException("expected by the test"); });
+            lane.Post("next-job", done.Set);
+
+            Assert.That(done.Wait(Timeout), Is.True);
+            Assert.That(messages, Is.EqualTo(new[] { "background work failed on test-failure-name (job failing-job)" }));
+        }
+
+        [Test]
+        public void Counters_BusyLane_NamesTheRunningJob()
+        {
+            var lane = new WorkLane("test-running-name");
+            var started = new ManualResetEventSlim();
+            var release = new ManualResetEventSlim();
+            var done = new ManualResetEventSlim();
+            lane.Post("running-job", () => { started.Set(); release.Wait(Timeout); });
+            Assert.That(started.Wait(Timeout), Is.True);
+            lane.Post("waiting-job", done.Set);
+
+            var c = lane.Counters("busy");
+            release.Set();
+
+            Assert.That(c.RunningJob, Is.EqualTo("running-job"));
+            Assert.That(done.Wait(Timeout), Is.True);
+            Assert.That(SpinWait.SpinUntil(() => lane.Counters("busy").RunningJob == null, Timeout), Is.True);
         }
 
         [Test]
@@ -176,10 +219,10 @@ namespace PowerPane.Tests
             var started = new ManualResetEventSlim();
             var release = new ManualResetEventSlim();
             var done = new ManualResetEventSlim();
-            lane.Post(() => { started.Set(); release.Wait(Timeout); });
+            lane.Post("test-job", () => { started.Set(); release.Wait(Timeout); });
             Assert.That(started.Wait(Timeout), Is.True);
-            lane.Post(() => { });
-            lane.Post(done.Set);
+            lane.Post("test-job", () => { });
+            lane.Post("test-job", done.Set);
             Thread.Sleep(60);
 
             var c = lane.Counters("busy");
@@ -206,7 +249,9 @@ namespace PowerPane.Tests
         public void Snapshot_NamesEveryLane()
         {
             var names = new List<string>();
-            foreach (var c in WorkQueue.Snapshot()) names.Add(c.Name);
+            var lanes = new LaneCounters[WorkQueue.LaneCount];
+            WorkQueue.Snapshot(lanes);
+            foreach (var c in lanes) names.Add(c.Name);
             Assert.That(names, Is.EqualTo(new[] { "general", "nav", "settings", "uistate" }));
         }
     }

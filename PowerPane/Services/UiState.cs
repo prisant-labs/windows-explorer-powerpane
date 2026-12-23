@@ -20,7 +20,7 @@ namespace PowerPane.Services
         private static readonly UiStateStore Store = new UiStateStore(
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PowerPane", "uistate.txt"),
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            Lane.Post, null);
+            work => Lane.Post("uistate-write", work), null);
 
         /// <summary>Moves a key that names a folder inside QuickPane's old data folder to the same folder
         /// inside PowerPane's. A group's key is "group:" plus its expanded folder path, so a uistate.txt

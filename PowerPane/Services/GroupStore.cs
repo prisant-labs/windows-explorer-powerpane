@@ -69,10 +69,10 @@ namespace PowerPane.Services
         {
             _settings = settings;
             _info = info ?? Log.Info;
-            _post = post ?? WorkQueue.Post;
+            _post = post ?? (work => WorkQueue.Post("group-edit", work));
             // A field initializer cannot call an instance method (CS0236), so this is built here
             // instead of alongside _debounce and _gate above.
-            _rescan = new CoalescedPost(() => { ScanOnce(); RaiseChanged(); }, WorkQueue.Post);
+            _rescan = new CoalescedPost(() => { ScanOnce(); RaiseChanged(); }, work => WorkQueue.Post("group-rescan", work));
             ScheduleRecheck = RecheckLater;
         }
 
@@ -120,7 +120,7 @@ namespace PowerPane.Services
         // GroupsChanged arrives and they rebuild.
         public void Start()
         {
-            WorkQueue.Post(() =>
+            WorkQueue.Post("group-first-scan", () =>
             {
                 // A scan discarded because the profile changed while it ran leaves the list empty, and
                 // seeding then would write the default group into the new profile's folder.
@@ -135,7 +135,7 @@ namespace PowerPane.Services
         public void Reload()
         {
             if (DropIfRootChanged()) RaiseChanged();
-            WorkQueue.Post(() =>
+            WorkQueue.Post("group-reload", () =>
             {
                 InstallWatcher();
                 ScanOnce();

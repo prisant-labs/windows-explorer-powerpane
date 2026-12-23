@@ -329,7 +329,7 @@ namespace PowerPane.UI
             var eff = effect;
             var src = sources;
             var dest = _path;
-            WorkQueue.Post(() => FileDropOps.Perform(src, dest, eff)); // shell op off the input-attached thread
+            WorkQueue.Post("file-drop", () => FileDropOps.Perform(src, dest, eff)); // shell op off the input-attached thread
         }
 
         private void ShowDropMenu(string[] sources, DragDropEffects effect)
@@ -339,9 +339,9 @@ namespace PowerPane.UI
             var bold = DropIntent.MenuDefault(effect);
             var menu = new ContextMenu();
 
-            var move = MakeItem("Move into \"" + leaf + "\"", () => WorkQueue.Post(() => FileDropOps.Perform(sources, dest, DragDropEffects.Move)));
-            var copy = MakeItem("Copy into \"" + leaf + "\"", () => WorkQueue.Post(() => FileDropOps.Perform(sources, dest, DragDropEffects.Copy)));
-            var link = MakeItem("Create shortcut inside \"" + leaf + "\"", () => WorkQueue.Post(() => FileDropOps.Perform(sources, dest, DragDropEffects.Link)));
+            var move = MakeItem("Move into \"" + leaf + "\"", () => WorkQueue.Post("file-drop", () => FileDropOps.Perform(sources, dest, DragDropEffects.Move)));
+            var copy = MakeItem("Copy into \"" + leaf + "\"", () => WorkQueue.Post("file-drop", () => FileDropOps.Perform(sources, dest, DragDropEffects.Copy)));
+            var link = MakeItem("Create shortcut inside \"" + leaf + "\"", () => WorkQueue.Post("file-drop", () => FileDropOps.Perform(sources, dest, DragDropEffects.Link)));
             // Bold marks what the drop would have done without the menu: Explorer's own choice from
             // the drive and the modifier keys.
             if (bold == DragDropEffects.Move) move.FontWeight = FontWeights.SemiBold;
@@ -403,7 +403,7 @@ namespace PowerPane.UI
             // folder (thousands of children, see #76) must never keep a detached pane's tree alive
             // just because its expand is still in flight.
             var weakSelf = new WeakReference<FolderTreeNode>(this);
-            WorkQueue.Post(() =>
+            WorkQueue.Post("list-subfolders", () =>
             {
                 string[] dirs;
                 try { dirs = Directory.GetDirectories(path); }

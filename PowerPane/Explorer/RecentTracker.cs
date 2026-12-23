@@ -54,7 +54,7 @@ namespace PowerPane.Explorer
             {
                 var exe = NM.ExePathOf(hwnd);
                 if (string.IsNullOrEmpty(exe)) return;
-                WorkQueue.Post(() =>
+                WorkQueue.Post("record-front-app", () =>
                 {
                     try { App.RecentApps.RecordRunning(exe); }
                     catch (Exception ex) { Log.Error("note the app in front", ex); }
@@ -94,7 +94,7 @@ namespace PowerPane.Explorer
             _queriedTick = now;
 
             _busy = true;
-            WorkQueue.Post(() =>
+            WorkQueue.Post("recent-query", () =>
             {
                 try
                 {
