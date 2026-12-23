@@ -204,22 +204,27 @@ function Test-Restart {
 
     # The window in front gets the first pane, whatever its place in the queue. PowerPane queues the windows
     # as FindWindowEx lists them, which is Z-order, so the front window is normally queued first anyway, and
-    # a build that ignored the foreground would pass. So another window is made topmost, which lists it
-    # ahead of the front window without taking the foreground.
+    # a build that ignored the foreground would pass. So another window is put ahead of the front one in
+    # that order, without taking the foreground.
     $front = [IntPtr]::Zero
     $arranged = $false
     if ($windows.Count -ge 2) {
         $front = [IntPtr]$windows[0]
         [void](Set-Foreground $front)   # first: the topmost window could take this one's title-bar click
-        # HWND_TOPMOST, with no move, size or activation
-        $moved = [AttachShown]::SetWindowPos([IntPtr]$windows[1], [IntPtr](-1), 0, 0, 0, 0, 0x13)
-        Start-Sleep -Milliseconds 500
-        $order = @(Get-VisibleCabinets)
-        $now = [QpIn]::GetForegroundWindow()
-        $arranged = $now -eq $front -and $order.Count -eq 6 -and $order[0] -eq $windows[1]
         $hex = { param($h) '{0:X}' -f ([IntPtr]$h).ToInt64() }
-        Write-Host ("NOTE  restart: made $(& $hex $windows[1]) topmost: $moved; in front $(& $hex $now), wanted $(& $hex $front); " +
-            "listed $(@($order | ForEach-Object { & $hex $_ }) -join ' ')")
+        # Two ways, both with no move, size or activation. On a GitHub-hosted runner the first one returned True
+        # and left the front window first in the list. The second lowers the front window itself (HWND_BOTTOM).
+        foreach ($way in 'another window topmost', 'the front window at the bottom') {
+            if ($way -like 'another*') { $moved = [AttachShown]::SetWindowPos([IntPtr]$windows[1], [IntPtr](-1), 0, 0, 0, 0, 0x13) }
+            else { $moved = [AttachShown]::SetWindowPos($front, [IntPtr]1, 0, 0, 0, 0, 0x13) }
+            Start-Sleep -Milliseconds 500
+            $order = @(Get-VisibleCabinets)
+            $now = [QpIn]::GetForegroundWindow()
+            $arranged = $now -eq $front -and $order.Count -eq 6 -and $order[0] -ne $front.ToInt64()
+            Write-Host "NOTE  restart: ${way}: $moved; arranged: $arranged; in front $(& $hex $now), wanted $(& $hex $front)"
+            Write-Host "NOTE  restart: listed $(@($order | ForEach-Object { & $hex $_ }) -join ' ')"
+            if ($arranged) { break }
+        }
     }
 
     $old = @(Get-StartedSessions)
@@ -267,7 +272,7 @@ function Test-Restart {
     $firstHex = @($passes | ForEach-Object { $_.Hex }) | Select-Object -First 1
     $frontHex = '{0:X}' -f $front.ToInt64()
     if ($arranged -and $stillFront) {
-        $said = "in front $frontHex, queued first $('{0:X}' -f $windows[1]), first pane $firstHex. " +
+        $said = "in front $frontHex, queued first $(& $hex $order[0]), first pane $firstHex. " +
             'A front window that was not ready would lose its turn'
         Check 'restart: the first pane goes to the window in front' ($firstHex -ceq $frontHex) $said
     } else {
