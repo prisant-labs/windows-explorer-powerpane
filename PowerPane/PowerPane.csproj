@@ -68,6 +68,7 @@
     <Compile Include="Interop\WinEventHook.cs" />
     <Compile Include="Interop\ExplorerNavigator.cs" />
     <Compile Include="Interop\NewWindowFallback.cs" />
+    <Compile Include="Interop\WindowListLookup.cs" />
     <Compile Include="Interop\DialogNavigator.cs" />
     <Compile Include="Explorer\ExplorerWatcher.cs" />
     <Compile Include="Explorer\ExplorerWindow.cs" />
