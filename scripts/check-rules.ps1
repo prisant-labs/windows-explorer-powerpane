@@ -298,9 +298,17 @@ foreach ($rel in $uiScripts) {
 # 8. tests/ui/ci.txt and tests/ui/suite.txt are edited by hand. A job that only the runner knows is never
 #    run before a release, and two jobs with one name share their log files. The lists are read by the
 #    suite's own reader, so this check and the runners cannot disagree about a line.
-. (Join-Path $root 'tests/ui/common/suite-list.ps1')
 $uiLists = [ordered]@{}
-foreach ($name in @('suite.txt', 'ci.txt')) {
+try {
+    . (Join-Path $root 'tests/ui/common/suite-list.ps1')
+    $uiListNames = @('suite.txt', 'ci.txt')
+} catch {
+    # Without the reader there are no lists, so rules 8 and 9 have nothing to check. The run fails here, and
+    # still prints what the other rules found.
+    $uiListNames = @()
+    $failures.Add("tests/ui/common/suite-list.ps1 cannot be loaded, so rules 8 and 9 did not run: $($_.Exception.Message -replace '\s+', ' ')")
+}
+foreach ($name in $uiListNames) {
     try { $uiLists[$name] = @(Read-SuiteList (Join-Path $root "tests/ui/$name") (Join-Path $root 'tests/ui') $null) }
     catch { $uiLists[$name] = @(); $failures.Add("tests/ui/$name cannot be read: $($_.Exception.Message)") }
     foreach ($group in @($uiLists[$name] | Group-Object Name | Where-Object { $_.Count -gt 1 })) {
