@@ -14,6 +14,7 @@ $ui = Split-Path $PSScriptRoot -Parent
 . (Join-Path $ui 'kit\guard.ps1')
 if ($env:USERNAME -eq 'WDAGUtilityAccount') { throw 'Inside Windows Sandbox, use the kit''s own job loop (sandbox\run-suite.ps1 on the host).' }
 . (Join-Path $ui 'common\suite-list.ps1')
+. (Join-Path $ui 'common\app-log.ps1')
 if (-not $List) { $List = Join-Path $ui 'ci.txt' }
 if (-not $OutDir) { $OutDir = Join-Path $env:RUNNER_TEMP 'ui-smoke' }
 $Exe = (Resolve-Path $Exe).Path
@@ -89,7 +90,7 @@ foreach ($job in $jobs) {
     if (Test-Path $partial) { Copy-Item $partial (Join-Path $OutDir "$tag.log") -Force }
     $v = if ($null -eq $text) { New-TimeoutVerdict $job.Timeout } else { Get-Verdict $text $job }
     "  $($v.Verdict)  passes=$($v.Passes) fails=$($v.Fails) known=$($v.Known) errors=$($v.Errors) $($secs) s $(if ($v.FirstFail) { '| ' + $v.FirstFail })"
-    $rows += [pscustomobject]@{ Job = $job.Name; Verdict = $v.Verdict; Passes = $v.Passes; Fails = $v.Fails; Known = $v.Known; Errors = $v.Errors; Seconds = $secs; FirstFail = $v.FirstFail }
+    $rows += [pscustomobject]@{ Job = $job.Name; Tag = $tag; Verdict = $v.Verdict; Passes = $v.Passes; Fails = $v.Fails; Known = $v.Known; Errors = $v.Errors; Seconds = $secs; FirstFail = $v.FirstFail }
 }
 
 # No reset follows the last job, so the kit closes the app and saves that job's logs here.
@@ -103,6 +104,8 @@ $md = Format-SuiteSummary 'UI smoke run on a GitHub-hosted runner' $Exe $Label $
 $md += @('', "Runner: $($os.Caption) build $($os.BuildNumber), screen $($screen.Width)x$($screen.Height).")
 $md | Set-Content (Join-Path $OutDir 'summary.md') -Encoding UTF8
 if ($env:GITHUB_STEP_SUMMARY) { $md | Add-Content $env:GITHUB_STEP_SUMMARY -Encoding UTF8 }
+# A report only, added after the verdict above is settled.
+Add-AppLogSummary { Read-AppLogs $OutDir $rows.Tag } @((Join-Path $OutDir 'summary.md'), $env:GITHUB_STEP_SUMMARY)
 ''
 $rows | Format-Table Job, Verdict, Passes, Fails, Known, Errors, Seconds -AutoSize | Out-String | Write-Output
 "SUITE: $overall in $minutes min."

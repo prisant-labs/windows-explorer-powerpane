@@ -20,6 +20,7 @@ $repo = Split-Path (Split-Path $ui -Parent) -Parent
 & (Join-Path $ui 'common\selftest.ps1')
 if ($LASTEXITCODE -ne 0) { throw 'The suite''s own rules failed their self-test; see the list above.' }
 . (Join-Path $ui 'common\suite-list.ps1')
+. (Join-Path $ui 'common\app-log.ps1')
 if (-not $Suite) { $Suite = Join-Path $ui 'suite.txt' }
 if (-not $OutDir) { $OutDir = Join-Path $ui 'out\runs' }
 if ($Dev) { $Exe = Join-Path $repo 'PowerPane\bin\x64\Release\PowerPane.exe' }
@@ -138,7 +139,7 @@ foreach ($job in $jobs) {
         $fresh = $false
     }
     "  $($v.Verdict)  passes=$($v.Passes) fails=$($v.Fails) known=$($v.Known) errors=$($v.Errors) $($secs) s $(if ($v.FirstFail) { '| ' + $v.FirstFail })"
-    $rows += [pscustomobject]@{ Job = $job.Name; Verdict = $v.Verdict; Passes = $v.Passes; Fails = $v.Fails; Known = $v.Known; Errors = $v.Errors; Seconds = $secs; FirstFail = $v.FirstFail }
+    $rows += [pscustomobject]@{ Job = $job.Name; Tag = $tag; Verdict = $v.Verdict; Passes = $v.Passes; Fails = $v.Fails; Known = $v.Known; Errors = $v.Errors; Seconds = $secs; FirstFail = $v.FirstFail }
 }
 # No reset follows the last job, so its logs are saved here. After a timeout ($fresh) the Sandbox is a
 # new one, which holds nothing of that job.
@@ -154,6 +155,8 @@ if (-not $Keep) { Stop-Suite-Sandbox }
 $overall = Get-SuiteOverall $rows
 $minutes = [Math]::Round(((Get-Date) - $started).TotalMinutes, 1)
 Format-SuiteSummary "Sandbox suite run $stamp" $Exe $Label $minutes $overall $rows | Set-Content (Join-Path $runDir 'summary.md') -Encoding UTF8
+# A report only, added after the verdict above is settled.
+Add-AppLogSummary { Read-AppLogs $runDir $rows.Tag } @(Join-Path $runDir 'summary.md')
 ''
 $rows | Format-Table Job, Verdict, Passes, Fails, Known, Errors, Seconds -AutoSize | Out-String | Write-Output
 "SUITE: $overall in $minutes min. Summary: $(Join-Path $runDir 'summary.md')"
