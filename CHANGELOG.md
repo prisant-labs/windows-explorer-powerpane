@@ -8,11 +8,16 @@
 
 ### Changed
 - A double-click on a tab or a group's name now expands or collapses the group by default, instead of renaming it. Rename is still in each tab's and group's menu, and choosing **Rename** in the new setting brings the old gesture back ([#368](https://github.com/prisant-labs/windows-explorer-powerpane/issues/368)).
+- The log now says how long an Explorer window had been on screen before the pane inside it appeared, and how long before that moment PowerPane began building the pane. The lines hold a window's number and times only, never a title or a folder name ([#378](https://github.com/prisant-labs/windows-explorer-powerpane/issues/378)).
 - The log now says which background job was slow or failed. The check for a job still running after five seconds now runs every second instead of every five, so a job of about six seconds is no longer missed while it runs ([#375](https://github.com/prisant-labs/windows-explorer-powerpane/issues/375)).
 - The log now says when PowerPane itself stopped answering for half a second or more, for how long, and which known slow step it was in. The lines hold numbers and fixed words only, never a folder name ([#375](https://github.com/prisant-labs/windows-explorer-powerpane/issues/375)).
 - The log now says when the blank strip beside the file list was still there after a window's width changed. Before, such a strip logged nothing until it went away ([#375](https://github.com/prisant-labs/windows-explorer-powerpane/issues/375)).
+- The log now says more when a file dialog's pane moves to beside it: which check did it, with counts, sizes and times. The new fields hold numbers and fixed words only ([#376](https://github.com/prisant-labs/windows-explorer-powerpane/issues/376)).
 
 ### Fixed
+- A file dialog is no longer handed to the beside pane for being moved, such as by a drag of its title bar just after it opened ([#376](https://github.com/prisant-labs/windows-explorer-powerpane/issues/376)).
+- After Windows had run for about 25 days without a restart, the pane could leave a dialog that nobody had touched, about 19 seconds after it opened ([#376](https://github.com/prisant-labs/windows-explorer-powerpane/issues/376)).
+- A click on a folder in the pane now opens it in a new window when File Explorer has lost track of the window you clicked in. This can happen after Explorer restarts while a folder window stays open. Before, every click in that window did nothing. A double-click opens one new window, not two. The log now also says when a click opened nothing because the window had closed or because Explorer's list of windows could not be read ([#373](https://github.com/prisant-labs/windows-explorer-powerpane/issues/373)).
 - A double-click on the arrow of a group with several tabs toggles the group once. Before, it closed the group and opened it again ([#368](https://github.com/prisant-labs/windows-explorer-powerpane/issues/368)).
 - Renaming a collapsed group with one tab keeps it collapsed. Before, the group opened again after the rename ([#368](https://github.com/prisant-labs/windows-explorer-powerpane/issues/368)).
 - A quick double press on the "+" button in a group's name no longer starts a rename of the group ([#368](https://github.com/prisant-labs/windows-explorer-powerpane/issues/368)).

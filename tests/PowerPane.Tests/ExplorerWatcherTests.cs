@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using NUnit.Framework;
 using PowerPane.Explorer;
 using PowerPane.Interop;
@@ -14,6 +15,89 @@ namespace PowerPane.Tests
     [TestFixture]
     public class ExplorerWatcherTests
     {
+        // ---- the "pane shown" and "attach pass" lines (#378) ------------------
+
+        [Test]
+        public void FormatPaneShown_HoldsNumbersOnly()
+        {
+            // The whole line is fixed words, a handle and numbers, so no title or path can ride along.
+            Assert.That(ExplorerWindow.FormatPaneShown(new IntPtr(0x1A2B), 84, 61),
+                Is.EqualTo("pane shown cabinet=1A2B shownToPane=84ms attachToPane=61ms"));
+            // A pane that shows within the same millisecond has a time of 0, which is not unknown.
+            Assert.That(ExplorerWindow.FormatPaneShown(new IntPtr(0x1A2B), 0, 0),
+                Is.EqualTo("pane shown cabinet=1A2B shownToPane=0ms attachToPane=0ms"));
+        }
+
+        [Test]
+        public void FormatPaneShown_SaysUnknownWhenNoShowEventWasSeen()
+        {
+            Assert.That(ExplorerWindow.FormatPaneShown(new IntPtr(0x1A2B), -1, 61),
+                Is.EqualTo("pane shown cabinet=1A2B shownToPane=unknown attachToPane=61ms"));
+        }
+
+        [Test]
+        public void ElapsedMs_IsUnknownWithoutAStartStamp()
+        {
+            // Stopwatch stamps count at the machine's own rate, so the rate is part of the sum.
+            Assert.That(ExplorerWindow.ElapsedMs(5000, 7500, 10000), Is.EqualTo(250));
+            Assert.That(ExplorerWindow.ElapsedMs(0, 7500, 10000), Is.EqualTo(-1));
+        }
+
+        [Test]
+        public void ElapsedMs_ReadsAnEndBeforeItsStartAsZero()
+        {
+            // A show time comes from the coarse tick clock and can land just after the pane's stamp.
+            Assert.That(ExplorerWindow.ElapsedMs(7600, 7500, 10000), Is.EqualTo(0));
+        }
+
+        [Test]
+        public void EventStamp_GoesBackByTheTimeTheEventWaited()
+        {
+            // 10,000 stamps a second, so an event heard 200 ms late happened 2,000 stamps ago.
+            Assert.That(ExplorerWatcher.EventStamp(50000, 10000, 1200, 1000), Is.EqualTo(48000));
+            // TickCount is negative for the second half of each 49.7 days, and it wraps.
+            Assert.That(ExplorerWatcher.EventStamp(50000, 10000, -100, unchecked((uint)-300)), Is.EqualTo(48000));
+            Assert.That(ExplorerWatcher.EventStamp(50000, 10000, 100, uint.MaxValue - 99), Is.EqualTo(48000));
+            // An event time ahead of the clock is no wait, not a huge one.
+            Assert.That(ExplorerWatcher.EventStamp(50000, 10000, 1000, 1016), Is.EqualTo(50000));
+        }
+
+        [Test]
+        public void PostPaneShown_ReadsAShowEventDeliveredAfterThePaneShowed()
+        {
+            // A window shown while this thread was building panes still has its show event queued when the
+            // pane appears, so the line is written later and reads the show time then.
+            long shown = 0;
+            Action later = null;
+            string line = null;
+            ExplorerWindow.PostPaneShown(a => later = a, () => shown, new IntPtr(0x1A2B), 5000, 7500, 10000,
+                s => line = s);
+            Assert.That(line, Is.Null, "written before the queued events could be delivered");
+
+            shown = 6000;
+            later();
+
+            Assert.That(line, Is.EqualTo("pane shown cabinet=1A2B shownToPane=150ms attachToPane=250ms"));
+        }
+
+        [Test]
+        public void FormatAttachPass_HoldsNumbersOnly()
+        {
+            Assert.That(ExplorerWatcher.FormatAttachPass(12, new IntPtr(0x1A2B), 5),
+                Is.EqualTo("attach pass=12 cabinet=1A2B queued=5"));
+        }
+
+        [Test]
+        public void ForgetGone_KeepsTheShowTimesOfWindowsThatStillExist()
+        {
+            // A window whose attach gave up keeps its show time until the window is gone (#378).
+            var shown = new Dictionary<IntPtr, long> { { new IntPtr(1), 10 }, { new IntPtr(2), 20 } };
+
+            ExplorerWatcher.ForgetGone(shown, h => h == new IntPtr(2));
+
+            Assert.That(shown.Keys, Is.EqualTo(new[] { new IntPtr(2) }));
+        }
+
         [Test]
         public void DragYieldActive_WithinCap_IsTrue()
         {

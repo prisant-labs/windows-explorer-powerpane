@@ -23,13 +23,16 @@
 #   first open and 110 to 238 ms for later opens. TECHNICAL.md has the measurements.
 #
 # Order: dialog jobs come first, while dialogs are at their default size; the dialog matrix wants that.
-# Jobs that switch themes or use the beside pane come last, because they leave the most state.
+# Jobs that switch themes or use the beside pane come late, because they leave the most state. Jobs that
+# hang or restart Explorer come last of all, because every other job needs a healthy Explorer.
 dialog-matrix     | jobs\dialog-matrix.ps1      | 420 | DRIFT|DIALOG CLOSED|stayed at '[^']|no dialog | ^(same|beside|off)\s.*same \(
 dialog-creep      | jobs\dialog-creep.ps1       | 120
 select-folder     | jobs\select-folder.ps1      | 300
 dialog-resize     | jobs\dialog-resize.ps1      | 300
+dialog-early-drag | jobs\dialog-early-drag.ps1  | 180
 dialog-narrow-311 | jobs\dialog-narrow-311.ps1  | 150
 tabs              | jobs\tabs.ps1               | 150
+attach-when-shown | jobs\attach-when-shown.ps1  | 300
 settings          | jobs\settings.ps1           | 360
 pin-menus         | jobs\pin-menus.ps1          | 300
 pin-to-top        | jobs\pin-to-top.ps1         | 600
@@ -46,3 +49,4 @@ quick-actions     | jobs\quick-actions.ps1      | 450
 ui-freeze         | jobs\ui-freeze.ps1          | 240
 theme-regress     | jobs\theme-regress.ps1      | 240
 beside-edges      | jobs\beside-edges.ps1       | 400 | - | - | left edge: .*hidden=29 misplaced=1 first=misplaced\(dx=-[1-8],dy=0\); after=flush
+orphan-window     | jobs\orphan-window.ps1      | 300

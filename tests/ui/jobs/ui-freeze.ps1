@@ -1,5 +1,5 @@
 ﻿# Suite job: the freeze watch's [ui] lines (#375). A stop of PowerPane's UI thread is logged once, with its
-# length. A stop of the whole process, a menu held open and a held tab drag are not logged. The app's exit
+# length. A stop of the whole process, a menu held open and a tab drag held after several moves are not logged. The app's exit
 # line must show that pings were sent. A build without the watch, 4.8.0 or older, fails sections 1 and 2.
 #   pwsh -File tests\ui\sandbox\job.ps1 -Name uifreeze -File tests\ui\jobs\ui-freeze.ps1 -TimeoutSec 240
 # pane.ps1 is loaded before suite-lib.ps1, so Check and Write-Result are the suite library's.
@@ -228,7 +228,10 @@ if ($ready) {
                 Check 'the drag shows its drop marker' (Test-Marker 'Clients' $labels) "Clients labels: $labels before the drag"
                 Note "while the drag began: $(Get-Said (Get-FreezeLines $from))"
                 Save-ExplorerWindow 'uifreeze-02-drag'
+                $from = (Read-Log).Count
                 Test-Loop 'a tab drag held still' 4 { Test-Marker 'Clients' $labels }
+                $said = Get-Said (Get-FreezeLines $from)
+                Check '  its line names the drag as the step' ($said -match 'step drag$') $said
                 # Back to where it began, so the drop changes nothing.
                 for ($i = 1; $i -le 6; $i++) { [void][QpIn]::SetCursorPos([int]($other.X + 2 + ($at[0] - $other.X - 2) * $i / 6), $at[1]); Start-Sleep -Milliseconds 60 }
             }
