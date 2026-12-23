@@ -43,10 +43,10 @@ The tests live in `tests/PowerPane.Tests`, an SDK-style `net48` NUnit project. I
 
 ### UI tests
 
-The unit tests cannot see Explorer, tabs or file dialogs, so `tests/ui/` holds a UI regression suite that runs the real app against invented demo folders. It runs only in Windows Sandbox or on a GitHub-hosted runner, because it deletes PowerPane's data and drives the desktop, and every script in it refuses to run anywhere else.
+The unit tests cannot see Explorer, tabs or file dialogs, so `tests/ui/` holds a UI regression suite that runs the real app against invented demo folders. It runs only in Windows Sandbox or on a GitHub-hosted runner, because it deletes PowerPane's data and drives the desktop, and its kit, which every job loads, refuses to run anywhere else. `tests/ui/common/selftest.ps1` is the exception: it checks the suite's own rules on sample text, touches no desktop, and runs on any machine.
 
 ```powershell
-pwsh -File tests/ui/sandbox/run-suite.ps1 -Dev   # 18 jobs in Windows Sandbox, about 40 minutes
+pwsh -File tests/ui/sandbox/run-suite.ps1 -Dev   # every job in Windows Sandbox, about 40 minutes
 ```
 
 Run it before every release and after any change in `Explorer/`, `Interop/`, a pane section, `GroupStore`, or the Settings window. It needs Windows 10 or 11 Pro or Enterprise with the Windows Sandbox feature on. [tests/ui/README.md](../tests/ui/README.md) explains the suite in plain English, and [tests/ui/TECHNICAL.md](../tests/ui/TECHNICAL.md) covers the result format, the suite lists and how to add a job.
@@ -55,7 +55,9 @@ Run it before every release and after any change in `Explorer/`, `Interop/`, a p
 
 `.github/workflows/ci.yml` runs on every push to `main` and on every pull request. It calls the same scripts on `windows-latest`: the rules check, build, test, and `scripts/package.ps1`, which makes the installer, the release zip, `SHA256SUMS.txt`, and the release notes. `package.ps1` fails when the zip does not hold exactly `PowerPane.exe`, `PowerPane.exe.config`, `LICENSE`, and `THIRD-PARTY-NOTICES.txt`, or when the notices file has lost one of its copyright lines (#278). It keeps that packaged output as a workflow artifact. Packaging runs on every build so that a broken release step fails a pull request rather than a tag. It also fails when the version in `AssemblyInfo.cs` has no release document and no changelog section yet. `build-and-test` cannot exercise the app itself: Explorer windows, window hooks, and file dialogs need a real desktop.
 
-`.github/workflows/ui-smoke.yml` runs the UI suite on a GitHub-hosted runner, whose throwaway machine has an interactive desktop, on every pull request and push to `main` that changes more than Markdown or `docs/`. It runs the jobs in `tests/ui/ci.txt`, which is calibrated separately from the Sandbox list, and uploads the logs and screenshots as the `ui-smoke` artifact. It is not a required check, and it stays separate from `build-and-test`.
+`.github/workflows/ui-smoke.yml` runs the UI suite on a GitHub-hosted runner, whose throwaway machine has an interactive desktop, on every pull request and push to `main` that changes more than Markdown or `docs/`. It runs the jobs in `tests/ui/ci.txt`, which is calibrated separately from the Sandbox list, and uploads the logs and screenshots as the `ui-smoke` artifact. It is not a required check, and it stays separate from `build-and-test`. Its summary also counts what PowerPane logged during each job, and the artifact holds each job's app log.
+
+`.github/workflows/ui-probe.yml` runs chosen UI jobs on the same kind of runner by hand, one, three or five times each, to try a job there before it joins `ci.txt`. Both UI workflows name `windows-2025` instead of `windows-latest`, because `ci.txt` is calibrated for that Windows.
 
 `scripts/check-rules.ps1` runs first, in CI and at the start of `scripts/test.ps1`. It checks the rules that still compile and pass every test when broken:
 
@@ -64,6 +66,10 @@ Run it before every release and after any change in `Explorer/`, `Interop/`, a p
 - No tracked text file holds a raw private-use character (U+E000 to U+F8FF). That covers code, XAML, scripts, and documentation, chosen by file extension so images and icons are skipped. Icon glyphs are written as `"\uE713"` in C# and `&#xE713;` in XAML, because some editors and tools drop the raw characters without a trace. One such edit once emptied every icon on the Settings Pane page.
 - No test uses `SettingsStore`'s default constructor.
 - `packaging/Install.ps1` and `packaging/Uninstall.ps1`, which nothing runs in CI, still match the setup program. Neither may stop PowerPane with `Stop-Process` or `taskkill`, and both must pass `--exit`. `Install.ps1` must find every file before it closes the app and must install the same files as `Installer.iss`'s `[Files]` section. `Uninstall.ps1` must close the app before it removes anything, and must remove the Start menu shortcut named by `ShortcutRepair.LinkName`, which `Installer.iss` must also use. The scripts are read with the PowerShell parser, so comments do not count.
+- Every tracked PowerShell script under `tests/ui/` starts with a UTF-8 byte-order mark. Windows PowerShell 5.1 runs those scripts and reads a file without the mark as ANSI.
+- Every job in `tests/ui/ci.txt` is also in `tests/ui/suite.txt` with the same script, and no list names a job twice.
+- A known-failure pattern appears only on `settings` and `beside-edges` in `ci.txt`, and only on `beside-edges` in `suite.txt`. Accepting another one is the maintainer's decision, and it needs an edit in the rules check as well. The check cannot see a pattern that was widened.
+- `ci.yml` never names `tests/ui`, so no UI step can reach `build-and-test`.
 
 A failure lists every file and line that breaks a rule.
 

@@ -16,7 +16,11 @@ param([string]$Exe, [switch]$Dev, [string[]]$Only, [string]$Label, [switch]$Keep
 $ErrorActionPreference = 'Stop'
 $ui = Split-Path $PSScriptRoot -Parent
 $repo = Split-Path (Split-Path $ui -Parent) -Parent
+# The rules that read the lists and the logs are checked before a Sandbox opens for half an hour.
+& (Join-Path $ui 'common\selftest.ps1')
+if ($LASTEXITCODE -ne 0) { throw 'The suite''s own rules failed their self-test; see the list above.' }
 . (Join-Path $ui 'common\suite-list.ps1')
+. (Join-Path $ui 'common\app-log.ps1')
 if (-not $Suite) { $Suite = Join-Path $ui 'suite.txt' }
 if (-not $OutDir) { $OutDir = Join-Path $ui 'out\runs' }
 if ($Dev) { $Exe = Join-Path $repo 'PowerPane\bin\x64\Release\PowerPane.exe' }
@@ -52,7 +56,13 @@ New-Item -ItemType Directory -Force $runDir | Out-Null
 
 function Start-Suite-Sandbox {
     for ($try = 1; $try -le 3; $try++) {
-        try { & (Join-Path $PSScriptRoot 'start.ps1') -Exe $Exe | Out-Host; return }
+        try {
+            & (Join-Path $PSScriptRoot 'start.ps1') -Exe $Exe | Out-Host
+            # start.ps1 stages a new exchange folder. This keeps an app log from before a restart out of
+            # the next job's folder even if that ever changes.
+            Clear-LatestAppLogs $outIo
+            return
+        }
         catch {
             # After stop.ps1, Windows can hold the staged kit folder for a few seconds.
             "start attempt $try failed: $($_.Exception.Message)" | Out-Host
@@ -93,24 +103,30 @@ $resetFile = Join-Path $ui 'kit\reset-world.ps1'
 $fresh = $true
 $rows = @()
 $n = 0
+$tag = ''
 foreach ($job in $jobs) {
     $n++
-    $tag = '{0:00}-{1}' -f $n, $job.Name
+    $ended = $tag
+    $tag = Get-JobTag $n $job.Name
     if (-not $fresh) {
         $resetLog = Invoke-SandboxJob "$tag-reset" $resetFile 150
         if ($null -eq $resetLog) {
             "reset before $($job.Name) timed out; restarting the Sandbox"
-            Stop-Suite-Sandbox; Start-Suite-Sandbox
         } else { Set-Content (Join-Path $runDir "$tag-reset.log") $resetLog }
+        Receive-AppLogs $outIo $runDir $ended (Get-AppLogLoss 'reset' ($null -eq $resetLog) $true)
+        if ($null -eq $resetLog) { Stop-Suite-Sandbox; Start-Suite-Sandbox }
     }
     $t0 = Get-Date
     "[$n/$($jobs.Count)] $($job.Name) (timeout $($job.Timeout) s)"
     $text = Invoke-SandboxJob $tag $job.File $job.Timeout
     $secs = [int]((Get-Date) - $t0).TotalSeconds
     Save-Shots $t0 $tag
+    # The restart below discards the app's data, and no reset runs first to save its logs.
+    $lost = Get-AppLogLoss 'job' ($null -eq $text) $true
+    if ($lost) { Receive-AppLogs $outIo $runDir $tag $lost }
     if ($null -eq $text) {
         $partial = Join-Path $outIo "$tag.log"
-        if (Test-Path $partial) { Copy-Item $partial (Join-Path $runDir "$tag.log") }
+        if (Test-Path $partial) { Copy-LogAsUtf8 $partial (Join-Path $runDir "$tag.log") }
         $v = New-TimeoutVerdict $job.Timeout
         "  TIMEOUT; restarting the Sandbox"
         Stop-Suite-Sandbox; Start-Suite-Sandbox
@@ -121,13 +137,24 @@ foreach ($job in $jobs) {
         $fresh = $false
     }
     "  $($v.Verdict)  passes=$($v.Passes) fails=$($v.Fails) known=$($v.Known) errors=$($v.Errors) $($secs) s $(if ($v.FirstFail) { '| ' + $v.FirstFail })"
-    $rows += [pscustomobject]@{ Job = $job.Name; Verdict = $v.Verdict; Passes = $v.Passes; Fails = $v.Fails; Known = $v.Known; Errors = $v.Errors; Seconds = $secs; FirstFail = $v.FirstFail }
+    $rows += [pscustomobject]@{ Job = $job.Name; Tag = $tag; Verdict = $v.Verdict; Passes = $v.Passes; Fails = $v.Fails; Known = $v.Known; Errors = $v.Errors; Seconds = $secs; FirstFail = $v.FirstFail }
+}
+# No reset follows the last job, so its logs are saved here. If that job timed out, its logs are already
+# lost, and the Sandbox is a new one that holds nothing of it.
+if (-not $lost) {
+    # The kit's script reads this file: a Sandbox kept open keeps its app running too.
+    if ($Keep) { Set-Content (Join-Path $io 'keep-app.txt') 'run-suite.ps1 -Keep' }
+    $saveLog = Invoke-SandboxJob '99-app-logs' (Join-Path $ui 'kit\save-app-logs.ps1') 90
+    if ($null -ne $saveLog) { Set-Content (Join-Path $runDir '99-app-logs.log') $saveLog }
+    Receive-AppLogs $outIo $runDir $tag (Get-AppLogLoss 'save' ($null -eq $saveLog) $true)
 }
 if (-not $Keep) { Stop-Suite-Sandbox }
 
 $overall = Get-SuiteOverall $rows
 $minutes = [Math]::Round(((Get-Date) - $started).TotalMinutes, 1)
 Format-SuiteSummary "Sandbox suite run $stamp" $Exe $Label $minutes $overall $rows | Set-Content (Join-Path $runDir 'summary.md') -Encoding UTF8
+# A report only, added after the verdict above is settled.
+Add-AppLogSummary { Read-AppLogs $runDir $rows.Tag } @(Join-Path $runDir 'summary.md')
 ''
 $rows | Format-Table Job, Verdict, Passes, Fails, Known, Errors, Seconds -AutoSize | Out-String | Write-Output
 "SUITE: $overall in $minutes min. Summary: $(Join-Path $runDir 'summary.md')"

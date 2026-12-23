@@ -1,23 +1,32 @@
 ﻿# Runs a suite list (tests\ui\ci.txt by default) directly on a GitHub-hosted Windows runner, for the
-# ui-smoke workflow. A hosted runner is a throwaway machine with an interactive desktop, so the jobs
-# run on its desktop instead of in Windows Sandbox. The jobs, the demo world and the verdict rules are
-# the same ones the Sandbox suite uses; only the transport differs.
+# ui-smoke and ui-probe workflows. A hosted runner is a throwaway machine with an interactive desktop,
+# so the jobs run on its desktop instead of in Windows Sandbox. The jobs, the demo world and the verdict
+# rules are the same ones the Sandbox suite uses; only the transport differs.
 #
 # Usage (from .github\workflows\ui-smoke.yml):
 #   pwsh -File tests\ui\ci\run-on-runner.ps1 -Exe PowerPane\bin\x64\Release\PowerPane.exe -OutDir $env:RUNNER_TEMP\ui-smoke
+# From .github\workflows\ui-probe.yml, to try jobs that are not in ci.txt yet:
+#   pwsh -File tests\ui\ci\run-on-runner.ps1 -Exe <exe> -Probe -Only tab-style,tabs -Repeat 3
 #
 # It refuses to run anywhere but a GitHub-hosted runner, because it deletes PowerPane's data and
 # drives the desktop. Exits 1 when any job does not pass.
-param([Parameter(Mandatory)][string]$Exe, [string]$List, [string]$OutDir, [string[]]$Only, [string]$Label)
+param([Parameter(Mandatory)][string]$Exe, [string]$List, [string]$OutDir, [string[]]$Only, [string]$Label,
+      [switch]$Probe, [ValidateRange(1, 5)][int]$Repeat = 1)
 $ErrorActionPreference = 'Stop'
 $ui = Split-Path $PSScriptRoot -Parent
 . (Join-Path $ui 'kit\guard.ps1')
 if ($env:USERNAME -eq 'WDAGUtilityAccount') { throw 'Inside Windows Sandbox, use the kit''s own job loop (sandbox\run-suite.ps1 on the host).' }
 . (Join-Path $ui 'common\suite-list.ps1')
+. (Join-Path $ui 'common\app-log.ps1')
 if (-not $List) { $List = Join-Path $ui 'ci.txt' }
 if (-not $OutDir) { $OutDir = Join-Path $env:RUNNER_TEMP 'ui-smoke' }
 $Exe = (Resolve-Path $Exe).Path
-$jobs = Read-SuiteList $List $ui $Only
+$from = Split-Path $List -Leaf
+if ($Probe) {
+    $jobs = @(Read-ProbeList $List (Join-Path $ui 'suite.txt') $ui $Only)
+    $from += ', then suite.txt without known patterns'
+} else { $jobs = Read-SuiteList $List $ui $Only }
+$jobs = @(Expand-SuiteRepeat $jobs $Repeat)
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 
 # Stage the same folders the Sandbox maps, so every job and library path works unchanged.
@@ -58,7 +67,7 @@ $os = Get-CimInstance Win32_OperatingSystem
 Add-Type -AssemblyName System.Windows.Forms
 $screen = [System.Windows.Forms.SystemInformation]::VirtualScreen
 "Runner: $($os.Caption) build $($os.BuildNumber), screen $($screen.Width)x$($screen.Height), session $((Get-Process -Id $PID).SessionId)"
-"Suite: $($jobs.Count) job(s) from $(Split-Path $List -Leaf) against $app $((Get-Item $Exe).VersionInfo.FileVersion)"
+"Suite: $($jobs.Count) job(s) from $from against $app $((Get-Item $Exe).VersionInfo.FileVersion)"
 $started = Get-Date
 
 $world = Invoke-RunnerJob '00-world' (Join-Path $ui 'kit\build-world.ps1') 180
@@ -67,12 +76,18 @@ if ($null -eq $world -or $world -notmatch 'running: True') { throw "The demo wor
 
 $rows = @()
 $n = 0
+$tag = ''
 foreach ($job in $jobs) {
     $n++
-    $tag = '{0:00}-{1}' -f $n, $job.Name
+    $ended = $tag
+    $tag = Get-JobTag $n $job.Name
     if ($n -gt 1) {
         $resetLog = Invoke-RunnerJob "$tag-reset" (Join-Path $ui 'kit\reset-world.ps1') 150
         Set-Content (Join-Path $OutDir "$tag-reset.log") $(if ($null -eq $resetLog) { 'reset timed out' } else { $resetLog })
+        # Also after a timeout of the job or of this reset: the machine is the same one, so what the kit
+        # saved is still the log of the job that ended. A reset that stopped before it deleted the app's
+        # data leaves those lines at the start of the next job's log too.
+        Receive-AppLogs $outIo $OutDir $ended (Get-AppLogLoss 'reset' ($null -eq $resetLog) $false)
     }
     $t0 = Get-Date
     "[$n/$($jobs.Count)] $($job.Name) (timeout $($job.Timeout) s)"
@@ -80,23 +95,28 @@ foreach ($job in $jobs) {
     $secs = [int]((Get-Date) - $t0).TotalSeconds
     Save-Shots $t0 $tag
     $partial = Join-Path $outIo "$tag.log"
-    if (Test-Path $partial) { Copy-Item $partial (Join-Path $OutDir "$tag.log") -Force }
+    if (Test-Path $partial) { Copy-LogAsUtf8 $partial (Join-Path $OutDir "$tag.log") }
     $v = if ($null -eq $text) { New-TimeoutVerdict $job.Timeout } else { Get-Verdict $text $job }
     "  $($v.Verdict)  passes=$($v.Passes) fails=$($v.Fails) known=$($v.Known) errors=$($v.Errors) $($secs) s $(if ($v.FirstFail) { '| ' + $v.FirstFail })"
-    $rows += [pscustomobject]@{ Job = $job.Name; Verdict = $v.Verdict; Passes = $v.Passes; Fails = $v.Fails; Known = $v.Known; Errors = $v.Errors; Seconds = $secs; FirstFail = $v.FirstFail }
+    $rows += [pscustomobject]@{ Job = $job.Name; Tag = $tag; Verdict = $v.Verdict; Passes = $v.Passes; Fails = $v.Fails; Known = $v.Known; Errors = $v.Errors; Seconds = $secs; FirstFail = $v.FirstFail }
 }
 
-# Keep the app's own logs with the run: they hold the attach and timing lines the jobs read.
-$logs = Join-Path $env:APPDATA "$app\Logs"
-if (Test-Path $logs) { Copy-Item $logs (Join-Path $OutDir 'app-logs') -Recurse -Force }
+# No reset follows the last job, so the kit closes the app and saves that job's logs here.
+$saveLog = Invoke-RunnerJob '99-app-logs' (Join-Path $ui 'kit\save-app-logs.ps1') 90
+Set-Content (Join-Path $OutDir '99-app-logs.log') $(if ($null -eq $saveLog) { 'saving the app logs timed out' } else { $saveLog })
+Receive-AppLogs $outIo $OutDir $tag (Get-AppLogLoss 'save' ($null -eq $saveLog) $false)
 
 $overall = Get-SuiteOverall $rows
 $minutes = [Math]::Round(((Get-Date) - $started).TotalMinutes, 1)
-$md = Format-SuiteSummary 'UI smoke run on a GitHub-hosted runner' $Exe $Label $minutes $overall $rows
+$title = if ($Probe) { 'UI probe of chosen jobs on a GitHub-hosted runner' } else { 'UI smoke run on a GitHub-hosted runner' }
+$md = Format-SuiteSummary $title $Exe $Label $minutes $overall $rows
 $md += @('', "Runner: $($os.Caption) build $($os.BuildNumber), screen $($screen.Width)x$($screen.Height).")
 $md | Set-Content (Join-Path $OutDir 'summary.md') -Encoding UTF8
 if ($env:GITHUB_STEP_SUMMARY) { $md | Add-Content $env:GITHUB_STEP_SUMMARY -Encoding UTF8 }
+# A report only, added after the verdict above is settled.
+Add-AppLogSummary { Read-AppLogs $OutDir $rows.Tag } @((Join-Path $OutDir 'summary.md'), $env:GITHUB_STEP_SUMMARY)
 ''
 $rows | Format-Table Job, Verdict, Passes, Fails, Known, Errors, Seconds -AutoSize | Out-String | Write-Output
-"SUITE: $overall in $minutes min."
+# A probe never prints the SUITE line, which stands for the whole list.
+"$(if ($Probe) { 'PROBE' } else { 'SUITE' }): $overall in $minutes min."
 if ($overall -like 'FAIL*') { exit 1 } else { exit 0 }

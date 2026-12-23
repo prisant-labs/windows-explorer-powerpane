@@ -77,10 +77,9 @@ function New-DemoWorld {
     Open-DemoExplorer
 }
 
-# Puts the Sandbox back to the state New-DemoWorld left it in, without restarting the Sandbox:
-# stops the app, closes Explorer windows, file dialogs and helper windows a job left open, puts the
-# theme back, deletes the app's data, and builds the world again. Returns one line per step.
-function Reset-DemoWorld {
+# Closes the app with --exit, as a person would, and waits for it and its watchdog, so its log holds the
+# shutdown lines. Returns a line only when it had to stop the app.
+function Stop-DemoApp {
     $app = $script:WorldApp
     $exe = "C:\$app\$app.exe"
     if (Get-Process $app -ErrorAction SilentlyContinue) {
@@ -90,8 +89,40 @@ function Reset-DemoWorld {
     }
     $left = @(Get-Process $app -ErrorAction SilentlyContinue)
     if ($left.Count) { $left | Stop-Process -Force; "reset: $app did not exit within 20 s and was stopped" }
+}
+
+# Copies the app's logs to the exchange folder, where the runner on the other side picks them up for the
+# job that just ended (common\suite-list.ps1, Receive-AppLogs). The old copy goes first, so a job whose
+# logs are missing never gets the logs of the job before it. When a file of the old copy cannot be
+# deleted, because another program holds it open, old-logs.txt tells the runner to take none. The logs
+# hold only the demo world's paths, and guard.ps1 above keeps this off any real desktop.
+function Save-AppLogs {
+    $latest = 'C:\PowerPaneIO\out\app-logs-latest'
+    if (Test-Path $latest) { Remove-Item $latest -Recurse -Force -ErrorAction SilentlyContinue }
+    if (@(Get-ChildItem $latest -Recurse -File -Force -ErrorAction SilentlyContinue).Count) {
+        'could not be deleted' | Set-Content (Join-Path $latest 'old-logs.txt')
+        "app logs: not saved, because the old copy at $latest could not be deleted"
+        return
+    }
+    $logs = Join-Path $env:APPDATA "$($script:WorldApp)\Logs"
+    if (-not (Test-Path $logs)) { "app logs: none at $logs"; return }
+    # The contents, not the folder: Copy-Item puts a folder inside a target that still exists.
+    New-Item -ItemType Directory -Force $latest | Out-Null
+    Copy-Item (Join-Path $logs '*') $latest -Recurse -Force
+    "app logs: saved $(@(Get-ChildItem $latest -File).Count) file(s)"
+}
+
+# Puts the Sandbox back to the state New-DemoWorld left it in, without restarting the Sandbox:
+# stops the app, saves its logs, closes Explorer windows, file dialogs and helper windows a job left
+# open, puts the theme back, deletes the app's data, and builds the world again. Returns one line per
+# step.
+function Reset-DemoWorld {
+    $app = $script:WorldApp
+    Stop-DemoApp
     # A job may also have started another build, such as an old control copy.
     Get-Process PowerPane, QuickPane -ErrorAction SilentlyContinue | Stop-Process -Force
+    # Between the exit above and the delete below, so the log has its last lines and is still there.
+    Save-AppLogs
 
     # File dialogs come from helper PowerShell hosts the jobs start; other windows from small tools.
     $self = $PID

@@ -2,10 +2,16 @@
 # and writes the run summary. Both runners must read a job the same way, so the rules live here once.
 # Runs on the host or the runner, never inside a job. Works in PowerShell 7 and Windows PowerShell 5.1.
 
+# pwsh -File passes "-Only a,b" as the single string "a,b", so it is split here.
+function Split-JobNames([string[]]$Only) {
+    $Only | ForEach-Object { "$_".Split(',') } | ForEach-Object { $_.Trim() } | Where-Object { $_ }
+}
+
 # A suite list has one job per line: name | script | timeout in seconds | fail pattern | pass pattern |
 # known pattern. Columns are separated by a "|" with a space on each side, so a pattern may use "|"
 # without spaces for alternation. A "-" leaves a column empty. Lines starting with # are notes.
-# Script paths are relative to tests\ui.
+# Script paths are relative to tests\ui. A name in -Only that the list does not hold throws, because a
+# run that quietly left out a misspelled job would still end in SUITE: PASS.
 function Read-SuiteList([string]$Path, [string]$Root, [string[]]$Only) {
     $jobs = foreach ($line in Get-Content $Path) {
         if ($line -match '^\s*(#|$)') { continue }
@@ -15,15 +21,49 @@ function Read-SuiteList([string]$Path, [string]$Root, [string[]]$Only) {
             FailPattern = $(if ($f.Count -gt 3) { $f[3] } else { '' }); PassPattern = $(if ($f.Count -gt 4) { $f[4] } else { '' })
             KnownPattern = $(if ($f.Count -gt 5) { $f[5] } else { '' }) }
     }
-    # pwsh -File passes "-Only a,b" as the single string "a,b", so split it here.
     if ($Only) {
-        $Only = @($Only | ForEach-Object { $_.Split(',') } | ForEach-Object { $_.Trim() })
+        $Only = @(Split-JobNames $Only)
+        $unknown = @($Only | Where-Object { @($jobs | ForEach-Object { $_.Name }) -notcontains $_ })
+        if ($unknown.Count) { throw "No job named $($unknown -join ', ') in $(Split-Path $Path -Leaf)." }
         $jobs = @($jobs | Where-Object { $Only -contains $_.Name })
     }
     if (-not $jobs) { throw 'No suite jobs selected.' }
     foreach ($j in $jobs) { if (-not (Test-Path $j.File)) { throw "Suite job $($j.Name): $($j.File) is missing." } }
     return @($jobs)
 }
+
+# The jobs of a probe, which tries jobs on the runner before they join ci.txt. A job comes from ci.txt when
+# it is there. Otherwise it comes from suite.txt without its known pattern, because a failure that is
+# accepted in the Sandbox must not pass on the runner. The names are required: a probe that ran the whole
+# list by accident would hold a runner for hours.
+function Read-ProbeList([string]$CiList, [string]$SuiteList, [string]$Root, [string[]]$Only) {
+    $names = @(Split-JobNames $Only | Select-Object -Unique)
+    if (-not $names.Count) { throw 'A probe needs the names of its jobs. Pass them with -Only.' }
+    $ci = Read-SuiteList $CiList $Root $null
+    $suite = Read-SuiteList $SuiteList $Root $null
+    $unknown = @($names | Where-Object { $ci.Name -notcontains $_ -and $suite.Name -notcontains $_ })
+    if ($unknown.Count) { throw "No job named $($unknown -join ', ') in $(Split-Path $CiList -Leaf) or $(Split-Path $SuiteList -Leaf)." }
+    foreach ($name in $names) {
+        $job = $ci | Where-Object { $_.Name -eq $name } | Select-Object -First 1
+        if (-not $job) {
+            $job = $suite | Where-Object { $_.Name -eq $name } | Select-Object -First 1
+            $job.KnownPattern = ''
+        }
+        $job
+    }
+}
+
+# Lists each job as many times as it should run, as "tabs #1", "tabs #2". Each repeat is a row of its own,
+# so one failed repeat fails the run.
+function Expand-SuiteRepeat($Jobs, [int]$Repeat) {
+    foreach ($job in $Jobs) {
+        if ($Repeat -le 1) { $job; continue }
+        for ($i = 1; $i -le $Repeat; $i++) { $copy = $job.PSObject.Copy(); $copy.Name = "$($job.Name) #$i"; $copy }
+    }
+}
+
+# The start of every file name a job leaves in the run folder, such as 07-settings or 02-tabs-2.
+function Get-JobTag([int]$Number, [string]$Name) { '{0:00}-{1}' -f $Number, ($Name -replace ' #', '-') }
 
 # Reads a job's verdict from its log. A RESULT line decides; otherwise FAIL and PASS lines, plus the
 # suite list's own patterns for jobs that predate those lines. A FAIL line that matches the job's known
@@ -53,6 +93,56 @@ function Get-Verdict([string]$Text, $Job) {
 
 function New-TimeoutVerdict([int]$Seconds) {
     [pscustomobject]@{ Verdict = 'TIMEOUT'; Passes = 0; Fails = 0; Known = 0; Errors = 0; FirstFail = "no result within $Seconds s" }
+}
+
+# Keeps a job's log as UTF-8. Windows PowerShell writes redirected output as UTF-16, and a plain search
+# finds nothing in that. The log is opened for sharing, because a job that timed out may still hold it.
+function Copy-LogAsUtf8([string]$From, [string]$To) {
+    $stream = New-Object IO.FileStream($From, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]'ReadWrite, Delete'))
+    try { $text = (New-Object IO.StreamReader($stream, [Text.Encoding]::UTF8, $true)).ReadToEnd() } finally { $stream.Dispose() }
+    Set-Content $To $text -Encoding UTF8 -NoNewline
+}
+
+# The kit saves the app's logs in <exchange>\out\app-logs-latest just before it deletes the app's data
+# (kit\world.ps1, Save-AppLogs). That happens in the reset before the next job, so the logs there always
+# belong to the job that just ended.
+function Clear-LatestAppLogs([string]$OutIo) {
+    $latest = Join-Path $OutIo 'app-logs-latest'
+    if (Test-Path $latest) { Remove-Item $latest -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+# Says why the logs of a job are lost, or '' when they can be kept. $Step is what ran: the job itself, the
+# reset after it, or the save after the last job. Only a timeout loses them, and only in the Sandbox,
+# which is restarted after one. A hosted runner stays the same machine, so the next reset still finds them.
+function Get-AppLogLoss([ValidateSet('job', 'reset', 'save')][string]$Step, [bool]$TimedOut, [bool]$Restarts) {
+    if (-not ($TimedOut -and $Restarts)) { return '' }
+    switch ($Step) {
+        'job' { return 'it timed out, and the Sandbox was restarted' }
+        'reset' { return 'the reset after it timed out' }
+        'save' { return 'saving it timed out' }
+    }
+}
+
+# Moves those logs to <run>\app-logs\<tag>, where the tag names the job that ended. $Lost says why the
+# logs cannot be that job's, such as a timeout that restarted the Sandbox. A job without logs gets one
+# "no log collected" line and no folder. It never throws, because missing evidence must not end a run.
+function Receive-AppLogs([string]$OutIo, [string]$RunDir, [string]$Tag, [string]$Lost) {
+    $latest = Join-Path $OutIo 'app-logs-latest'
+    $to = Join-Path $RunDir "app-logs\$Tag"
+    if (-not $Lost -and (Test-Path (Join-Path $latest 'old-logs.txt'))) { $Lost = 'the kit could not delete the logs of an earlier job' }
+    if (-not $Lost -and -not (Test-Path (Join-Path $latest 'debug.log'))) { $Lost = 'the kit saved none' }
+    if (-not $Lost) {
+        try {
+            # Copied and then deleted, not moved: a hosted runner keeps the two folders on different drives.
+            New-Item -ItemType Directory -Force (Split-Path $to -Parent) | Out-Null
+            Copy-Item $latest $to -Recurse -Force -ErrorAction Stop
+        } catch {
+            $Lost = $_.Exception.Message
+            if (Test-Path $to) { Remove-Item $to -Recurse -Force -ErrorAction SilentlyContinue }
+        }
+    }
+    Clear-LatestAppLogs $OutIo
+    if ($Lost) { "  no log collected for ${Tag}: $Lost" }
 }
 
 # Returns the summary as Markdown lines: a header that names the build, then one row per job.

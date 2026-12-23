@@ -278,6 +278,73 @@ if (-not $linkMatch.Success -or -not $appNameMatch.Success) {
     }
 }
 
+# 7. Windows PowerShell 5.1 runs the UI kit and its jobs, and it reads a file without a byte-order mark as
+#    ANSI, so one accented character or dash changes what a job types or compares. Many editors and tools
+#    write no mark. Only tracked files count: the copies under tests/ui/out are written by the runner.
+if ($tracked.Count -gt 0) {
+    $uiScripts = @($tracked | Where-Object { $_ -like 'tests/ui/*.ps1' })
+} else {
+    $uiScripts = @(Get-SourceFiles 'tests/ui' @('*.ps1') | ForEach-Object { Get-RelativePath $_ } | Where-Object { $_ -notlike 'tests/ui/out/*' })
+}
+foreach ($rel in $uiScripts) {
+    $full = Join-Path $root $rel
+    if (-not (Test-Path -LiteralPath $full -PathType Leaf)) { continue }
+    $bytes = [System.IO.File]::ReadAllBytes($full)
+    if ($bytes.Length -lt 3 -or $bytes[0] -ne 0xEF -or $bytes[1] -ne 0xBB -or $bytes[2] -ne 0xBF) {
+        $failures.Add("$rel has no UTF-8 byte-order mark, so Windows PowerShell 5.1 reads it as ANSI. Save it as UTF-8 with a byte-order mark.")
+    }
+}
+
+# 8. tests/ui/ci.txt and tests/ui/suite.txt are edited by hand. A job that only the runner knows is never
+#    run before a release, and two jobs with one name share their log files. The lists are read by the
+#    suite's own reader, so this check and the runners cannot disagree about a line.
+$uiLists = [ordered]@{}
+try {
+    . (Join-Path $root 'tests/ui/common/suite-list.ps1')
+    $uiListNames = @('suite.txt', 'ci.txt')
+} catch {
+    # Without the reader there are no lists, so rules 8 and 9 have nothing to check. The run fails here, and
+    # still prints what the other rules found.
+    $uiListNames = @()
+    $failures.Add("tests/ui/common/suite-list.ps1 cannot be loaded, so rules 8 and 9 did not run: $($_.Exception.Message -replace '\s+', ' ')")
+}
+foreach ($name in $uiListNames) {
+    try { $uiLists[$name] = @(Read-SuiteList (Join-Path $root "tests/ui/$name") (Join-Path $root 'tests/ui') $null) }
+    catch { $uiLists[$name] = @(); $failures.Add("tests/ui/$name cannot be read: $($_.Exception.Message)") }
+    foreach ($group in @($uiLists[$name] | Group-Object Name | Where-Object { $_.Count -gt 1 })) {
+        $failures.Add("tests/ui/$name lists the job $($group.Name) $($group.Count) times. Each name must be unique.")
+    }
+}
+foreach ($job in $uiLists['ci.txt']) {
+    $twin = @($uiLists['suite.txt'] | Where-Object { $_.Name -eq $job.Name })
+    if ($twin.Count -eq 0) {
+        $failures.Add("tests/ui/ci.txt lists the job $($job.Name), but tests/ui/suite.txt does not. Every runner job must also run in the Sandbox.")
+    } elseif ($twin.File -notcontains $job.File) {
+        $failures.Add("tests/ui/ci.txt and tests/ui/suite.txt give the job $($job.Name) different scripts.")
+    }
+}
+
+# 9. A known pattern lets a failing check pass, and accepting one is the maintainer's decision. A new one
+#    therefore needs an edit here too, where a review sees it. This cannot see a pattern that was widened.
+$knownAllowed = @{ 'suite.txt' = @('beside-edges'); 'ci.txt' = @('settings', 'beside-edges') }
+foreach ($name in $uiLists.Keys) {
+    foreach ($job in $uiLists[$name]) {
+        if ($job.KnownPattern -and $knownAllowed[$name] -notcontains $job.Name) {
+            $failures.Add("tests/ui/$name gives the job $($job.Name) a known pattern. Accepting a new known failure is the maintainer's decision.")
+        }
+    }
+}
+
+# 10. ci.yml holds build-and-test, the one required check. The UI suite can fail for reasons that have
+#     nothing to do with a change, so it stays in its own optional workflow.
+$n = 0
+foreach ($line in Get-Content (Join-Path $root '.github/workflows/ci.yml')) {
+    $n++
+    if ($line -match 'tests[\\/]+ui\b') {
+        $failures.Add(".github/workflows/ci.yml:$n names tests/ui. The UI suite never runs in build-and-test.")
+    }
+}
+
 if ($failures.Count -gt 0) {
     Write-Host "check-rules: $($failures.Count) violation(s) of the rules in AGENTS.md"
     $failures | ForEach-Object { Write-Host "  $_" }

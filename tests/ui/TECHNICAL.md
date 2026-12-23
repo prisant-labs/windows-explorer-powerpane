@@ -6,20 +6,23 @@ This page is for people who run, change or extend the UI suite. [README.md](READ
 
 | Path | What it holds | Runs where |
 |---|---|---|
-| `suite.txt` | The Sandbox suite list: 20 jobs, in order, with their timeouts and patterns | Read by `sandbox/run-suite.ps1` |
+| `suite.txt` | The Sandbox suite list: the jobs, in order, with their timeouts and patterns | Read by `sandbox/run-suite.ps1` |
 | `ci.txt` | The runner suite list, calibrated separately | Read by `ci/run-on-runner.ps1` |
 | `kit/guard.ps1` | The check that stops every kit script outside Windows Sandbox or a GitHub-hosted runner | Everywhere the kit runs |
 | `kit/world.ps1` | The demo world: invented folders, two PowerPane groups, the running app, one Explorer window, and `Reset-DemoWorld` | Sandbox and runner |
 | `kit/inside.ps1` | The Sandbox's logon script: builds the world, then runs jobs from the inbox one at a time | Sandbox |
 | `kit/build-world.ps1`, `kit/reset-world.ps1` | Build the world once, or put it back between jobs | Sandbox and runner |
+| `kit/save-app-logs.ps1` | Closes the app and saves its logs after the last job, which no reset follows | Sandbox and runner |
 | `kit/helpers.ps1` | UI Automation and Win32 helpers: `Invoke-ClickName`, `Open-SaveDialog`, `Get-DialogPaneKind`, `Get-TabLayout`, `Save-Screen` and more | Inside jobs |
 | `kit/suite-lib.ps1` | `Check` and `Write-Result`, the result contract for new jobs | Inside jobs |
 | `lib/pane.ps1`, `lib/ux-audit.ps1` | Libraries that several jobs dot-source from `C:\PowerPaneIO\lib` | Inside jobs |
-| `jobs/*.ps1` | The 16 suite jobs, one file per suite-list name | Inside jobs |
+| `jobs/*.ps1` | The suite jobs, one file per suite-list name | Inside jobs |
 | `common/suite-list.ps1` | Reading a suite list, scoring a log (`Get-Verdict`) and writing the summary, shared by both runners | Host and runner |
+| `common/app-log.ps1` | Counting what the app logged during each job, for the table in the summary | Host and runner |
+| `common/selftest.ps1` | Checks the rules in `common/` on sample text. It starts no app and reads no desktop, so it is safe anywhere. `run-suite.ps1`, `ui-smoke` and `ui-probe` run it first | Host and runner |
 | `sandbox/start.ps1`, `job.ps1`, `stop.ps1` | Start a Sandbox, run one job in it, close it | Developer's PC |
 | `sandbox/run-suite.ps1` | The Sandbox suite runner | Developer's PC |
-| `ci/run-on-runner.ps1` | The runner suite runner, for `.github/workflows/ui-smoke.yml` | GitHub-hosted runner |
+| `ci/run-on-runner.ps1` | The runner suite runner, for `.github/workflows/ui-smoke.yml` and `ui-probe.yml` | GitHub-hosted runner |
 | `out/` | Staged kit, exchange folder, run folders and screenshots. Git ignores it. | Developer's PC |
 
 Jobs run under Windows PowerShell 5.1, because that is the PowerShell a clean Windows ships with. The host scripts run under PowerShell 7 (`pwsh`). Job files are saved as UTF-8 with a byte-order mark, because Windows PowerShell 5.1 reads a file without one as ANSI.
@@ -31,7 +34,7 @@ Jobs run under Windows PowerShell 5.1, because that is the PowerShell a clean Wi
 - The user is `WDAGUtilityAccount`, the account Windows Sandbox always signs in with.
 - `GITHUB_ACTIONS` is `true` and `RUNNER_ENVIRONMENT` is `github-hosted`. GitHub sets the second variable only on the throwaway machines it provides. A self-hosted runner is somebody's real computer, so the guard refuses it too.
 
-`helpers.ps1` and `world.ps1` dot-source the guard first, and every job dot-sources `helpers.ps1`, so a job started on a developer's desktop stops before it touches anything. `ci/run-on-runner.ps1` dot-sources it as well. The host-side scripts in `sandbox/` do not need it, because they only start and talk to a Sandbox.
+`helpers.ps1` and `world.ps1` dot-source the guard first, and every job and every other kit script that acts loads one of those two from `C:\PowerPaneKit`, so a job started on a developer's desktop stops before it touches anything. That holds only where `C:\PowerPaneKit` exists: without it, the dot-source fails and the script carries on, so never start a file in `kit/` or `jobs/` directly. `inside.ps1` also creates its exchange folders and starts its log before it loads the guard. `ci/run-on-runner.ps1` dot-sources the guard as well. The host-side scripts in `sandbox/` do not need it, because they only start and talk to a Sandbox.
 
 The guard exists because `Reset-DemoWorld` deletes `%APPDATA%\PowerPane` and `%LOCALAPPDATA%\PowerPane`, stops every PowerPane process, and closes every Explorer window. On a real desktop that wipes the user's pins and settings. The repository's hard rule against running `PowerPane.exe` on a developer's desktop applies here too.
 
@@ -50,14 +53,16 @@ sequenceDiagram
     loop each job in suite.txt
         H->>L: reset-world.ps1 into the inbox (not before the first job)
         L-->>H: NN-name-reset.done
+        H->>H: move the app's logs to app-logs/, for the job before this one
         H->>L: the job into the inbox
         L->>J: run it, every stream to out/NN-name.log
         J-->>L: PASS and FAIL lines, maybe RESULT
         L-->>H: NN-name.done
         H->>H: Get-Verdict, move log and screenshots to the run folder
     end
+    H->>L: save-app-logs.ps1, for the last job
     H->>S: stop.ps1
-    H->>H: summary.md, then SUITE: PASS or FAIL
+    H->>H: summary.md with the app-log table, then SUITE: PASS or FAIL
 ```
 
 The Sandbox maps two folders. `C:\PowerPaneKit` is read-only and holds the kit scripts and the app. `C:\PowerPaneIO` is writable and holds `inbox`, `out` and `lib`. The host drops a job into `inbox`, and the Sandbox's loop moves it to `out`, runs it, and writes `<name>.done` when it ends.
@@ -66,7 +71,25 @@ The loop runs one job at a time, so a hung job would block every job after it. W
 
 ### How a runner run differs
 
-`ci/run-on-runner.ps1` has no host and guest. It stages the same `C:\PowerPaneKit` and `C:\PowerPaneIO` folders on the runner itself, so every job and library path works unchanged. It builds the world with `kit/build-world.ps1`, then starts each job as its own `powershell.exe` process with every output stream redirected to its log, as the Sandbox loop does. A job that passes its timeout has its whole process tree killed with `taskkill /T /F`, because there is no Sandbox to restart. The runner writes `summary.md`, adds the same table to the workflow's run summary, and the workflow uploads the run folder as the `ui-smoke` artifact.
+`ci/run-on-runner.ps1` has no host and guest. It stages the same `C:\PowerPaneKit` and `C:\PowerPaneIO` folders on the runner itself, so every job and library path works unchanged. It builds the world with `kit/build-world.ps1`, then starts each job as its own `powershell.exe` process with every output stream redirected to its log, as the Sandbox loop does. A job that passes its timeout has its whole process tree killed with `taskkill /T /F`, because there is no Sandbox to restart. The runner keeps job logs as UTF-8. It writes `summary.md`, adds the same table to the workflow's run summary, and the workflow uploads the run folder as the `ui-smoke` artifact.
+
+### The app's own logs
+
+Every job's app log is kept in `app-logs/<NN-name>/` in the run folder, or in the workflow's artifact. The reset deletes the app's data, so it first closes the app and copies the logs to `C:\PowerPaneIO\out\app-logs-latest`. The runner then moves that copy to the folder of the job that just **ended**. After the last job, `kit/save-app-logs.ps1` does the same. With `-Keep`, the app stays open, so that last log has no shutdown lines.
+
+A job that times out in the Sandbox loses its app log, because the Sandbox is restarted without a reset. So does the job before a reset that timed out. So does a job when the reset after it could not delete logs saved earlier. All three read "no log collected". The hosted runner is never restarted, so a job that timed out keeps its log there.
+
+`common/app-log.ps1` counts the lines in each `debug.log` and adds a table to `summary.md`, and to the workflow's run summary. The table is a report only: it has no limits, and it never changes a verdict or an exit code. Some jobs cause these events on purpose, so compare a branch with a run of `main` instead of reading one run alone.
+
+| Column | What it counts |
+|---|---|
+| Slow jobs | Background jobs that the app logged as slow, with the three slowest by name or by lane |
+| Freezes | Times the UI thread did not answer, each with its step. "did not end" means the log stops during the freeze. `n/a` means that no freeze was logged, and that the log does not show the freeze watch ran to the end. A build without the freeze watch always reads `n/a` |
+| Strips | `[strip]` events: appeared, gone and survived |
+| Failed navigations | `[navigate]` events for a click that did not open its folder in place |
+| Rescued clicks | `[navigate]` events for a folder that opened in a new window instead |
+| Dialog hand-offs | File dialogs that lost the inside pane to the beside pane, once per dialog |
+| Errors and crashes | `[ERROR]` lines and `[crash]` events |
 
 ## The demo world and the reset
 
@@ -79,7 +102,7 @@ The loop runs one job at a time, so a hung job would block every job after it. W
 `Reset-DemoWorld` runs these steps in order:
 
 1. Closes PowerPane with `--exit`, and stops it only if it has not exited after 20 seconds.
-2. Stops any other PowerPane or QuickPane copy a job started.
+2. Stops any other PowerPane or QuickPane copy a job started, and saves the app's logs for the runner.
 3. Closes the file dialogs and small tools that jobs open, and every Explorer window. It restarts the Explorer shell if a job killed it.
 4. Puts back the theme the machine started with.
 5. Deletes the remembered file-dialog sizes (`ComDlg32\CIDSizeMRU`). A job that sizes a dialog narrow would otherwise change which attach path the next job's dialog takes.
@@ -144,6 +167,8 @@ name | script, relative to tests\ui | timeout in seconds | fail pattern | pass p
 - The fail and pass patterns are for jobs that predate `PASS` and `FAIL` lines. The dialog matrix is the one job that uses them.
 - Every known pattern needs a note in the list's header that says what it is, when it was first seen, and why it is accepted. Keep each pattern as narrow as the failure, so a worse version of the same failure still fails.
 - Lines that start with `#` are notes.
+- `-Only` stops the run when it names a job that the list does not have.
+- `scripts/check-rules.ps1` checks that every job in `ci.txt` is in `suite.txt` with the same script, that names are unique, and that a known pattern appears only on the jobs where one was accepted.
 
 The two lists are calibrated separately. The runner is Windows Server 2025 with a 1024x768 screen and a network, and the Sandbox is Windows 11 with no network. A timing or a pixel offset measured in one does not carry over to the other, so `ci.txt` copies no known pattern from `suite.txt`.
 
@@ -258,6 +283,19 @@ AC-24 gives Settings a 500 ms budget to open. Since #325 the Sandbox judges that
 
 A job stays out of `ci.txt` when it fails on the runner and passes in the Sandbox on the same build, and its row here then says what failed. When the cause is found, the row says whether the runner or PowerPane caused it. A job comes back into `ci.txt` after it passes on the runner. Most of the runner failures came from the runner's small screen or its display settings, not from PowerPane, so a job that uses fixed screen positions should take them from `[System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea`. The fourth was a PowerPane bug that only a machine with a network shows.
 
+## Trying a job on the runner
+
+The `ui-probe` workflow runs chosen jobs on the runner by hand, one, three or five times each, with a reset between them. Use it to see whether a new job passes there before it joins `ci.txt`.
+
+```powershell
+gh workflow run ui-probe.yml --ref <branch> -f jobs=tab-style,tabs -f repeat=3
+```
+
+- A job in `ci.txt` runs as that list describes it. Any other job comes from `suite.txt` without its known pattern, because a failure that is accepted in the Sandbox must not pass on the runner.
+- Each repeat is a row of its own, such as `tabs #2`, and one failed repeat fails the run. The last line starts with `PROBE:`, because `SUITE:` stands for the whole list.
+- Its artifact is `ui-probe`. It never cancels another run, and it stops after 120 minutes.
+- GitHub may list its result among the checks of a pull request on the same commit. Run a job that may fail, such as a control, on a branch without an open pull request.
+
 ## Adding a job
 
 1. Write the job in `jobs/<name>.ps1`, in Windows PowerShell 5.1 syntax, saved as UTF-8 with a byte-order mark. Start with `. C:\PowerPaneKit\suite-lib.ps1`, make each check with `Check`, and end with `Write-Result`.
@@ -267,7 +305,7 @@ A job stays out of `ci.txt` when it fails on the runner and passes in the Sandbo
 5. Add a line to `suite.txt`, with a timeout about twice the job's usual run time. Put a job that changes the theme or leaves windows behind near the end.
 6. If you can, prove the job against a build that has its bug, and record that control in the "Evidence so far" table.
 7. Run the whole suite, because a job can pass alone and fail after another job.
-8. Add the job to `ci.txt` only after it has passed on the runner.
+8. Add the job to `ci.txt` only after it has passed on the runner. "Trying a job on the runner" above says how to run it there first.
 
 ## Troubleshooting
 

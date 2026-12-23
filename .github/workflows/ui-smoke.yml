@@ -15,18 +15,26 @@ on:
 permissions:
   contents: read
 # A newer push to the same pull request makes an older run pointless, and a run takes about half an hour.
+# Each push to main gets a group of its own, so two quick merges both keep their result.
 concurrency:
-  group: ui-smoke-${{ github.ref }}
+  group: ui-smoke-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 jobs:
   ui-smoke:
-    runs-on: windows-latest
-    timeout-minutes: 75
+    # Not windows-latest, which can move to a new Windows: ci.txt is calibrated for Server 2025.
+    runs-on: windows-2025
+    # The job timeouts in ci.txt add up to 110 minutes. A run that this limit stops writes no summary, so
+    # it leaves room for several timeouts and their resets, though not for every job to time out.
+    timeout-minutes: 130
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 8.0.x
+      # Seconds, and it needs no build: a broken list or verdict rule stops the run here.
+      - name: Check the suite's own rules
+        shell: pwsh
+        run: ./tests/ui/common/selftest.ps1
       - name: Build the app
         shell: pwsh
         run: ./scripts/build.ps1 -Configuration Release

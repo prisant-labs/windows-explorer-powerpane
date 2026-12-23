@@ -1,0 +1,303 @@
+﻿# Checks the rules in common\ that both runners trust, on sample text: how a suite list is read, how a
+# job's log is scored, which app log belongs to which job, and what the app-log summary counts. It
+# starts no app, loads nothing from kit\, and never looks at the desktop, so it is safe on any machine.
+# It writes only to its own folder under the system temp folder.
+#
+# run-suite.ps1 and the UI workflows call it first, so a broken rule stops a run in a second instead of
+# after half an hour. It is not part of build-and-test, which gets no UI step.
+#   pwsh -File tests\ui\common\selftest.ps1
+# Exits 1 and lists every case that failed.
+param()
+$ErrorActionPreference = 'Stop'
+$ui = Split-Path $PSScriptRoot -Parent
+. (Join-Path $PSScriptRoot 'suite-list.ps1')
+. (Join-Path $PSScriptRoot 'app-log.ps1')
+
+$script:Cases = 0
+$script:Misses = New-Object System.Collections.Generic.List[string]
+function Test-Case([string]$What, [bool]$Ok, [string]$Detail) {
+    $script:Cases++
+    if (-not $Ok) { $script:Misses.Add($(if ($Detail) { "$What ($Detail)" } else { $What })) }
+}
+# The message an action throws, or '' when it does not throw.
+function Get-Thrown([scriptblock]$Action) {
+    try { & $Action | Out-Null; return '' } catch { return $_.Exception.Message }
+}
+
+$temp = Join-Path ([IO.Path]::GetTempPath()) ('ui-selftest-' + [Guid]::NewGuid().ToString('N'))
+try {
+    New-Item -ItemType Directory -Force (Join-Path $temp 'jobs') | Out-Null
+    foreach ($name in 'tabs', 'settings', 'edges', 'style') { Set-Content (Join-Path $temp "jobs\$name.ps1") '# sample' }
+    $sampleCi = Join-Path $temp 'ci.txt'
+    $sampleSuite = Join-Path $temp 'suite.txt'
+    Set-Content $sampleCi @(
+        '# a note', '',
+        'tabs     | jobs\tabs.ps1     | 150',
+        'settings | jobs\settings.ps1 | 360 | - | - | slow .+ \(measured \d+ ms\)')
+    Set-Content $sampleSuite @(
+        'tabs     | jobs\tabs.ps1     | 150 | BROKEN|LOST | ^same\s',
+        'settings | jobs\settings.ps1 | 360',
+        'edges    | jobs\edges.ps1    | 400 | - | - | left edge: one sample',
+        'style    | jobs\style.ps1    | 200')
+
+    # The list reader.
+    $all = Read-SuiteList $sampleCi $temp $null
+    Test-Case 'a list without -Only gives every job in order' (($all.Name -join ',') -eq 'tabs,settings') ($all.Name -join ',')
+    Test-Case 'a "-" column is empty and the known pattern is read' ($all[1].FailPattern -eq '' -and $all[1].KnownPattern -like 'slow*')
+    $first = @(Read-SuiteList $sampleSuite $temp $null)[0]
+    Test-Case 'a pattern keeps its own "|"' ($first.FailPattern -eq 'BROKEN|LOST' -and $first.PassPattern -eq '^same\s') $first.FailPattern
+    $some = @(Read-SuiteList $sampleSuite $temp @('style, tabs'))
+    Test-Case '-Only takes one comma list and keeps the order of the suite list' (($some.Name -join ',') -eq 'tabs,style') ($some.Name -join ',')
+    $thrown = Get-Thrown { Read-SuiteList $sampleSuite $temp @('tabs,typo') }
+    Test-Case 'an unknown job name beside a known one stops the run and is named' ($thrown -like '*typo*') "threw '$thrown'"
+    $thrown = Get-Thrown { Read-SuiteList $sampleSuite $temp @('typo') }
+    Test-Case 'an unknown job name alone stops the run and is named' ($thrown -like '*typo*') "threw '$thrown'"
+    Test-Case 'an -Only that names nothing stops the run' ((Get-Thrown { Read-SuiteList $sampleSuite $temp @(' , ') }) -ne '')
+    foreach ($list in 'suite.txt', 'ci.txt') {
+        $thrown = Get-Thrown { Read-SuiteList (Join-Path $ui $list) $ui $null }
+        Test-Case "$list can be read" ($thrown -eq '') $thrown
+    }
+
+    # A probe on the runner: chosen jobs, repeated, that need not be in ci.txt yet.
+    $probe = @(Read-ProbeList $sampleCi $sampleSuite $temp @('edges,settings'))
+    Test-Case 'a probe runs the jobs it was given, in that order' (($probe.Name -join ',') -eq 'edges,settings') ($probe.Name -join ',')
+    Test-Case 'a probed job outside ci.txt has no known pattern' ($probe[0].KnownPattern -eq '' -and $probe[0].Timeout -eq 400) $probe[0].KnownPattern
+    Test-Case 'so a failure the Sandbox accepts fails the probe' ((Get-Verdict "FAIL  left edge: one sample`r`nRESULT: FAIL 1" $probe[0]).Verdict -eq 'FAIL')
+    Test-Case 'a probed job in ci.txt keeps the line it has there' ($probe[1].KnownPattern -like 'slow*') $probe[1].KnownPattern
+    $probe = @(Read-ProbeList $sampleCi $sampleSuite $temp @('tabs'))
+    Test-Case 'ci.txt is read before suite.txt' ($probe.Count -eq 1 -and $probe[0].FailPattern -eq '') $probe[0].FailPattern
+    $thrown = Get-Thrown { Read-ProbeList $sampleCi $sampleSuite $temp @('tabs,typo') }
+    Test-Case 'a probe stops at an unknown job name and names it' ($thrown -like '*typo*') "threw '$thrown'"
+    foreach ($none in @($null, @(''), @(' , '))) {
+        Test-Case 'a probe without a job name stops, instead of running every job' ((Get-Thrown { Read-ProbeList $sampleCi $sampleSuite $temp $none }) -ne '')
+    }
+    $probe = @(Expand-SuiteRepeat (Read-ProbeList $sampleCi $sampleSuite $temp @('tabs,style')) 3)
+    Test-Case 'each repeat is a row of its own' (($probe.Name -join ',') -eq 'tabs #1,tabs #2,tabs #3,style #1,style #2,style #3') ($probe.Name -join ',')
+    Test-Case 'a repeat runs the same script' (@($probe | Where-Object { $_.File -like '*tabs.ps1' }).Count -eq 3)
+    Test-Case 'one repeat keeps the plain name' ((@(Expand-SuiteRepeat $all 1).Name -join ',') -eq 'tabs,settings')
+    Test-Case 'a file name holds no "#" and no space' ((Get-JobTag 2 'tabs #2') -eq '02-tabs-2') (Get-JobTag 2 'tabs #2')
+    Test-Case 'a plain job keeps its file name' ((Get-JobTag 7 'settings') -eq '07-settings') (Get-JobTag 7 'settings')
+    $rows = @([pscustomobject]@{ Verdict = 'PASS' }, [pscustomobject]@{ Verdict = 'FAIL' }, [pscustomobject]@{ Verdict = 'PASS' })
+    Test-Case 'one failed repeat fails the run' ((Get-SuiteOverall $rows) -eq 'FAIL (1 of 3 jobs)') (Get-SuiteOverall $rows)
+
+    # The verdict rules.
+    $plain = [pscustomobject]@{ FailPattern = ''; PassPattern = ''; KnownPattern = '' }
+    $known = [pscustomobject]@{ FailPattern = ''; PassPattern = ''; KnownPattern = 'one sample' }
+    $dialog = [pscustomobject]@{ FailPattern = 'DRIFT'; PassPattern = '^same '; KnownPattern = '' }
+    $errorRecord = "    + CategoryInfo          : NotSpecified`r`n    + FullyQualifiedErrorId : Sample"
+    foreach ($c in @(
+        @('RESULT: PASS passes',                   $plain,  "PASS  a`r`nRESULT: PASS", 'PASS'),
+        @('RESULT: fails=0 passes',                $plain,  "PASS  a`r`nRESULT: fails=0", 'PASS'),
+        @('RESULT: fails=2 fails',                 $plain,  "PASS  a`r`nRESULT: fails=2", 'FAIL'),
+        @('a FAIL line fails',                     $plain,  "PASS  a`r`nFAIL  b", 'FAIL'),
+        @('only a known failure passes',           $known,  "PASS  a`r`nFAIL  one sample`r`nRESULT: FAIL 1", 'PASS'),
+        @('a known failure beside a real one fails', $known, "FAIL  one sample`r`nFAIL  b`r`nRESULT: FAIL 2", 'FAIL'),
+        @('a known failure fails without its pattern', $plain, "PASS  a`r`nFAIL  one sample`r`nRESULT: FAIL 1", 'FAIL'),
+        @('a fail pattern fails',                  $dialog, "same a`r`nDRIFT 4 px", 'FAIL'),
+        @('a pass pattern passes',                 $dialog, 'same a', 'PASS'),
+        @('a pass with error records is ERRORS',   $plain,  "PASS  a`r`n$errorRecord`r`nRESULT: PASS", 'ERRORS'),
+        @('a log with no result is NO VERDICT',    $plain,  'hello', 'NO VERDICT'))) {
+        $v = Get-Verdict $c[2] $c[1]
+        Test-Case "verdict: $($c[0])" ($v.Verdict -eq $c[3]) "read $($v.Verdict)"
+    }
+    $rows = @([pscustomobject]@{ Verdict = 'PASS' }, [pscustomobject]@{ Verdict = 'TIMEOUT' })
+    Test-Case 'a timeout fails the suite' ((Get-SuiteOverall $rows) -eq 'FAIL (1 of 2 jobs)') (Get-SuiteOverall $rows)
+    Test-Case 'all passes pass the suite' ((Get-SuiteOverall @($rows[0])) -eq 'PASS (1 jobs)') (Get-SuiteOverall @($rows[0]))
+
+    # Windows PowerShell writes a job's redirected output as UTF-16.
+    $utf16 = Join-Path $temp 'job.log'
+    $utf8 = Join-Path $temp 'job-kept.log'
+    [IO.File]::WriteAllText($utf16, "PASS  caf$([char]0xE9)`r`nRESULT: PASS`r`n", [Text.Encoding]::Unicode)
+    # A job that timed out may still hold its log open for writing.
+    $held = New-Object IO.FileStream($utf16, [IO.FileMode]::Open, [IO.FileAccess]::Write, [IO.FileShare]::Read)
+    try { $thrown = Get-Thrown { Copy-LogAsUtf8 $utf16 $utf8 } } finally { $held.Dispose() }
+    Test-Case 'a job log that is still open can be kept' ($thrown -eq '') $thrown
+    $bytes = if (Test-Path $utf8) { [IO.File]::ReadAllBytes($utf8) } else { @() }
+    Test-Case 'a job log is kept as UTF-8, so a plain search finds its lines' ($bytes.Count -gt 0 -and $bytes -notcontains 0)
+    Test-Case 'with the same text' ((Get-Content $utf8 -Raw -Encoding UTF8 -ErrorAction SilentlyContinue) -eq (Get-Content $utf16 -Raw))
+
+    # The app's logs, one folder per job.
+    $exchange = Join-Path $temp 'out'
+    $run = Join-Path $temp 'run'
+    $latest = Join-Path $exchange 'app-logs-latest'
+    New-Item -ItemType Directory -Force $exchange, $run | Out-Null
+    function Set-SampleLatest([string]$Text) {
+        New-Item -ItemType Directory -Force $latest | Out-Null
+        Set-Content (Join-Path $latest 'debug.log') $Text
+        Set-Content (Join-Path $latest 'events.log') $Text
+    }
+    Set-SampleLatest 'first job'
+    $said = @(Receive-AppLogs $exchange $run '01-tabs' '')
+    $kept = Join-Path $run 'app-logs\01-tabs\debug.log'
+    Test-Case 'the saved logs move to a folder named for the job that ended' ((Test-Path $kept) -and (Get-Content $kept) -eq 'first job') "$said"
+    Test-Case 'events.log moves with debug.log' (Test-Path (Join-Path $run 'app-logs\01-tabs\events.log'))
+    Test-Case 'the saved logs are gone afterwards, so no other job can get them' (-not (Test-Path $latest))
+    Test-Case 'a move that worked prints nothing' ($said.Count -eq 0) "$said"
+    $said = @(Receive-AppLogs $exchange $run '02-settings' '')
+    Test-Case 'a job whose logs were never saved reads "no log collected"' ("$said" -like '*no log collected*02-settings*') "$said"
+    Test-Case 'and gets no folder' (-not (Test-Path (Join-Path $run 'app-logs\02-settings')))
+    Set-SampleLatest 'logs of a half-finished reset'
+    $said = @(Receive-AppLogs $exchange $run '03-edges' 'the reset after it timed out')
+    Test-Case 'a job whose logs were lost says why' ("$said" -like '*no log collected*03-edges*the reset after it timed out*') "$said"
+    Test-Case 'and leaves nothing for the next job to pick up' (-not (Test-Path $latest) -and -not (Test-Path (Join-Path $run 'app-logs\03-edges')))
+    Set-SampleLatest 'logs of an earlier job'
+    Set-Content (Join-Path $latest 'old-logs.txt') 'could not be deleted'
+    $said = @(Receive-AppLogs $exchange $run '03-style' '')
+    Test-Case 'old logs that the kit could not delete are not filed under the next job' ("$said" -like '*no log collected*03-style*' -and
+        -not (Test-Path (Join-Path $run 'app-logs\03-style'))) "$said"
+    # Which jobs lose their logs. A Sandbox is restarted after a timeout, and a hosted runner never is.
+    foreach ($c in @(
+        @('job', $true, $true, $true), @('reset', $true, $true, $true), @('save', $true, $true, $true),
+        @('job', $true, $false, $false), @('reset', $true, $false, $false), @('save', $true, $false, $false),
+        @('job', $false, $true, $false), @('reset', $false, $true, $false), @('save', $false, $true, $false))) {
+        $why = Get-AppLogLoss $c[0] $c[1] $c[2]
+        Test-Case "log lost: $($c[0]), timed out $($c[1]), restarts $($c[2])" (($why -ne '') -eq $c[3]) "said '$why'"
+    }
+    # A last job that timed out in the Sandbox. The logs there now are older, and must not become its own.
+    Set-SampleLatest 'logs of an earlier job'
+    $said = @(Receive-AppLogs $exchange $run '04-style' (Get-AppLogLoss 'job' $true $true))
+    $row = @(Format-AppLogSummary (Read-AppLogs $run @('04-style'))) | Select-Object -Last 1
+    Test-Case 'a last job that timed out in the Sandbox has no log' ("$said" -like '*no log collected*04-style*' -and $row -like '| 04-style | no log collected |*') "$said / $row"
+    Set-SampleLatest 'logs of the job that timed out'
+    $said = @(Receive-AppLogs $exchange $run '05-style' (Get-AppLogLoss 'job' $true $false))
+    Test-Case 'a job that timed out on the runner keeps its log' ((Test-Path (Join-Path $run 'app-logs\05-style\debug.log')) -and $said.Count -eq 0) "$said"
+    Set-SampleLatest 'logs from before a restart'
+    Clear-LatestAppLogs $exchange
+    Test-Case 'a restart empties the saved logs' (-not (Test-Path $latest))
+    Test-Case 'emptying them twice is harmless' ((Get-Thrown { Clear-LatestAppLogs $exchange }) -eq '')
+
+    # The app-log summary. Each line is one the app writes, or will write once the log gaps (#375) and the
+    # dead clicks (#373) are done. "A" and "B" stand for two sessions of the app in one log.
+    $script:SampleSecond = 0
+    function Write-SampleLog([string]$Name, [string[]]$Lines, [string]$File = 'debug.log') {
+        $folder = Join-Path $run "app-logs\$Name"
+        New-Item -ItemType Directory -Force $folder | Out-Null
+        $text = foreach ($line in $Lines) {
+            $script:SampleSecond++
+            if ($line -match '^(A|B) (INFO |ERROR|EVENT) (.*)$') {
+                '2026-01-01 10:00:{0:00}.000 [{1}] {{{2}}} {3}' -f ($script:SampleSecond % 60), $Matches[2], ($Matches[1] * 8), $Matches[3]
+            } else { $line }
+        }
+        [IO.File]::WriteAllLines((Join-Path $folder $File), [string[]]@($text))
+        return $folder
+    }
+    $started = 'A INFO  [ui] freeze watch started: limit 500 ms, tick 250 ms'
+    $exited = 'A INFO  [ui] at exit: worst answer 340 ms, freezes 0, not written 0, voided 1, pings 2210'
+
+    $lines = @(
+        'A INFO  PowerPane starting. args=[]',
+        'A INFO  task on PowerPaneWorker ran 812 ms; 0 waiting',
+        'A INFO  task on PowerPaneWorker ran 7221 ms; 1 waiting; job recent-query',
+        'A EVENT [strip] appeared cabinet=A1 offset=220 pane=220',
+        'A EVENT [strip] survived cabinet=A1 offset=220 widthChanges=3',
+        'A EVENT [strip] gone cabinet=A1 viewChanged=True offsetNow=0 pane=220',
+        "A EVENT [navigate] no Explorer window matched hwnd A1, so 'C:\Demo\Projects' was not opened in place.",
+        'A EVENT [navigate] no Explorer window matched hwnd A1 in two complete reads (3 entries).',
+        "A EVENT [navigate] the list of Explorer windows could not be read (1 of 3 entries), so 'C:\Demo\Projects' was not opened in place.",
+        "A EVENT [navigate] window A1 closed before 'C:\Demo\Projects' could open in it.",
+        "A EVENT [navigate] Navigate2 failed for 'C:\Demo\Projects' :: System.Exception: sample",
+        '   at Sample.Method()',
+        "A EVENT [navigate] in-place navigation failed for 'C:\Demo\Projects' :: System.Exception: sample",
+        "A EVENT [navigate] opened 'C:\Demo\Projects' in a new window instead.",
+        "A EVENT [navigate] opening 'C:\Demo\Projects' in a new window failed :: System.Exception: the file could not be read",
+        "A EVENT [navigate] a new window for 'C:\Demo\Projects' was opened a moment ago, so this click opened no other.",
+        'A EVENT [navigate] the title of Explorer window A1 names none of its tabs uniquely, so the tab on top was taken as the active one. Logged once per session.',
+        'A EVENT [glitch] the sample dialog B2 moved its controls back 13 times in under 1.5 s, so it was handed to the beside follower.',
+        'A EVENT [glitch] the sample dialog B2 ran its own layout over the inside pane (no recorded action), so it was handed to the beside follower and that app''s later dialogs skip the inside attempt for the rest of this session.',
+        'A EVENT [glitch] the sample dialog B3 changed width under the inside pane, so this dialog alone was handed to the beside follower.',
+        'A EVENT [glitch] the sample dialog B4 closed on the folder path',
+        'B EVENT [glitch] the sample dialog B3 changed width under the inside pane, so this dialog alone was handed to the beside follower.',
+        'A ERROR background work failed on PowerPaneWorker :: System.Exception: sample',
+        '  inner -> System.Exception: [ERROR] sample',
+        'A INFO  a line that only mentions [ERROR] and [crash]',
+        'A EVENT [crash] unhandled exception on a background thread :: System.Exception: sample')
+    $folder = Write-SampleLog '01-counts' $lines
+    # Log.Event writes each event to both files, so events.log must not be read as well.
+    Write-SampleLog '01-counts' @($lines | Where-Object { $_ -like 'A EVENT*' }) 'events.log' | Out-Null
+    $c = Read-AppLog $folder
+    Test-Case 'slow jobs are counted, with and without a job name' ($c.SlowJobs.Count -eq 2 -and $c.SlowJobs[0].Name -eq '' -and
+        $c.SlowJobs[1].Ms -eq 7221 -and $c.SlowJobs[1].Lane -eq 'PowerPaneWorker' -and $c.SlowJobs[1].Name -eq 'recent-query') "$($c.SlowJobs)"
+    Test-Case 'strips are counted by what happened' ("$($c.StripsAppeared) $($c.StripsGone) $($c.StripsSurvived)" -eq '1 1 1')
+    Test-Case 'the failed navigations are counted, each once' ($c.FailedNavigations -eq 6) $c.FailedNavigations
+    Test-Case 'a new window that failed or was not repeated is no rescue' ($c.RescuedClicks -eq 1) $c.RescuedClicks
+    # B3 counts once in each session, because Windows can use a window handle again.
+    Test-Case 'a dialog that two places report is one hand-off, in each session' ($c.HandOffs -eq 3) $c.HandOffs
+    Test-Case 'errors and crashes are counted by level and category, not by text' ("$($c.Errors) $($c.Crashes)" -eq '1 1') "$($c.Errors) $($c.Crashes)"
+
+    # Freezes. A live line without its end line is the only trace of a freeze the job ended in.
+    function Get-FreezeText($Log) { ($Log.Freezes | ForEach-Object { "$($_.Ms)/$($_.Step)/$($_.Ended)" }) -join ' ' }
+    $f = Read-AppLog (Write-SampleLog '02-ended' @($started,
+        'A EVENT [ui] the UI thread did not answer for 640 ms, step settings-open',
+        'A EVENT [ui] the UI thread has not answered for 2010 ms so far, step layout',
+        'A EVENT [ui] the UI thread did not answer for 2900 ms, step layout', $exited))
+    Test-Case 'a freeze with a live line and an end line counts once' ((Get-FreezeText $f) -eq '640/settings-open/True 2900/layout/True') (Get-FreezeText $f)
+    $f = Read-AppLog (Write-SampleLog '03-open' @($started,
+        'A EVENT [ui] the UI thread has not answered for 2010 ms so far, step layout',
+        'B INFO  [ui] freeze watch started: limit 500 ms, tick 250 ms',
+        'B EVENT [ui] the UI thread did not answer for 700 ms, step none',
+        'B EVENT [ui] the UI thread has not answered for 2020 ms so far, step dialog-attach',
+        'B EVENT [ui] the UI thread has not answered for 2030 ms so far, step pane-attach'))
+    $text = Get-FreezeText $f
+    Test-Case 'a live line without an end line of its own session did not end' (@($f.Freezes).Count -eq 4 -and $text -like '*2010/layout/False*' -and
+        $text -like '*700/none/True*' -and $text -like '*2020/dialog-attach/False*' -and $text -like '*2030/pane-attach/False*') $text
+    Write-SampleLog '04-rolled' @($started, 'A EVENT [ui] the UI thread has not answered for 2010 ms so far, step layout') 'debug.log.1' | Out-Null
+    $f = Read-AppLog (Write-SampleLog '04-rolled' @('A EVENT [ui] the UI thread did not answer for 2900 ms, step layout', $exited))
+    Test-Case 'a log that rolled is read from its oldest part' ((Get-FreezeText $f) -eq '2900/layout/True') (Get-FreezeText $f)
+    Write-SampleLog '05-calm' @($started, $exited) | Out-Null
+    Write-SampleLog '06-nopings' @($started, ($exited -replace 'pings 2210', 'pings 0')) | Out-Null
+    Write-SampleLog '07-noexit' @($started) | Out-Null
+    Write-SampleLog '07-nostart' @($exited) | Out-Null
+    Write-SampleLog '08-eventsonly' @('A EVENT [strip] appeared cabinet=A1') 'events.log' | Out-Null
+    Write-SampleLog '09-empty' @() | Out-Null
+
+    # The table.
+    $names = '01-counts', '02-ended', '03-open', '05-calm', '06-nopings', '07-noexit', '07-nostart', '08-eventsonly', '09-empty', '10-missing'
+    $table = @(Format-AppLogSummary (Read-AppLogs $run $names))
+    function Get-Cells([string]$Name) {
+        $row = @($table | Where-Object { $_ -like "| $Name |*" })
+        if ($row.Count -ne 1) { return @("$($row.Count) rows for $Name") }
+        return @($row[0].Trim('|').Split('|') | ForEach-Object { $_.Trim() })
+    }
+    Test-Case 'the table shows a slow job by name' ((Get-Cells '01-counts')[1] -like '2: 7221 ms recent-query*') (Get-Cells '01-counts')[1]
+    Test-Case 'a counted freeze shows its step' ((Get-Cells '02-ended')[2] -like '2: *640 ms settings-open*') (Get-Cells '02-ended')[2]
+    Test-Case 'a freeze that did not end says so, and no missing exit line hides it' ((Get-Cells '03-open')[2] -like '4: *2010 ms layout, did not end*') (Get-Cells '03-open')[2]
+    Test-Case 'a measured job without a freeze reads 0' ((Get-Cells '05-calm')[2] -eq '0') (Get-Cells '05-calm')[2]
+    foreach ($name in '01-counts', '06-nopings', '07-noexit', '07-nostart') {
+        $cell = (Get-Cells $name)[2]
+        Test-Case "freezes that were not measured read n/a ($name)" ($cell -eq 'n/a') $cell
+    }
+    foreach ($name in '08-eventsonly', '09-empty', '10-missing') {
+        $cells = Get-Cells $name
+        Test-Case "a missing log reads 'no log collected', never zero ($name)" ($cells[1] -eq 'no log collected' -and $cells -notcontains '0') ($cells -join ' / ')
+    }
+
+    # The summary is a report. Nothing in it may change a run's result.
+    $summary = Join-Path $run 'summary.md'
+    $step = Join-Path $run 'step.md'
+    Set-Content $summary '# Sample run'
+    $said = @(Add-AppLogSummary { Read-AppLogs $run $names } @($summary, $step, ''))
+    Test-Case 'the table is added to every summary' ((Get-Content $summary -Raw) -like '# Sample run*| 02-ended |*' -and (Get-Content $step -Raw) -like '*| 02-ended |*')
+    Test-Case 'adding it prints nothing' ($said.Count -eq 0) "$said"
+    $before = Get-Content $summary -Raw
+    $overall = Get-SuiteOverall @([pscustomobject]@{ Verdict = 'PASS' })
+    foreach ($broken in @({ throw "broken`r`nreader" }, { Get-Item (Join-Path $run 'nothing-here') }, { $overall = 'FAIL'; $global:LASTEXITCODE = 3; throw 'broken' })) {
+        # Continue is PowerShell's own default, so the function must not rely on a caller that sets Stop.
+        $script:Said = @(); $thrown = Get-Thrown { $ErrorActionPreference = 'Continue'; $script:Said = @(Add-AppLogSummary $broken @($summary)) }
+        $said = $script:Said
+        Test-Case 'a broken reader never stops the run' ($thrown -eq '') $thrown
+        Test-Case 'a broken reader prints one line' ($said.Count -eq 1 -and "$said" -notmatch '[\r\n]') "$said"
+        Test-Case 'a broken reader leaves the verdict alone' ($overall -eq 'PASS (1 jobs)') $overall
+    }
+    Test-Case 'a broken reader leaves the summary alone' ((Get-Content $summary -Raw) -eq $before)
+}
+finally {
+    if (Test-Path $temp) { Remove-Item $temp -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+if ($script:Misses.Count) {
+    "selftest: $($script:Misses.Count) of $($script:Cases) cases failed"
+    $script:Misses | ForEach-Object { "  $_" }
+    exit 1
+}
+"selftest: $($script:Cases) cases passed"
+exit 0

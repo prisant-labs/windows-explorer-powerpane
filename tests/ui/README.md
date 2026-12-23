@@ -12,11 +12,11 @@ Before this suite, the UI checks were separate scripts that someone ran by hand,
 
 ## What the suite checks
 
-The suite has 20 jobs. The runner runs 18 of them; `header-double-click` and `tab-style`, the newest, join it after their first pass there. Each job covers one area and makes many separate checks.
+The suite is a list of jobs. The runner runs most of them; `header-double-click` and `tab-style`, the newest, join it after their first pass there. Each job covers one area and makes many separate checks.
 
 | Area | What a person would notice if it broke |
 |---|---|
-| File dialogs (5 jobs) | The pane is missing from an Open or Save dialog, sits outside it, or makes the dialog grow a little every time it opens. A narrow Save As loses its address bar. |
+| File dialogs | The pane is missing from an Open or Save dialog, sits outside it, or makes the dialog grow a little every time it opens. A narrow Save As loses its address bar. |
 | Windows 11 tabs | A new or closed Explorer tab covers the pane. |
 | Settings | A Settings page is missing, search finds nothing, the keyboard cannot reach a control, or the window opens slowly. |
 | Pins | A pin's menu, its "pin to top" order, or its Ctrl+Alt+number shortcut stops working. |
@@ -33,16 +33,16 @@ The suite never runs on your own desktop. It needs a desktop it is allowed to wr
 ```mermaid
 flowchart LR
     Build["A PowerPane build"] --> Choice{"Where?"}
-    Choice -->|"On your PC, by hand"| Sandbox["Windows Sandbox<br/>a disposable copy of Windows<br/>20 jobs, about 40 minutes"]
-    Choice -->|"On every pull request"| Runner["GitHub-hosted runner<br/>a disposable cloud machine<br/>18 jobs, the ui-smoke workflow"]
+    Choice -->|"On your PC, by hand"| Sandbox["Windows Sandbox<br/>a disposable copy of Windows<br/>every job, about 40 minutes"]
+    Choice -->|"On every pull request"| Runner["GitHub-hosted runner<br/>a disposable cloud machine<br/>the jobs in ci.txt, the ui-smoke workflow"]
     Sandbox --> Verdict["One verdict:<br/>SUITE: PASS or SUITE: FAIL"]
     Runner --> Verdict
 ```
 
 - **Windows Sandbox** is a feature of Windows 10 and 11 Pro and Enterprise. It starts a clean, empty copy of Windows in a window, and it throws everything away when the window closes. The suite gives the Sandbox invented folders such as `Projects\Apollo` and `Clients\Contoso`, so nothing in it is yours. Networking and the shared clipboard are turned off.
-- **A GitHub-hosted runner** is a fresh Windows Server machine that GitHub lends for one workflow run and then deletes. The `ui-smoke` workflow builds the app there and runs the jobs on that machine's desktop. A probe on 2026-11-29 showed that the pane attaches to Explorer and to a Save As dialog there. The runner runs all 18 jobs; `tab-to-profile`, the newest, joined it in December 2026 after its first pass there. [TECHNICAL.md](TECHNICAL.md#where-each-check-runs) says how each job was calibrated there.
+- **A GitHub-hosted runner** is a fresh Windows Server machine that GitHub lends for one workflow run and then deletes. The `ui-smoke` workflow builds the app there and runs the jobs on that machine's desktop. A probe on 2026-11-29 showed that the pane attaches to Explorer and to a Save As dialog there. [TECHNICAL.md](TECHNICAL.md#where-each-check-runs) says how each job was calibrated there.
 
-Every script in this folder checks where it is before it does anything. Anywhere other than those two places, it stops with an error.
+Two scripts in `kit/`, `helpers.ps1` and `world.ps1`, check where they are before they do anything. Every job, and every other kit script that acts, loads one of those two from the staged kit in `C:\PowerPaneKit`. Anywhere other than those two places, the check stops with an error. Start the files in `kit/` and `jobs/` only through a runner, never on their own: without the staged kit, all but those two cannot load the check, and they carry on. The scripts in `sandbox/` run on your PC, and they only start the Sandbox, give it work and close it. `common/selftest.ps1` runs anywhere, because it checks the suite's own rules on sample text and touches no desktop.
 
 ## How the tests fit with the others
 
@@ -84,6 +84,8 @@ To run only some jobs, name them: `-Only tabs,settings`. To test a different bui
 ## How to read the result
 
 The run ends with one line, such as `SUITE: PASS (16 jobs) in 33.2 min.` Above it is a table with one row per job. The same table is saved as `summary.md` in the run's folder under `tests/ui/out/runs/`, with every job's log and screenshots beside it.
+
+A second table in `summary.md` counts what PowerPane wrote to its own log during each job, such as slow work, freezes and errors. It never changes the verdict. The logs themselves are in the run folder under `app-logs/`.
 
 | A job's verdict | What it means |
 |---|---|
