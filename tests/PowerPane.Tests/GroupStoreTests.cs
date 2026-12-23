@@ -1999,5 +1999,479 @@ namespace PowerPane.Tests
                 Assert.That(f.Tree(), Is.EqualTo(before));
             }
         }
+
+        // ---- one scan and one event for each edit (#381) -----------------------
+        // RescanIfChanged is what the watcher's timer runs. These tests call it by hand, so no test needs a
+        // real watcher, and every scan runs on the test's own thread.
+
+        // The store with synchronous edits, one pin in Main, and a first scan done.
+        private static TwoProfiles Edited()
+        {
+            var f = new TwoProfiles(action => action());
+            Touch(MainDir(f), "001_Apollo.lnk");
+            Touch(MainDir(f), "002_Borealis.lnk");
+            Touch(SecondDir(f), "001_Cascade.lnk");
+            f.Store.ScanOnce();
+            return f;
+        }
+
+        // Runs UI work at once and notes each GroupsChanged in the list it returns.
+        private static List<string> NoteEvents(TwoProfiles f)
+        {
+            var events = new List<string>();
+            f.Store.PostUi = action => action();
+            f.Store.GroupsChanged += () => events.Add("changed");
+            return events;
+        }
+
+        private static PinnedFolder Apollo(GroupStore s) { return s.Groups[0].Tabs[0].Items.Single(p => p.DisplayName == "Apollo"); }
+
+        private static readonly Dictionary<string, System.Action<TwoProfiles, GroupStore>> OneStepEdits =
+            new Dictionary<string, System.Action<TwoProfiles, GroupStore>>
+            {
+                { "rename a pin", (f, s) => s.RenamePin(Apollo(s), "Zephyr") },
+                { "remove a pin", (f, s) => s.RemovePin(Apollo(s)) },
+                { "add two pins", (f, s) => s.AddPins(s.Groups[0].Tabs[0], new[] { f.RootA, f.RootB }) },
+                { "add a pin at a line", (f, s) => s.AddPinAtIndex(s.Groups[0].Tabs[0], f.RootB, 0) },
+                { "pin to top", (f, s) => s.SetPinTop(Apollo(s), true) },
+                { "edit path", (f, s) => { string left; s.SetPinTarget(Apollo(s), f.RootB, out left); } },
+                { "move a pin to a tab", (f, s) => s.MovePinToTab(Apollo(s), s.Groups[0].Tabs[1]) },
+                { "reorder pins", (f, s) => s.ReorderPins(s.Groups[0].Tabs[0], s.Groups[0].Tabs[0].Items.AsEnumerable().Reverse().ToList()) },
+                { "sort a tab", (f, s) => s.SetPinSort(s.Groups[0].Tabs[0], PinSortMode.Name) },
+                { "give a tab an icon", (f, s) => s.SetTabStyle(s.Groups[0].Tabs[0], TabStyleField.Icon, "folder") },
+                { "add a tab", (f, s) => s.AddTab(s.Groups[0], "New", select: true) },
+                { "reorder tabs", (f, s) => s.ReorderTabs(s.Groups[0], s.Groups[0].Tabs.AsEnumerable().Reverse().ToList()) },
+                { "reorder groups", (f, s) => s.ReorderGroups(s.Groups.Reverse().ToList()) },
+                { "merge groups", (f, s) => s.MergeGroups(s.Groups[1], s.Groups[0]) }
+            };
+
+        private static IEnumerable<string> OneStepEditNames() { return OneStepEdits.Keys; }
+
+        [TestCaseSource(nameof(OneStepEditNames))]
+        public void RescanIfChanged_AfterAnEdit_DoesNothing(string edit)
+        {
+            using (var f = Edited())
+            {
+                var events = NoteEvents(f);
+                var before = f.Tree();
+                int scans = f.Store.ScanCount;
+
+                f.Store.PostEdit(s => OneStepEdits[edit](f, s));
+
+                Assert.That(f.Store.ScanCount, Is.EqualTo(scans + 1), "the edit scanned");
+                Assert.That(events.Count, Is.EqualTo(1));
+                if (edit != "edit path") Assert.That(f.Tree(), Is.Not.EqualTo(before), "the edit changed the folder");
+
+                f.Store.RescanIfChanged();
+
+                Assert.That(f.Store.ScanCount, Is.EqualTo(scans + 1), "the pane already shows what is on disk");
+                Assert.That(events.Count, Is.EqualTo(1));
+            }
+        }
+
+        // What the store publishes, as one text: each group, its tabs with their sort and icon, and the pins.
+        private static string Shown(GroupStore store)
+        {
+            return string.Join("; ", store.Groups.Select(g => g.Name + ": " + string.Join(", ", g.Tabs.Select(t =>
+                t.Name + " " + t.SortMode + " " + (t.IconId ?? "plain") + " (" + string.Join(" ", t.Items.Select(p =>
+                    p.DisplayName + ">" + Path.GetFileName(p.TargetPath))) + ")"))));
+        }
+
+        private static readonly Dictionary<string, KeyValuePair<System.Action<TwoProfiles>, string>> OutsideChanges =
+            new Dictionary<string, KeyValuePair<System.Action<TwoProfiles>, string>>
+            {
+                { "rename a pin", Outside(f => File.Move(Path.Combine(MainDir(f), "002_Borealis.lnk"), Path.Combine(MainDir(f), "002_Contoso.lnk")), "Contoso>") },
+                { "add a pin", Outside(f => Touch(MainDir(f), "003_Fabrikam.lnk"), "Fabrikam>") },
+                { "remove a pin", Outside(f => File.Delete(Path.Combine(SecondDir(f), "001_Cascade.lnk")), "Second Manual plain ()") },
+                { "point a pin elsewhere", Outside(f => ShellLink.Create(Path.Combine(MainDir(f), "002_Borealis.lnk"), Folder(f, "A longer folder name")), "Borealis>A longer folder name") },
+                { "add a tab", Outside(f => Directory.CreateDirectory(Path.Combine(f.GroupA, "03_Third")), "Third Manual") },
+                { "rename a group", Outside(f => Directory.Move(Path.Combine(f.RootA, "02_Gamma"), Path.Combine(f.RootA, "02_Delta")), "Delta: ") },
+                { "sort a tab", Outside(f => Mark(SecondDir(f), "name"), "Second Name") },
+                { "give a tab an icon", Outside(f => File.WriteAllText(Path.Combine(SecondDir(f), TabStyle.MarkerFileName), TabStyle.Merge(null, TabStyleField.Icon, "folder")), "Second Manual folder") }
+            };
+
+        private static KeyValuePair<System.Action<TwoProfiles>, string> Outside(System.Action<TwoProfiles> change, string shown)
+        {
+            return new KeyValuePair<System.Action<TwoProfiles>, string>(change, shown);
+        }
+
+        private static IEnumerable<string> OutsideChangeNames() { return OutsideChanges.Keys; }
+
+        [TestCaseSource(nameof(OutsideChangeNames))]
+        public void RescanIfChanged_OutsideChangeAfterAnEdit_Scans(string change)
+        {
+            using (var f = Edited())
+            {
+                var events = NoteEvents(f);
+                f.Store.PostEdit(s => s.RenamePin(Apollo(s), "Zephyr"));
+                int scans = f.Store.ScanCount;
+                Assert.That(Shown(f.Store), Does.Not.Contain(OutsideChanges[change].Value));
+
+                OutsideChanges[change].Key(f);
+                f.Store.RescanIfChanged();
+
+                Assert.That(f.Store.ScanCount, Is.EqualTo(scans + 1));
+                Assert.That(events.Count, Is.EqualTo(2), "one for the edit and one for the outside change");
+                Assert.That(Shown(f.Store), Does.Contain(OutsideChanges[change].Value));
+                Assert.That(Shown(f.Store), Does.Contain("Zephyr>"));
+            }
+        }
+
+        // The rule these cases hold is that the print comes before the scan. Taken after it, a change that
+        // lands between the two is in the print and not in the groups, and nothing would ever show it.
+        [TestCase("just before the print")]
+        [TestCase("just after the print")]
+        [TestCase("while the pins are read")]
+        public void RescanIfChanged_OutsideChangeDuringAScan_IsNeverLost(string when)
+        {
+            using (var f = Edited())
+            {
+                bool made = false;
+                System.Action<string> outside = at =>
+                {
+                    if (made || at != when) return;
+                    made = true;
+                    Touch(MainDir(f), "003_Fabrikam.lnk");
+                };
+                f.Store.TakePrint = root =>
+                {
+                    outside("just before the print");
+                    var print = GroupStore.ReadPrint(root);
+                    outside("just after the print");
+                    return print;
+                };
+                f.Store.ReadTarget = link => { outside("while the pins are read"); return ShellLink.ResolveTarget(link); };
+
+                f.Store.PostEdit(s => s.RenamePin(Apollo(s), "Zephyr"));
+                Assert.That(made, Is.True, "the change landed during the edit's own scan");
+                f.Store.RescanIfChanged();
+
+                Assert.That(Names(f.Store.Groups[0].Tabs[0]), Is.EqualTo(new[] { "Zephyr", "Borealis", "Fabrikam" }));
+            }
+        }
+
+        [TestCase("no scan yet")]
+        [TestCase("the scan failed")]
+        [TestCase("a shortcut could not be read")]
+        [TestCase("a marker could not be read")]
+        [TestCase("a loose shortcut could not be moved")]
+        [TestCase("a temporary name is waiting")]
+        [TestCase("the scan's print failed")]
+        [TestCase("the new print failed")]
+        [TestCase("the scan left out the styles")]
+        [TestCase("the profile changed")]
+        [TestCase("the profile changed and changed back")]
+        public void RescanIfChanged_NothingToCompare_Scans(string why)
+        {
+            using (var f = new TwoProfiles())
+            {
+                var errors = new List<string>();
+                f.Store.OnError = (what, ex) => errors.Add(what);
+                f.Store.ScheduleRecheck = _ => { };
+                var pin = Touch(MainDir(f), "001_Apollo.lnk");
+                Mark(MainDir(f), "name");
+                int expectedErrors = 0;
+
+                if (why == "the scan failed")
+                {
+                    f.Store.ReadTarget = link => { throw new IOException("made by the test"); };
+                    Assert.That(f.Store.ScanOnce(), Is.False);
+                    f.Store.ReadTarget = ShellLink.ResolveTarget;
+                    expectedErrors = 1;
+                }
+                else if (why == "a shortcut could not be read")
+                {
+                    // Another program can hold a shortcut open for a moment, and the pin then has no target.
+                    f.Store.ReadTarget = link => null;
+                    f.Store.ScanOnce();
+                    f.Store.ReadTarget = ShellLink.ResolveTarget;
+                }
+                else if (why == "a marker could not be read")
+                {
+                    using (Locked(Path.Combine(MainDir(f), PinSorter.MarkerFileName))) f.Store.ScanOnce();
+                    expectedErrors = 1;
+                }
+                else if (why == "a loose shortcut could not be moved")
+                {
+                    // The tab the loose shortcut goes to exists, so the failed move changes nothing on disk.
+                    Directory.Move(MainDir(f), Path.Combine(f.GroupA, "01_Alpha"));
+                    using (Locked(Touch(f.GroupA, "002_Loose.lnk"))) f.Store.ScanOnce();
+                    expectedErrors = 1;
+                }
+                else if (why == "a temporary name is waiting")
+                {
+                    Directory.CreateDirectory(Path.Combine(f.GroupA, "~ord~tab"));
+                    f.Store.ScanOnce();
+                }
+                else if (why == "the scan's print failed")
+                {
+                    f.Store.TakePrint = root => null;
+                    f.Store.ScanOnce();
+                    f.Store.TakePrint = GroupStore.ReadPrint;
+                }
+                else if (why == "the scan left out the styles") f.Store.ScanOnce(false);
+                else if (why != "no scan yet") f.Store.ScanOnce();
+
+                if (why == "the new print failed") f.Store.TakePrint = root => null;
+                if (why.StartsWith("the profile changed")) f.SwitchToB();
+                if (why == "the profile changed and changed back")
+                {
+                    f.Store.DropIfRootChanged();
+                    f.Settings.Current.GroupsPath = f.RootA;
+                }
+                int scans = f.Store.ScanCount;
+
+                f.Store.RescanIfChanged();
+
+                Assert.That(f.Store.ScanCount, Is.EqualTo(scans + 1));
+                Assert.That(errors.Count, Is.EqualTo(expectedErrors), string.Join("; ", errors));
+                if (why == "the profile changed") Assert.That(Shown(f.Store), Does.StartWith("Beta: "));
+                else if (why == "a loose shortcut could not be moved") Assert.That(Directory.GetFiles(f.GroupA), Is.Empty);
+                else Assert.That(Shown(f.Store), Does.Contain("Main Name plain (Apollo>01_Alpha)"));
+                Assert.That(File.Exists(pin) || why == "a loose shortcut could not be moved", Is.True);
+            }
+        }
+
+        // Open with no sharing, as another program may hold a file for a moment.
+        private static FileStream Locked(string path)
+        {
+            return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
+        }
+
+        [Test]
+        public void RescanIfChanged_AfterLooseFilesWereMoved_Scans()
+        {
+            using (var f = Edited())
+            {
+                // A scan moves loose shortcuts beside the tabs into a tab, and leaves showing them to the next.
+                Touch(f.GroupA, "001_Loose.lnk");
+                f.Store.ScanOnce();
+                Assert.That(Shown(f.Store), Does.Not.Contain("Loose>"));
+
+                f.Store.RescanIfChanged();
+
+                Assert.That(Shown(f.Store), Does.Contain("(Loose>"));
+                int scans = f.Store.ScanCount;
+                f.Store.RescanIfChanged();
+                Assert.That(f.Store.ScanCount, Is.EqualTo(scans), "nothing is left to move");
+            }
+        }
+
+        // Runs the one job that a timer posts, on this thread.
+        private static void RunPostedRescan(GroupStore store, System.Action start)
+        {
+            using (var jobs = new System.Collections.Concurrent.BlockingCollection<System.Action>())
+            {
+                store.RescanPost = jobs.Add;
+                start();
+                System.Action job;
+                Assert.That(jobs.TryTake(out job, 10000), Is.True, "a rescan was posted");
+                job();
+            }
+        }
+
+        [Test]
+        public void RecheckLater_UsesTheForcedRescan()
+        {
+            // Only time has passed for a stranded temporary name, so the folder looks the same (#338).
+            using (var f = Edited())
+            {
+                int scans = f.Store.ScanCount;
+
+                RunPostedRescan(f.Store, () => f.Store.ScheduleRecheck(System.TimeSpan.Zero));
+
+                Assert.That(f.Store.ScanCount, Is.EqualTo(scans + 1));
+            }
+        }
+
+        [Test]
+        public void OnFsEvent_UsesTheRescanThatCompares()
+        {
+            using (var f = Edited())
+            {
+                var events = NoteEvents(f);
+                int scans = f.Store.ScanCount;
+                var own = new FileSystemEventArgs(WatcherChangeTypes.Created, MainDir(f), "001_Apollo.lnk");
+
+                RunPostedRescan(f.Store, () => f.Store.OnFsEvent(null, own));
+                Assert.That(f.Store.ScanCount, Is.EqualTo(scans), "the store has read that file already");
+
+                Touch(MainDir(f), "003_Fabrikam.lnk");
+                RunPostedRescan(f.Store, () => f.Store.OnFsEvent(null, own));
+                Assert.That(f.Store.ScanCount, Is.EqualTo(scans + 1));
+                Assert.That(events.Count, Is.EqualTo(1));
+            }
+        }
+
+        [Test]
+        public void PostEdit_EditWithSeveralSteps_RaisesOnce(
+            [Values("rename a group with one tab", "new group below another", "delete a group's last tab", "drop three folders at a line")] string edit)
+        {
+            using (var f = Edited())
+            {
+                var gamma = f.Store.Groups[1];
+                // Nothing may reach the developer's Recycle Bin, so the group's folder is gone before the
+                // delete runs. The delete then has nothing to recycle, and still takes its two steps.
+                if (edit == "delete a group's last tab") Directory.Delete(gamma.FolderPath, true);
+                var events = NoteEvents(f);
+                int scans = f.Store.ScanCount;
+
+                f.Store.PostEdit(s =>
+                {
+                    if (edit == "rename a group with one tab") s.RenameGroup(gamma, "Renamed");
+                    else if (edit == "new group below another") s.CreateGroupAfter(s.Groups[0], "New");
+                    else if (edit == "delete a group's last tab") s.DeleteTab(gamma, gamma.Tabs[0]);
+                    else for (int i = 0; i < 3; i++) s.AddPinAtIndex(s.Groups[0].Tabs[0], f.RootB, i);
+                    Assert.That(events, Is.Empty, "held until the edit ends");
+                });
+
+                Assert.That(f.Store.ScanCount, Is.GreaterThan(scans + 1), "the edit has several steps");
+                Assert.That(events.Count, Is.EqualTo(1));
+            }
+        }
+
+        [Test]
+        public void PostEdit_EditThrows_NextEditStillRaises()
+        {
+            using (var f = Edited())
+            {
+                var errors = new List<string>();
+                f.Store.OnError = (what, ex) => errors.Add(what + ": " + ex.Message);
+                var events = NoteEvents(f);
+
+                f.Store.PostEdit(s => { throw new System.InvalidOperationException("made by the test"); });
+                Assert.That(events, Is.Empty, "nothing changed");
+
+                f.Store.PostEdit(s => { s.AddTab(s.Groups[0], "New"); throw new System.InvalidOperationException("made by the test"); });
+                Assert.That(events.Count, Is.EqualTo(1), "the tab was added before the edit failed");
+
+                f.Store.PostEdit(s => s.RenamePin(Apollo(s), "Zephyr"));
+                Assert.That(events.Count, Is.EqualTo(2));
+
+                f.Store.AddTab(f.Store.Groups[0], "Outside any posted edit");
+                Assert.That(events.Count, Is.EqualTo(3));
+                Assert.That(errors, Is.EqualTo(new[] { "posted group edit failed: made by the test", "posted group edit failed: made by the test" }));
+            }
+        }
+
+        [Test]
+        public void PostEdit_AChangeOnAnotherThreadMeanwhile_RaisesAtOnce()
+        {
+            // Reload runs on the UI thread and must empty the pane straight away after a profile switch.
+            using (var f = new TwoProfiles(action => action()))
+            {
+                f.Store.ScanOnce();
+                var events = NoteEvents(f);
+
+                f.Store.PostEdit(s =>
+                {
+                    s.AddTab(s.Groups[0], "New");
+                    Assert.That(events, Is.Empty);
+                    var other = new System.Threading.Thread(() => s.AddTab(s.Groups[0], "From another thread"));
+                    other.Start();
+                    other.Join();
+                    Assert.That(events.Count, Is.EqualTo(1));
+                });
+
+                Assert.That(events.Count, Is.EqualTo(2));
+            }
+        }
+
+        // Edit path posts the key's move to the UI thread from inside the edit, so since #381 it runs before
+        // that edit's GroupsChanged. The key must follow the pin whether the UI thread keeps up or is late.
+        [TestCase(false)]
+        [TestCase(true)]
+        public void PostEdit_TwoQuickEditsOfOnePin_TheKeyFollowsAheadOfTheEvent(bool uiLate)
+        {
+            using (var f = new TwoProfiles(action => action()))
+            {
+                string a = Folder(f, "Apollo"), b = Folder(f, "Borealis"), c = Folder(f, "Contoso");
+                var pin = Pin(f, "001_Pin.lnk", a);
+                var keys = PinHotkeyModel.Assign(null, 1, a);
+                var log = new List<string>();
+                var ui = new Queue<System.Action>();
+                System.Action runUi = () => { while (ui.Count > 0) ui.Dequeue()(); };
+                f.Store.PostUi = ui.Enqueue;
+                // What a press of the key opens at the moment the pane hears of the change.
+                f.Store.GroupsChanged += () => log.Add("changed, key opens "
+                    + (Path.GetFileName(PinHotkeyModel.Resolve(keys, 1, PinHotkeyModel.FolderPinTargets(f.Store.Groups))) ?? "nothing"));
+
+                foreach (var target in new[] { b, c })
+                {
+                    f.Store.PostEdit(s =>
+                    {
+                        string left;
+                        if (!s.SetPinTarget(pin, target, out left)) return;
+                        s.PostUi(() =>
+                        {
+                            log.Add("key moves to " + Path.GetFileName(target));
+                            keys = PinHotkeyModel.MigrateTarget(keys, left, target);
+                        });
+                    });
+                    if (!uiLate) runUi();
+                }
+                runUi();
+
+                Assert.That(log, Is.EqualTo(new[]
+                {
+                    "key moves to Borealis",
+                    // With a late UI thread the pin is on Contoso already, and the second move follows at once.
+                    uiLate ? "changed, key opens nothing" : "changed, key opens Borealis",
+                    "key moves to Contoso", "changed, key opens Contoso"
+                }));
+            }
+        }
+
+        [Test]
+        public void ReadPrint_SeesAWriteWhileTheFileIsStillOpen()
+        {
+            using (var f = Edited())
+            {
+                var link = Path.Combine(MainDir(f), "001_Apollo.lnk");
+                File.SetLastWriteTimeUtc(link, new System.DateTime(2026, 1, 2, 3, 4, 5, System.DateTimeKind.Utc));
+                var bytes = File.ReadAllBytes(link);
+                var before = GroupStore.ReadPrint(f.RootA);
+                using (var open = new FileStream(link, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    open.Write(bytes, 0, bytes.Length);
+                    open.Flush();
+
+                    Assert.That(GroupStore.ReadPrint(f.RootA), Is.Not.EqualTo(before), "same name and length, new write time");
+                }
+            }
+        }
+
+        [Test]
+        public void ReadPrint_ListsWhatAScanReadsAndNothingElse()
+        {
+            using (var f = Edited())
+            {
+                var before = GroupStore.ReadPrint(f.RootA);
+                Assert.That(before, Is.Not.Null);
+
+                File.WriteAllText(Path.Combine(MainDir(f), "desktop.ini"), "[ViewState]");
+                File.WriteAllText(Path.Combine(f.GroupA, "desktop.ini"), "[ViewState]");
+                File.WriteAllText(Path.Combine(MainDir(f), "readme.txt"), "not a pin");
+                Assert.That(GroupStore.ReadPrint(f.RootA), Is.EqualTo(before));
+
+                foreach (var name in new[] { "003_Upper.LNK", "~new~waiting.lnk", PinSorter.MarkerFileName, TabStyle.MarkerFileName })
+                {
+                    File.WriteAllText(Path.Combine(MainDir(f), name), "x");
+                    var after = GroupStore.ReadPrint(f.RootA);
+                    Assert.That(after, Is.Not.EqualTo(before), name);
+                    before = after;
+                }
+                Touch(f.GroupA, "001_Loose.lnk");
+                Assert.That(GroupStore.ReadPrint(f.RootA), Is.Not.EqualTo(before));
+            }
+        }
+
+        [TestCase(null)]
+        [TestCase("Not there")]
+        public void ReadPrint_AFolderItCannotRead_IsNull(string name)
+        {
+            using (var temp = new TempDir())
+                Assert.That(GroupStore.ReadPrint(name == null ? null : Path.Combine(temp.Path, name)), Is.Null);
+        }
     }
 }

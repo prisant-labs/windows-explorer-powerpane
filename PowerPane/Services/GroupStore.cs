@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Linq;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using PowerPane.Models;
@@ -36,10 +37,19 @@ namespace PowerPane.Services
         private readonly Dictionary<string, DateTime> _pendingSelect = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
         private List<PinnedGroup> _groups = new List<PinnedGroup>();
         private string _publishedRoot;   // the groups folder _groups was read from; null before the first scan
+        // The folder's print from just before the scan that made _groups (#381), or null when that scan
+        // could not read everything. Guarded by _gate, like _groups.
+        private string _publishedPrint;
         private FileSystemWatcher _watcher;
         private Timer _debounce;
         private readonly object _gate = new object();
         private readonly CoalescedPost _rescan;
+        // The watcher's own request, which may find that there is nothing to do (#381). _rescan always scans.
+        private readonly CoalescedPost _watcherRescan;
+        // The thread running a posted edit, or 0. While it runs, RaiseChanged on that thread only sets
+        // _raiseHeld, which no other thread touches (#381).
+        private volatile int _editThread;
+        private bool _raiseHeld;
         // Temporary names a scan found and left alone, with the UTC time each was first seen (#338).
         // Only ScanCore touches it, under _scanLock.
         private readonly Dictionary<string, DateTime> _tempsSeen = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
@@ -56,6 +66,25 @@ namespace PowerPane.Services
         /// Defaults to a timer that requests a rescan; tests replace it so no scan runs after their
         /// folder is gone (#338).</summary>
         internal Action<TimeSpan> ScheduleRecheck;
+
+        /// <summary>How GroupsChanged reaches the UI thread. Tests replace it, because a test host has no
+        /// dispatcher and drops the work, and then no event could be counted (#381).</summary>
+        internal Action<Action> PostUi = WorkQueue.PostUI;
+
+        /// <summary>Where both rescan requests post their scan. Tests replace it to hold a scan and run it
+        /// by hand (#381).</summary>
+        internal Action<Action> RescanPost = work => WorkQueue.Post("group-rescan", work);
+
+        /// <summary>How every print of the groups folder is taken. Tests replace it to change the folder
+        /// just before a print, or just after it (#381).</summary>
+        internal Func<string, string> TakePrint = ReadPrint;
+
+        /// <summary>Where a failed scan or a failed posted edit is reported. Tests replace it, so a failure
+        /// they make on purpose stays out of the log (#381).</summary>
+        internal Action<string, Exception> OnError = Log.Error;
+
+        /// <summary>How many scans have started (#381).</summary>
+        internal int ScanCount { get; private set; }
 
         private readonly Action<string> _info;
         private readonly Action<Action> _post;
@@ -76,12 +105,14 @@ namespace PowerPane.Services
             _post = post ?? (work => WorkQueue.Post("group-edit", work));
             // A field initializer cannot call an instance method (CS0236), so this is built here
             // instead of alongside _debounce and _gate above.
-            _rescan = new CoalescedPost(() => { ScanOnce(); RaiseChanged(); }, work => WorkQueue.Post("group-rescan", work));
+            _rescan = new CoalescedPost(() => { ScanOnce(); RaiseChanged(); }, work => RescanPost(work));
+            _watcherRescan = new CoalescedPost(RescanIfChanged, work => RescanPost(work));
             ScheduleRecheck = RecheckLater;
         }
 
         // Without this second scan, a name stranded by a crash would wait for some unrelated change
-        // in the folder, and the pin picker, which has no watcher, would never recover it (#338).
+        // in the folder, and the pin picker, which has no watcher, would never recover it (#338). It
+        // always scans: only time has passed for such a name, so the folder looks the same (#381).
         private void RecheckLater(TimeSpan delay)
         {
             lock (_gate)
@@ -100,7 +131,8 @@ namespace PowerPane.Services
         /// thread; if a profile switch changes it before the posted action runs, the edit is refused
         /// the same way a stale group, tab, or pin already is, through the same _info note. Never
         /// post a lambda that touches a section or a control: closures here capture only data and the
-        /// store itself (#69).</summary>
+        /// store itself (#69). GroupsChanged is raised once, when the edit ends, however many steps it
+        /// has (#381). UI work the edit posts itself therefore runs before that event.</summary>
         public void PostEdit(Action<GroupStore> edit)
         {
             if (edit == null) return;
@@ -112,8 +144,15 @@ namespace PowerPane.Services
                     _info("ignored an edit outside the current groups folder; the profile changed under it");
                     return;
                 }
+                _editThread = Environment.CurrentManagedThreadId;
                 try { edit(this); }
-                catch (Exception ex) { Log.Error("posted group edit failed", ex); }
+                catch (Exception ex) { OnError("posted group edit failed", ex); }
+                finally
+                {
+                    // First, so an edit that throws cannot silence the events after it.
+                    _editThread = 0;
+                    if (_raiseHeld) { _raiseHeld = false; RaiseChanged(); }
+                }
             });
         }
 
@@ -160,6 +199,7 @@ namespace PowerPane.Services
                 if (SameRoot(_publishedRoot, Root)) return false;
                 _groups = new List<PinnedGroup>();
                 _publishedRoot = null;
+                _publishedPrint = null;
                 // A tab waiting to be selected belongs to the old folder and can never be found in
                 // the new one (#253).
                 _pendingSelect.Clear();
@@ -168,10 +208,13 @@ namespace PowerPane.Services
         }
 
         // GroupsChanged always fires on the UI thread, because scans can complete on the
-        // FileSystemWatcher debounce (worker) and every subscriber is a WPF control.
+        // FileSystemWatcher debounce (worker) and every subscriber is a WPF control. Every pane rebuilds
+        // its Groups section for each event, so an edit with several steps holds them until it ends
+        // (#381). A call from any other thread, such as Reload on the UI thread, goes through at once.
         private void RaiseChanged()
         {
-            WorkQueue.PostUI(() => { GroupsChanged?.Invoke(); });
+            if (_editThread == Environment.CurrentManagedThreadId) { _raiseHeld = true; return; }
+            PostUi(() => { GroupsChanged?.Invoke(); });
         }
 
         internal void SeedDefaultsIfEmpty()
@@ -237,9 +280,15 @@ namespace PowerPane.Services
 
         private bool ScanCore(bool readStyles)
         {
+            ScanCount++;
             var result = new List<PinnedGroup>();
             string root = null;
             bool complete = false;
+            // Whether everything was read as it is on disk (#381). Something this scan could not read may be
+            // readable a moment later with nothing changed on disk, so the watcher's next request must scan.
+            string print = null;
+            bool readAll = readStyles;
+            Action<string, Exception> failed = (what, ex) => { readAll = false; OnError(what, ex); };
             // Tabs "Add tab" asked to select (#253). The scan works on a copy, and Publish commits
             // what it found only when the scan is kept, so a scan a profile switch discards never
             // writes _activeTabs or consumes a request.
@@ -256,8 +305,14 @@ namespace PowerPane.Services
             {
                 root = Root;
                 Directory.CreateDirectory(root);
+                // Before anything is read or moved, never after: a change that lands during this scan then
+                // makes the folder differ from the print, and the watcher scans again. After the scan, that
+                // change would be in the print and not in the groups, and would stay hidden (#381).
+                print = TakePrint(root);
                 if (RecoverTemps(root, _tempsSeen, Clock()))
                     ScheduleRecheck(TempGrace + TimeSpan.FromMilliseconds(500));
+                // A temporary name still there is waiting, or could not be renamed. The next scan tries again.
+                if (_tempsSeen.Count > 0) readAll = false;
 
                 foreach (var dir in Directory.GetDirectories(root))
                 {
@@ -279,7 +334,7 @@ namespace PowerPane.Services
 
                     if (subdirs.Length == 0 && loose.Length > 0)
                     {
-                        Materialize(dir, name, loose);          // legacy -> single tab
+                        Materialize(dir, name, loose, failed);  // legacy -> single tab
                         subdirs = Directory.GetDirectories(dir);
                         loose = new string[0];
                     }
@@ -296,7 +351,7 @@ namespace PowerPane.Services
                             int torder; string tname;
                             Split(Path.GetFileName(sub), out torder, out tname);
                             var tab = new PinnedTab { Name = tname, FolderPath = sub, Order = torder };
-                            LoadPins(sub, tab, readStyles);
+                            if (!LoadPins(sub, tab, readStyles, failed)) readAll = false;
                             group.Tabs.Add(tab);
                         }
                         group.Tabs = OrderTabs(group.Tabs);
@@ -304,8 +359,9 @@ namespace PowerPane.Services
                         if (loose.Length > 0)
                         {
                             // Loose files alongside tabs: fold them into a new leading tab.
-                            Materialize(dir, name, loose);
-                            // simplest: rescan this group next pass; for now skip the loose set
+                            Materialize(dir, name, loose, failed);
+                            // simplest: rescan this group next pass; for now skip the loose set. The move
+                            // makes the folder differ from the print, so the watcher does run that pass.
                         }
                     }
 
@@ -330,9 +386,9 @@ namespace PowerPane.Services
                     .ThenBy(g => g.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
                 complete = true;
             }
-            catch (Exception ex) { Log.Error("ScanOnce failed", ex); }
+            catch (Exception ex) { OnError("ScanOnce failed", ex); }
 
-            return Publish(root, result, selections, consumed) && complete;
+            return Publish(root, result, selections, consumed, complete && readAll ? print : null) && complete;
         }
 
         /// <summary>Publish a scan of scannedRoot, unless the groups folder changed while it ran. Its
@@ -340,20 +396,22 @@ namespace PowerPane.Services
         /// publishes instead (#68).</summary>
         internal bool Publish(string scannedRoot, List<PinnedGroup> groups)
         {
-            return Publish(scannedRoot, groups, null, null);
+            return Publish(scannedRoot, groups, null, null, null);
         }
 
         /// <summary>Publish, and on the same branch, under the same lock, record the tabs the scan
         /// selected for "Add tab" and drop the requests it answered (#253). A discarded scan commits
-        /// neither.</summary>
+        /// neither. print is the folder's print from before the scan, or null when the watcher's next
+        /// request must scan whatever it finds (#381).</summary>
         internal bool Publish(string scannedRoot, List<PinnedGroup> groups,
-            IDictionary<string, int> selections, ICollection<string> consumed)
+            IDictionary<string, int> selections, ICollection<string> consumed, string print = null)
         {
             lock (_gate)
             {
                 if (scannedRoot == null || !SameRoot(scannedRoot, Root)) return false;
                 _groups = groups;
                 _publishedRoot = scannedRoot;
+                _publishedPrint = print;
                 if (selections != null) foreach (var s in selections) _activeTabs[s.Key] = s.Value;
                 if (consumed != null) foreach (var path in consumed) _pendingSelect.Remove(path);
                 return true;
@@ -483,12 +541,14 @@ namespace PowerPane.Services
         private static List<PinnedFolder> ReadPinFiles(string tabDir, out PinSortMode mode)
         {
             TabStyle style;
-            return ReadPinFiles(tabDir, false, out mode, out style);
+            return ReadPinFiles(tabDir, false, Log.Error, out mode, out style);
         }
 
         // The same listing also finds the .pane-style marker (#369). A tab with no marker costs no
-        // further file system call, and a tab with one costs a single small read.
-        private static List<PinnedFolder> ReadPinFiles(string tabDir, bool readStyle, out PinSortMode mode, out TabStyle style)
+        // further file system call, and a tab with one costs a single small read. A marker that cannot be
+        // read goes to failed, and the tab then counts as having none.
+        private static List<PinnedFolder> ReadPinFiles(string tabDir, bool readStyle, Action<string, Exception> failed,
+            out PinSortMode mode, out TabStyle style)
         {
             mode = PinSortMode.Manual;
             style = TabStyle.None;
@@ -498,13 +558,13 @@ namespace PowerPane.Services
                 if (readStyle && string.Equals(fi.Name, TabStyle.MarkerFileName, StringComparison.OrdinalIgnoreCase))
                 {
                     try { style = TabStyle.Parse(File.ReadAllText(fi.FullName)); }
-                    catch (Exception ex) { Log.Error("read the style marker", ex); }
+                    catch (Exception ex) { failed("read the style marker", ex); }
                     continue;
                 }
                 if (string.Equals(fi.Name, PinSorter.MarkerFileName, StringComparison.OrdinalIgnoreCase))
                 {
                     try { mode = PinSorter.ParseMarker(File.ReadAllText(fi.FullName)); }
-                    catch (Exception ex) { Log.Error("read the sort marker", ex); }
+                    catch (Exception ex) { failed("read the sort marker", ex); }
                     continue;
                 }
                 if (!fi.Extension.Equals(".lnk", StringComparison.OrdinalIgnoreCase)) continue;
@@ -516,13 +576,17 @@ namespace PowerPane.Services
             return pins;
         }
 
-        private void LoadPins(string tabDir, PinnedTab tab, bool readStyles)
+        // False when a shortcut could not be read, as when another program holds it open for a moment. The
+        // pin is then listed with no target until a scan can read it.
+        private bool LoadPins(string tabDir, PinnedTab tab, bool readStyles, Action<string, Exception> failed)
         {
+            bool allRead = true;
             PinSortMode mode;
             TabStyle style;
-            foreach (var pin in ReadPinFiles(tabDir, readStyles, out mode, out style))
+            foreach (var pin in ReadPinFiles(tabDir, readStyles, failed, out mode, out style))
             {
-                var target = ReadTarget(pin.LinkPath) ?? string.Empty;
+                var target = ReadTarget(pin.LinkPath);
+                if (target == null) { allRead = false; target = string.Empty; }
                 // Existence and file-vs-folder come from the background probe cache, never from a
                 // direct disk hit here: scans run on the UI thread after mutations, and probing a
                 // dead network target inline froze the input queue shared with Explorer.
@@ -535,6 +599,7 @@ namespace PowerPane.Services
             tab.IconId = style.IconId;
             tab.ColorName = style.ColorName;
             tab.Items = PinSorter.Order(tab.Items, mode);
+            return allRead;
         }
 
         /// <summary>Reads a pin's cached liveness: whether the path answered, and whether it is a file.
@@ -671,7 +736,7 @@ namespace PowerPane.Services
             catch (Exception ex) { Log.Error("recover temp '" + src + "'", ex); return false; }
         }
 
-        private static void Materialize(string groupDir, string name, string[] looseLnks)
+        private static void Materialize(string groupDir, string name, string[] looseLnks, Action<string, Exception> failed)
         {
             try
             {
@@ -683,7 +748,7 @@ namespace PowerPane.Services
                     if (!File.Exists(dest)) File.Move(lnk, dest);
                 }
             }
-            catch (Exception ex) { Log.Error("materialize failed", ex); }
+            catch (Exception ex) { failed("materialize failed", ex); }
         }
 
         // Two-phase rename used by every reorder: move to temp names, then to final names. If any
@@ -1913,20 +1978,87 @@ namespace PowerPane.Services
             catch (Exception ex) { Log.Error("group watcher install failed", ex); }
         }
 
-        private void OnFsEvent(object sender, FileSystemEventArgs e)
+        internal void OnFsEvent(object sender, FileSystemEventArgs e)
         {
             if (!TriggersRescan(e.ChangeType, e.FullPath)) return;
             // Scan on the worker, not on the watcher's threadpool callback, so the timer thread is
             // never tied up by a slow disk and the scan is serialized with everything else. _debounce
             // used to be created lazily with no lock, a small race between threadpool callbacks; the
-            // lock here closes that. _rescan merges every timer fire that lands while a scan is already
-            // queued or running into the one about to run (#77).
+            // lock here closes that. _watcherRescan merges every timer fire that lands while a scan is
+            // already queued or running into the one about to run (#77).
             lock (_gate)
             {
                 if (_debounce == null)
-                    _debounce = new Timer(_ => _rescan.Request(), null, Timeout.Infinite, Timeout.Infinite);
+                    _debounce = new Timer(_ => _watcherRescan.Request(), null, Timeout.Infinite, Timeout.Infinite);
             }
             _debounce.Change(250, Timeout.Infinite);
+        }
+
+        /// <summary>The watcher's rescan. The watcher also reports PowerPane's own edits, which have scanned
+        /// already, so this does nothing while the folder still matches the print of the published groups
+        /// (#381). It compares the folder and never the events, because an outside change can arrive in the
+        /// same moment as an edit's own. Anything unknown counts as changed.</summary>
+        internal void RescanIfChanged()
+        {
+            var root = Root;
+            var print = TakePrint(root);
+            lock (_gate)
+            {
+                if (print != null && SameRoot(_publishedRoot, root)
+                    && string.Equals(print, _publishedPrint, StringComparison.Ordinal)) return;
+            }
+            ScanOnce(); RaiseChanged();
+        }
+
+        /// <summary>A short text of everything in the groups folder that a scan depends on (#381): the names
+        /// of the groups and of their tabs, and the name, length, write time and creation time of each
+        /// shortcut and each tab marker. Two equal prints mean that a scan would find the same groups. Null
+        /// when anything could not be read, which never counts as equal. It opens no shortcut, which is the
+        /// slow part of a scan. Files the scan ignores, such as desktop.ini, are left out.</summary>
+        internal static string ReadPrint(string root)
+        {
+            try
+            {
+                var print = new StringBuilder();
+                foreach (var group in InNameOrder(new DirectoryInfo(root).GetDirectories()))
+                {
+                    print.Append("group ").Append(group.Name).Append('\n');
+                    PrintFiles(print, group.GetFiles("*.lnk"));   // loose shortcuts, with the scan's own pattern
+                    foreach (var tab in InNameOrder(group.GetDirectories()))
+                    {
+                        print.Append("tab ").Append(tab.Name).Append('\n');
+                        PrintFiles(print, tab.GetFiles().Where(ScanReads));
+                    }
+                }
+                return print.ToString();
+            }
+            // Not logged: the scan that follows meets the same trouble and reports it.
+            catch (Exception) { return null; }
+        }
+
+        private static IEnumerable<T> InNameOrder<T>(IEnumerable<T> entries) where T : FileSystemInfo
+        {
+            return entries.OrderBy(e => e.Name, StringComparer.Ordinal);
+        }
+
+        private static bool ScanReads(FileInfo file)
+        {
+            return file.Extension.Equals(".lnk", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(file.Name, PinSorter.MarkerFileName, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(file.Name, TabStyle.MarkerFileName, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static void PrintFiles(StringBuilder print, IEnumerable<FileInfo> files)
+        {
+            foreach (var file in InNameOrder(files))
+            {
+                // A folder listing can hold an old time for a file that is still open. Length throws for a
+                // file that is gone by now, so its times are never read as defaults.
+                file.Refresh();
+                print.Append(file.Name).Append('|').Append(file.Length)
+                    .Append('|').Append(file.LastWriteTimeUtc.Ticks)
+                    .Append('|').Append(file.CreationTimeUtc.Ticks).Append('\n');
+            }
         }
 
         /// <summary>Whether a watcher event can change the groups. Creates, deletes, and renames always
