@@ -41,6 +41,7 @@ The suite passes only when its last line reads `SUITE: PASS`. A run that ends in
 - A new job uses `suite-lib.ps1`'s `Check` and `Write-Result`. TECHNICAL.md's "Adding a job" lists the steps.
 - A job that fails because the app changed is out of date, not proof of a bug. Read the app's change first. When the job is wrong, fix the job and say in its header what changed and why.
 - `common/suite-list.ps1` holds the verdict rules for both runners. Change them there, never in one runner only, and add a case to `common/selftest.ps1`.
+- `ui-smoke` runs `ci.txt` in parts, and the split and the merge rules are in the same file. Never name a job or count the jobs in `ui-smoke.yml` or in the split, because a new job must land in a part by itself. The job that carries the check must stay named `ui-smoke` and keep `if: always()`, since GitHub reports a skipped job as a success.
 - `common/app-log.ps1` matches the app's log lines by their text. A change to one of those lines needs the same change there and in `common/selftest.ps1`.
 - Write icon glyphs as escapes, as everywhere in the repository. `scripts/check-rules.ps1` reads these files too.
 
@@ -48,4 +49,4 @@ The suite passes only when its last line reads `SUITE: PASS`. A run that ends in
 
 Give the build (file version and the SHA-256 prefix from `summary.md`), the `SUITE:` line, every job that did not pass with its first failure, every known failure that appeared, and the run folder. Say which claims you checked in the logs and which you took from the summary.
 
-For a `beside-edges` miss, give the case, the offset, and whether the offset equals one drag step. A one-step offset is the delayed hide that TECHNICAL.md's "The first sample of a hide case" explains. Both runners keep job logs as UTF-8, so a plain search works. In a runner artifact from before v4.9.0 the job logs are UTF-16, so convert those first, for example with `iconv -f UTF-16 -t UTF-8`.
+For a `beside-edges` miss, give the case, the offset, and whether the offset equals one drag step. A one-step offset is the delayed hide that TECHNICAL.md's "The first sample of a hide case" explains. A `ui-smoke` run's verdict is in its `ui-smoke` artifact, and its logs and screenshots are in `ui-smoke-1` and the other part artifacts. Both runners keep job logs as UTF-8, so a plain search works. In a runner artifact from before v4.9.0 the job logs are UTF-16, so convert those first, for example with `iconv -f UTF-16 -t UTF-8`.
