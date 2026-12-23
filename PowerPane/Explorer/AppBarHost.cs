@@ -534,7 +534,7 @@ namespace PowerPane.Explorer
             var last = _lastExplorer;
             WorkQueue.PostNavigation("navigate-dock", () =>
             {
-                if (last != IntPtr.Zero && NM.IsWindow(last) && ExplorerNavigator.Navigate(last, path))
+                if (last != IntPtr.Zero && NM.IsWindow(last) && ExplorerNavigator.Navigate(last, path) == NavigateOutcome.Done)
                 {
                     NM.SetForegroundWindow(last); // bring the navigated window to the front
                     return;
