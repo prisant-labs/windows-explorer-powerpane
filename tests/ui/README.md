@@ -12,7 +12,7 @@ Before this suite, the UI checks were separate scripts that someone ran by hand,
 
 ## What the suite checks
 
-The suite is a list of jobs. The runner runs most of them; `attach-when-shown`, `header-double-click`, `tab-style` and `ui-freeze`, the newest, join it once they have passed there. Each job covers one area and makes many separate checks.
+The suite is a list of jobs. The runner runs most of them. [TECHNICAL.md](TECHNICAL.md) lists the others under "Where each check runs", with the reason for each. Each job covers one area and makes many separate checks.
 
 | Area | What a person would notice if it broke |
 |---|---|
@@ -24,6 +24,8 @@ The suite is a list of jobs. The runner runs most of them; `attach-when-shown`, 
 | Profiles | Duplicating a profile, or hiding one from the profile row, goes wrong. |
 | Clicks and quick actions | A click, middle-click or Ctrl+click on a pinned folder does the wrong thing, or a quick action or custom command fails. |
 | Themes | The pane's colour does not follow dark mode or high contrast. |
+| A lost window | Explorer restarts while a folder window stays open, and a click in that window's pane does nothing. |
+| A hung window | One Explorer window stops responding, and a click in the pane of another window does nothing until it recovers. |
 | Freezes | PowerPane stops answering for a moment and its log does not say so, or the log reports a freeze that nobody had. |
 | The beside pane | The pane that sits beside a window falls behind while the window is dragged. |
 

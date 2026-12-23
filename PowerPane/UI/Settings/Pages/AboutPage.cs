@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -446,16 +445,12 @@ namespace PowerPane.UI.Settings.Pages
         private static readonly FontFamily IconFont = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
 
         /// <summary>Opens a URL in the user's default browser, exactly like the old footer's own
-        /// <c>OpenUrl</c> (SettingsPanel.xaml.cs), with one deliberate tightening: <c>Process.Start</c>
-        /// launches another process over COM/shell plumbing, so it goes through <c>WorkQueue</c>
-        /// rather than running inline on the UI thread as the old handler did.</summary>
+        /// <c>OpenUrl</c> (SettingsPanel.xaml.cs), with one deliberate tightening: starting a process
+        /// goes over COM/shell plumbing, so it goes through <see cref="Launcher"/> rather than running
+        /// inline on the UI thread as the old handler did.</summary>
         private static void OpenUrl(string url)
         {
-            WorkQueue.Post("open-link", () =>
-            {
-                try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
-                catch (Exception ex) { Log.Error("open " + url, ex); }
-            });
+            Launcher.Open(url);
         }
     }
 }
