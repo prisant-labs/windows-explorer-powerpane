@@ -31,9 +31,9 @@ namespace PowerPane.Services
             new Item("Double-click changed",
                 "A double-click on a tab now expands or collapses its group. To rename instead, see Settings, Keyboard and mouse."),
             new Item("Tab icons and colours",
-                "Right-click a tab and choose Icon or Icon colour. Nothing changes until you do."),
+                "Right-click a tab and choose Icon, then Icon colour if you like. Nothing changes until you do."),
             new Item("File dialogs",
-                "Moving a dialog no longer pushes the pane out beside it, and a dialog that refuses the pane is left alone."),
+                "Moving a dialog just after it opens no longer pushes the pane out beside it, and a dialog that refuses the pane is left alone."),
             new Item("Background work and startup",
                 "More slow work runs in the background, and with several windows open, panes now appear one at a time."),
         };
