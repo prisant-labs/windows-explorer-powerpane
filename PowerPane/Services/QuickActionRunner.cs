@@ -210,33 +210,44 @@ namespace PowerPane.Services
 
         public static void Run(string actionId, string folder)
         {
+            Run(actionId, folder, Directory.Exists, text => WorkQueue.PostUI(() => CopyToClipboard(text)));
+        }
+
+        /// <summary>Runs an action on one folder. A copy action needs only the folder's name, so it asks
+        /// nothing of the disk: the path of a folder that is gone is still worth copying, and a check on a
+        /// share that does not answer would hold the lane until the network gives up (#381). Every other
+        /// action needs the folder to be there. exists and copy are seams for tests.</summary>
+        internal static void Run(string actionId, string folder, Func<string, bool> exists, Action<string> copy)
+        {
             if (string.IsNullOrEmpty(folder))
             {
                 Log.Info("quick action '" + actionId + "': the current folder is not known.");
-                return;
-            }
-            if (!Directory.Exists(folder))
-            {
-                Log.Info("quick action '" + actionId + "': '" + folder + "' no longer exists.");
                 return;
             }
 
             var def = QuickActionLibrary.Find(actionId);
             if (def == null) { Log.Info("quick action: unknown id '" + actionId + "'."); return; }
 
-            if (def.Kind == QuickActionKind.CopyPath)
+            bool copies = def.Kind == QuickActionKind.CopyPath;
+            // A window on This PC gives a shell name such as ::{GUID}, which is no path. The disk check below
+            // is what keeps such a name off the clipboard, so only a real path skips it.
+            if (copies && ExplorerNavigator.IsFileSystemPath(folder)) { CopyFolder(actionId, folder, copy); return; }
+
+            if (!exists(folder))
             {
-                string text = ClipboardTextFor(actionId, folder);
-                if (text == null)
-                {
-                    Log.Info("quick action '" + actionId + "': nothing to copy for '" + folder + "'.");
-                    return;
-                }
-                WorkQueue.PostUI(() => CopyToClipboard(text));
+                Log.Info("quick action '" + actionId + "': '" + folder + "' no longer exists.");
                 return;
             }
 
-            RunSideEffect(actionId, folder);
+            if (copies) CopyFolder(actionId, folder, copy);
+            else RunSideEffect(actionId, folder);
+        }
+
+        private static void CopyFolder(string actionId, string folder, Action<string> copy)
+        {
+            string text = ClipboardTextFor(actionId, folder);
+            if (text == null) Log.Info("quick action '" + actionId + "': nothing to copy for '" + folder + "'.");
+            else copy(text);
         }
 
         /// <summary>The text a copy action puts on the clipboard for <paramref name="folder"/>, or

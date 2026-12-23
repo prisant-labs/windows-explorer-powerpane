@@ -24,6 +24,7 @@
 - **Edit path** on a pin now closes its prompt at once and writes the shortcut on a background lane, and the row changes when it is written. Before, the check of the new target and the write both ran on PowerPane's UI thread ([#379](https://github.com/prisant-labs/windows-explorer-powerpane/issues/379)).
 - Writing a shortcut for a pin now waits at most a second to learn whether the target is a folder. Before, a share that did not answer held it for the network's own timeout ([#379](https://github.com/prisant-labs/windows-explorer-powerpane/issues/379)).
 - A change you make to your groups, tabs or pins now rebuilds the pane's Groups section once. Before, most changes rebuilt it twice, the second time for nothing, and a change with several steps, such as renaming a group with one tab, rebuilt it once more for each step ([#381](https://github.com/prisant-labs/windows-explorer-powerpane/issues/381)).
+- The copy actions in a pin's **Quick actions** menu now copy the path of a folder that is gone or on a share that does not answer. Before, they copied nothing, and a share that did not answer held up other background work until the network gave up ([#381](https://github.com/prisant-labs/windows-explorer-powerpane/issues/381)).
 
 ## [4.8.0] - 2026-12-19
 

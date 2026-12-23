@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Threading.Tasks;
@@ -272,6 +273,63 @@ namespace PowerPane.Tests
                 string gone = Path.Combine(temp.Path, "does-not-exist");
                 Assert.DoesNotThrow(() => QuickActionRunner.Run("new-text-file", gone));
                 Assert.That(Directory.Exists(gone), Is.False);
+            }
+        }
+
+        // ---- copying a folder's path (#381) -----------------------------------------------------
+
+        // Runs an action and returns what it copied. asked collects each path it looked for on the disk.
+        private static List<string> Copied(string actionId, string folder, bool exists, List<string> asked)
+        {
+            var copied = new List<string>();
+            QuickActionRunner.Run(actionId, folder, path => { asked.Add(path); return exists; }, copied.Add);
+            return copied;
+        }
+
+        [TestCase("copy-path", @"C:\Demo\Gone", @"C:\Demo\Gone")]
+        [TestCase("copy-path-quoted", @"C:\Demo\Gone", "\"C:\\Demo\\Gone\"")]
+        [TestCase("copy-folder-name", @"C:\Demo\Gone", "Gone")]
+        [TestCase("copy-parent-path", @"C:\Demo\Gone", @"C:\Demo")]
+        [TestCase("copy-path", @"\\server\share\Gone", @"\\server\share\Gone")]
+        public void Run_CopyAction_MissingFolder_CopiesWithoutADiskCheck(string actionId, string folder, string expected)
+        {
+            var asked = new List<string>();
+
+            Assert.That(Copied(actionId, folder, false, asked), Is.EqualTo(new[] { expected }));
+            Assert.That(asked, Is.Empty, "a dead share would hold the lane here until the network gives up");
+        }
+
+        [TestCase("copy-path")]
+        [TestCase("copy-path-quoted")]
+        [TestCase("copy-folder-name")]
+        public void Run_CopyAction_ShellName_CopiesNothing(string actionId)
+        {
+            // What a window on This PC gives as its folder. It is no path, and no program could use it.
+            const string thisPc = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
+            var asked = new List<string>();
+
+            Assert.That(Copied(actionId, thisPc, false, asked), Is.Empty);
+            Assert.That(asked, Is.EqualTo(new[] { thisPc }));
+        }
+
+        [Test]
+        public void Run_CopyAction_OtherNameThatExists_IsCopiedAsBefore()
+        {
+            var asked = new List<string>();
+
+            Assert.That(Copied("copy-path", "C:/Demo/Here", true, asked), Is.EqualTo(new[] { "C:/Demo/Here" }));
+            Assert.That(asked, Is.EqualTo(new[] { "C:/Demo/Here" }));
+        }
+
+        [Test]
+        public void Run_NewItemAction_MissingFolder_AsksTheDiskAndCopiesNothing()
+        {
+            using (var temp = new TempDir())
+            {
+                var asked = new List<string>();
+                Assert.That(Copied("new-text-file", temp.Path, false, asked), Is.Empty);
+                Assert.That(asked, Is.EqualTo(new[] { temp.Path }));
+                Assert.That(Directory.GetFileSystemEntries(temp.Path), Is.Empty);
             }
         }
 
