@@ -31,7 +31,7 @@ namespace PowerPane.Interop
         /// in Inside mode, so this must never run there.</summary>
         public static void NavigateAsync(IntPtr topLevelHwnd, string path)
         {
-            WorkQueue.PostNavigation(() => Navigate(topLevelHwnd, path));
+            WorkQueue.PostNavigation("navigate-explorer", () => Navigate(topLevelHwnd, path));
         }
 
         // 0x800700AA is ERROR_BUSY surfaced through COM: the window is mid-operation rather than wrong

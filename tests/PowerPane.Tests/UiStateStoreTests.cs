@@ -86,7 +86,7 @@ namespace PowerPane.Tests
         public void Flush_ReturnsOnceTheWriteIsOnDisk()
         {
             var lane = new WorkLane("UiStateStoreTest", (m, e) => _errors.Add(m));
-            var store = Make(lane.Post);
+            var store = Make(work => lane.Post("test-job", work));
 
             store.SetExpanded("section:demo", false);
 

@@ -123,7 +123,7 @@ namespace PowerPane.UI.Settings.Pages
             if (_installCheckStarted) return;
             _installCheckStarted = true;
 
-            WorkQueue.Post(() =>
+            WorkQueue.Post("ssh-check", () =>
             {
                 bool installed;
                 try { installed = SshfsService.IsInstalled(); }
@@ -334,7 +334,7 @@ namespace PowerPane.UI.Settings.Pages
                 // the user has left the page meanwhile, since they asked for it; only the redraw
                 // waits for this render to still be on screen.
                 add.IsEnabled = false;
-                WorkQueue.Post(() =>
+                WorkQueue.Post("drive-letter", () =>
                 {
                     string letter = NextFreeDriveLetter(root => System.IO.Directory.Exists(root));
                     WorkQueue.PostUI(() =>

@@ -532,7 +532,7 @@ namespace PowerPane.Explorer
             // new window opens it becomes the active Explorer, so the next click navigates it. The
             // COM navigation runs on the navigation lane because it blocks for as long as Explorer is busy.
             var last = _lastExplorer;
-            WorkQueue.PostNavigation(() =>
+            WorkQueue.PostNavigation("navigate-dock", () =>
             {
                 if (last != IntPtr.Zero && NM.IsWindow(last) && ExplorerNavigator.Navigate(last, path))
                 {

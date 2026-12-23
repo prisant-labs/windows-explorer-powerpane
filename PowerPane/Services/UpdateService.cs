@@ -86,7 +86,7 @@ namespace PowerPane.Services
         public static void CheckAsync(Action<UpdateCheckResult> done)
         {
             if (done == null) return;
-            WorkQueue.Post(() =>
+            WorkQueue.Post("update-check", () =>
             {
                 var result = Check();
                 WorkQueue.PostUI(() => done(result));
@@ -98,7 +98,7 @@ namespace PowerPane.Services
         /// installer, so the user reads what changed and starts the download themselves (#176).</summary>
         public static void OpenReleasePage()
         {
-            WorkQueue.Post(() =>
+            WorkQueue.Post("open-link", () =>
             {
                 try { Process.Start(new ProcessStartInfo(ReleasesPage) { UseShellExecute = true }); }
                 catch (Exception ex) { Log.Error("open the release page", ex); }

@@ -29,30 +29,35 @@ namespace PowerPane.Services
         // (prisant-labs/windows-explorer-powerpane#163).
         private static readonly WorkLane SettingsWrites = new WorkLane("PowerPaneSettingsWriter");
 
-        /// <summary>Queue work on the general worker. Never blocks the caller.</summary>
-        public static void Post(Action work) { General.Post(work); }
+        /// <summary>Queue work on the general worker. Never blocks the caller. <paramref name="job"/>
+        /// names the work in the slow-job line, the stalled-job line, and the failure line (#375), here
+        /// and in the two methods below. Pass a fixed lower-case literal, never text that holds a path
+        /// or anything a user typed. scripts/check-rules.ps1 fails on anything else.</summary>
+        public static void Post(string job, Action work) { General.Post(job, work); }
 
         /// <summary>Queue a settings.json write. Only <see cref="SettingsStore"/> posts here, so a
         /// Flush waits for that write and nothing else.</summary>
-        public static void PostSettingsWrite(Action work) { SettingsWrites.Post(work); }
+        public static void PostSettingsWrite(string job, Action work) { SettingsWrites.Post(job, work); }
 
         /// <summary>Queue a navigation the user asked for: driving an Explorer window or a file
         /// dialog to a folder. Never blocks the caller. Keep anything else off this lane, so a click
         /// only ever waits for an earlier click.</summary>
-        public static void PostNavigation(Action work) { Navigation.Post(work); }
+        public static void PostNavigation(string job, Action work) { Navigation.Post(job, work); }
 
-        /// <summary>The three lanes' waiting depth and job ages, by name, for the resource line and the
-        /// stalled-job check (#361). Reads numbers only: it takes no lane lock for long and posts no
-        /// probe job, so it is safe from a timer thread.</summary>
-        public static LaneCounters[] Snapshot()
+        /// <summary>How many lanes <see cref="Snapshot"/> fills.</summary>
+        internal const int LaneCount = 4;
+
+        /// <summary>Fills <paramref name="lanes"/> with each lane's waiting depth, job ages, and running
+        /// job, by name, for the resource line and the stalled-job check (#361). The caller owns the
+        /// array, because the stalled-job check runs every second and keeps one (#375). Reads only what
+        /// the lanes publish: it takes no lane lock for long and posts no probe job, so it is safe from a
+        /// timer thread.</summary>
+        public static void Snapshot(LaneCounters[] lanes)
         {
-            return new[]
-            {
-                General.Counters("general"),
-                Navigation.Counters("nav"),
-                SettingsWrites.Counters("settings"),
-                UiState.LaneCounters()
-            };
+            lanes[0] = General.Counters("general");
+            lanes[1] = Navigation.Counters("nav");
+            lanes[2] = SettingsWrites.Counters("settings");
+            lanes[3] = UiState.LaneCounters();
         }
 
         /// <summary>Run on the WPF UI thread without waiting for it.</summary>
@@ -77,6 +82,9 @@ namespace PowerPane.Services
         /// <summary>The running job's start timestamp, 0 when idle. It identifies the job: two
         /// snapshots with the same value saw the same job (#361).</summary>
         public long RunStartedAt;
+        /// <summary>The running job's name, null when idle. It comes from the same job as
+        /// RunStartedAt (#375).</summary>
+        public string RunningJob;
     }
 
     /// <summary>
@@ -90,20 +98,25 @@ namespace PowerPane.Services
         // without waiting for someone to notice the symptom (prisant-labs/windows-explorer-powerpane#77).
         private const long SlowTaskMs = 5000;
 
-        // A posted job with the moment it was posted, so the lane can say how long its oldest job has
-        // waited (#361). A class, so TryPeek on the backing queue hands back a reference, not a copy.
+        // A posted job with its name, the moment it was posted, so the lane can say how long its oldest
+        // job has waited (#361), and once it runs, the moment it started. A class, so TryPeek on the
+        // backing queue hands back a reference, not a copy.
         private sealed class Entry
         {
+            public string Job;
             public Action Work;
             public long PostedAt;
+            public long StartedAt;
         }
 
         // The backing queue is kept as a field so the oldest waiting job can be peeked without taking
         // any lock. Order and blocking behaviour are those of a plain BlockingCollection (#361).
         private readonly ConcurrentQueue<Entry> _entries = new ConcurrentQueue<Entry>();
         private readonly BlockingCollection<Entry> _queue;
-        // Stopwatch timestamp when the running job started, 0 while the lane is idle (#361).
-        private long _runStartedAt;
+        // The running job, null while the lane is idle (#361). One reference, so a reader on another
+        // thread takes the name and the start time from the same job (#375). StartedAt is set before the
+        // reference is published.
+        private Entry _running;
         private readonly object _gate = new object();
         private readonly string _name;
         private readonly Action<string, Exception> _onError;
@@ -119,23 +132,25 @@ namespace PowerPane.Services
             _onInfo = onInfo ?? Log.Info;
         }
 
-        public void Post(Action work)
+        public void Post(string job, Action work)
         {
             if (work == null) return;
             EnsureThread();
             int depth;
-            try { _queue.Add(new Entry { Work = work, PostedAt = Stopwatch.GetTimestamp() }); depth = _queue.Count; }
+            try { _queue.Add(new Entry { Job = job, Work = work, PostedAt = Stopwatch.GetTimestamp() }); depth = _queue.Count; }
             catch (InvalidOperationException) { /* shutting down */ return; }
             bool report;
             lock (_gate) { report = ShouldReportDepth(depth, ref _nextDepthThreshold); }
             if (report) _onInfo(_name + " queue depth " + depth);
         }
 
-        /// <summary>Waiting depth and job ages right now. Called from any thread (#361).</summary>
+        /// <summary>Waiting depth, job ages, and the running job right now. Called from any thread
+        /// (#361).</summary>
         internal LaneCounters Counters(string label)
         {
             long now = Stopwatch.GetTimestamp();
-            long started = Volatile.Read(ref _runStartedAt);
+            Entry running = Volatile.Read(ref _running);
+            long started = running != null ? running.StartedAt : 0;
             Entry head;
             long waiting = _entries.TryPeek(out head) && head != null ? AgeMs(head.PostedAt, now, Stopwatch.Frequency) : 0;
             return new LaneCounters
@@ -144,8 +159,16 @@ namespace PowerPane.Services
                 Depth = _queue.Count,
                 OldestWaitingMs = waiting,
                 RunningMs = AgeMs(started, now, Stopwatch.Frequency),
-                RunStartedAt = started
+                RunStartedAt = started,
+                RunningJob = running != null ? running.Job : null
             };
+        }
+
+        /// <summary>The line for a job that ran long. The name comes last, so whatever matched the line
+        /// before it named the job still does (#375).</summary>
+        internal static string FormatSlowLine(string lane, long ms, int waiting, string job)
+        {
+            return "task on " + lane + " ran " + ms + " ms; " + waiting + " waiting; job " + job;
         }
 
         /// <summary>Milliseconds from a start timestamp to now. A start of 0 means "no such job" and
@@ -194,17 +217,22 @@ namespace PowerPane.Services
                 if (traced) trace.LaneJobStart(_name, _queue.Count);
                 bool failed = false;
                 sw.Restart();
-                Volatile.Write(ref _runStartedAt, Stopwatch.GetTimestamp());
+                entry.StartedAt = Stopwatch.GetTimestamp();
+                Volatile.Write(ref _running, entry);
                 try { work(); }
-                catch (Exception ex) { failed = true; _onError("background work failed on " + _name, ex); }
+                catch (Exception ex)
+                {
+                    failed = true;
+                    _onError("background work failed on " + _name + " (job " + entry.Job + ")", ex);
+                }
                 // In a finally, so an error handler that throws cannot leave a job that looks as if it
                 // is still running, which the stall check would then report (#361).
-                finally { Volatile.Write(ref _runStartedAt, 0); }
+                finally { Volatile.Write(ref _running, null); }
                 var ms = sw.ElapsedMilliseconds;
                 if (traced) trace.LaneJobStop(_name, ms, failed);
                 var waiting = _queue.Count;
                 if (ms > SlowTaskMs)
-                    _onInfo("task on " + _name + " ran " + ms + " ms; " + waiting + " waiting");
+                    _onInfo(FormatSlowLine(_name, ms, waiting, entry.Job));
                 if (waiting == 0) lock (_gate) { ShouldReportDepth(0, ref _nextDepthThreshold); }
             }
         }

@@ -376,8 +376,8 @@ namespace PowerPane.Explorer
                 var ownerExe = NM.ExePathOf(hwnd);
                 Action<string> nav = p =>
                 {
-                    WorkQueue.PostNavigation(() => DialogNavigator.Navigate(hwnd, p));
-                    WorkQueue.Post(() => App.RecentApps?.RecordDialog(ownerExe, p));
+                    WorkQueue.PostNavigation("navigate-dialog", () => DialogNavigator.Navigate(hwnd, p));
+                    WorkQueue.Post("record-dialog-app", () => App.RecentApps?.RecordDialog(ownerExe, p));
                 };
                 ActiveDialog.App = owner;
 
@@ -577,7 +577,7 @@ namespace PowerPane.Explorer
             // HostApp stays empty, and SidebarControl.BuildSection("quickactions") -- which hides the
             // section only when HostApp is set -- cannot tell this dialog follower apart from a real
             // Explorer window, so Quick actions would appear here and silently do nothing.
-            var pane = new FollowerPane(hwnd, p => WorkQueue.PostNavigation(() => DialogNavigator.Navigate(hwnd, p)), owner);
+            var pane = new FollowerPane(hwnd, p => WorkQueue.PostNavigation("navigate-dialog", () => DialogNavigator.Navigate(hwnd, p)), owner);
             _beside[hwnd] = pane;
             PublishCounts();
             PositionBeside(hwnd, pane);

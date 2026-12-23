@@ -172,11 +172,11 @@ namespace PowerPane.Tests
                 Seed(temp, 15);
                 var errors = new List<string>();
                 var lane = new WorkLane("test-settings-export", (m, ex) => { lock (errors) errors.Add(m); }, m => { });
-                var store = new SettingsStore(temp.Path, lane.Post, (m, ex) => { lock (errors) errors.Add(m); });
+                var store = new SettingsStore(temp.Path, work => lane.Post("test-job", work), (m, ex) => { lock (errors) errors.Add(m); });
                 store.Load();
 
                 // Hold the lane, so the write Export queues is still pending when the copy would run.
-                lane.Post(() => blocker.Wait(Long));
+                lane.Post("test-job", () => blocker.Wait(Long));
                 ThreadPool.QueueUserWorkItem(_ => { Thread.Sleep(200); blocker.Set(); });
 
                 store.Current.RecentsMaxCount = 35;
@@ -248,10 +248,10 @@ namespace PowerPane.Tests
                 var restoreFile = Path.Combine(temp.Path, "restore.json");
                 WriteSettingsFile(restoreFile, Path.Combine(temp.Path, "Groups"), 48);
                 var lane = new WorkLane("test-settings-import", (m, ex) => { }, m => { });
-                var store = new SettingsStore(temp.Path, lane.Post, (m, ex) => { });
+                var store = new SettingsStore(temp.Path, work => lane.Post("test-job", work), (m, ex) => { });
                 store.Load();
 
-                lane.Post(() => blocker.Wait(Long));
+                lane.Post("test-job", () => blocker.Wait(Long));
                 store.Current.RecentsMaxCount = 12;
                 store.Save();
                 Assert.That(store.ImportFrom(restoreFile), Is.True);

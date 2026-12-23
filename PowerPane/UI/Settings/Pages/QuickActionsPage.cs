@@ -156,7 +156,7 @@ namespace PowerPane.UI.Settings.Pages
             {
                 string template = templateBox.Text;
                 if (string.IsNullOrWhiteSpace(template) || CustomCommandTemplate.Validate(template) != null) return;
-                WorkQueue.Post(() =>
+                WorkQueue.Post("check-program", () =>
                 {
                     string warning = CustomCommandTemplate.ProgramWarning(template, QuickActionLibrary.FindOnPath);
                     if (warning == null) return;

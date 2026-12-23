@@ -45,7 +45,7 @@ namespace PowerPane.Services
         public void RecordNavigation(string path)
         {
             if (string.IsNullOrEmpty(path)) return;
-            WorkQueue.Post(() => RecordCore(path));
+            WorkQueue.Post("record-folder", () => RecordCore(path));
         }
 
         private void RecordCore(string path)
@@ -105,7 +105,7 @@ namespace PowerPane.Services
         {
             OnSettingsChanged(null, EventArgs.Empty);   // records the starting key, so the first save compares against it
             _settings.Changed += OnSettingsChanged;
-            WorkQueue.Post(() =>
+            WorkQueue.Post("recents-load", () =>
             {
                 LoadAppRecent();
                 RescanCore();
@@ -133,7 +133,7 @@ namespace PowerPane.Services
         public void Rescan()
         {
             if (Interlocked.Exchange(ref _rescanQueued, 1) == 1) return;
-            WorkQueue.Post(() =>
+            WorkQueue.Post("recents-rescan", () =>
             {
                 Interlocked.Exchange(ref _rescanQueued, 0);
                 RescanCore();
@@ -229,7 +229,7 @@ namespace PowerPane.Services
 
         public void RemoveFromRecents(PinnedFolder item)
         {
-            WorkQueue.Post(() =>
+            WorkQueue.Post("recents-remove", () =>
             {
                 try
                 {
@@ -279,7 +279,7 @@ namespace PowerPane.Services
         {
             _settings.Current.RecentClearedTicks = DateTime.UtcNow.Ticks;
             _settings.Save();
-            WorkQueue.Post(() =>
+            WorkQueue.Post("recents-clear", () =>
             {
                 try
                 {

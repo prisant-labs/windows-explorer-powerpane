@@ -16,7 +16,7 @@ namespace PowerPane.Services
     /// that goes wrong is swallowed, because a diagnostic must never be able to take the app down.
     ///
     /// The line also carries the pane counts and each work lane's depth and job ages (#361), read from
-    /// numbers the owners publish, never from their collections. A second timer checks every 5 seconds
+    /// numbers the owners publish, never from their collections. A second timer checks every second
     /// for a lane whose running job has passed 5 seconds, because the lane's own slow-job line is written
     /// only after the job returns, so a job that never returns never logs.
     /// </summary>
@@ -27,13 +27,20 @@ namespace PowerPane.Services
         private static Timer _stallTimer;
         private static bool _errorLogged;
         private static readonly object StallGate = new object();
-        private static long[] _stallReported = new long[0];
+        // The stalled-job check runs 86,400 times a day, so it keeps its arrays. Only StallTick uses
+        // them, under StallGate. BuildLine takes its own, because WriteNow runs it on another thread.
+        private static readonly LaneCounters[] _stallLanes = new LaneCounters[WorkQueue.LaneCount];
+        private static readonly long[] _stallReported = new long[WorkQueue.LaneCount];
 
         private const int FirstDelayMs = 60 * 1000;
         private const int PeriodMs = 30 * 60 * 1000;
 
-        private const int StallPeriodMs = 5 * 1000;
-        private const long StallAfterMs = 5 * 1000;
+        // A running job is seen only if a tick lands after the limit and before the job ends. A check
+        // every 5 seconds saw a 7 second job less than half the time (#375). A check every second sees a
+        // job of about 6 seconds, even when a tick fires a little late, and the slow-job line still covers
+        // a job that ran between 5 and 6 seconds.
+        internal const int StallPeriodMs = 1000;
+        internal const long StallAfterMs = 5 * 1000;
 
         private const uint GrGdiObjects = 0;
         private const uint GrUserObjects = 1;
@@ -97,6 +104,8 @@ namespace PowerPane.Services
 
         private static string BuildLine()
         {
+            var lanes = new LaneCounters[WorkQueue.LaneCount];
+            WorkQueue.Snapshot(lanes);
             using (var p = Process.GetCurrentProcess())
             {
                 int gdi = (int)NativeMethods.GetGuiResources(p.Handle, GrGdiObjects);
@@ -114,7 +123,7 @@ namespace PowerPane.Services
                     PaneCounts.Inside,
                     PaneCounts.Beside,
                     PaneCounts.FollowedTabs,
-                    WorkQueue.Snapshot());
+                    lanes);
             }
         }
 
@@ -124,11 +133,14 @@ namespace PowerPane.Services
             {
                 lock (StallGate)
                 {
-                    var lanes = WorkQueue.Snapshot();
-                    if (_stallReported.Length != lanes.Length) _stallReported = new long[lanes.Length];
-                    foreach (int i in StalledLanes(lanes, _stallReported, StallAfterMs))
-                        Log.Event("lane", lanes[i].Name + " lane job has run " + lanes[i].RunningMs
-                            + " ms, " + lanes[i].Depth + " waiting");
+                    WorkQueue.Snapshot(_stallLanes);
+                    var stalled = StalledLanes(_stallLanes, _stallReported, StallAfterMs);
+                    for (int n = 0; n < stalled.Count; n++)
+                    {
+                        var lane = _stallLanes[stalled[n]];
+                        Log.Event("lane", lane.Name + " lane job has run " + lane.RunningMs
+                            + " ms, " + lane.Depth + " waiting, job " + lane.RunningJob);
+                    }
                 }
             }
             catch { }
@@ -139,16 +151,19 @@ namespace PowerPane.Services
         /// stalled job gives one line however many ticks it spans. It remembers the job and not merely
         /// "this lane is stalled": a timer tick that fires late can find a second stalled job where the
         /// first one was, and that job needs its own line.</summary>
-        internal static List<int> StalledLanes(LaneCounters[] lanes, long[] reportedStart, long limitMs)
+        internal static IList<int> StalledLanes(LaneCounters[] lanes, long[] reportedStart, long limitMs)
         {
-            var result = new List<int>();
+            // Made only when there is something to report, which is almost never.
+            List<int> result = null;
             for (int i = 0; i < lanes.Length && i < reportedStart.Length; i++)
             {
                 if (lanes[i].RunningMs <= limitMs) continue;
                 if (lanes[i].RunStartedAt == reportedStart[i]) continue;
                 reportedStart[i] = lanes[i].RunStartedAt;
+                if (result == null) result = new List<int>();
                 result.Add(i);
             }
+            if (result == null) return Array.Empty<int>();
             return result;
         }
 

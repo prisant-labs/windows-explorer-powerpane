@@ -345,6 +345,27 @@ foreach ($line in Get-Content (Join-Path $root '.github/workflows/ci.yml')) {
     }
 }
 
+# 11. Every lane post names its job, and the slow-job and failure lines in the log print that name. A
+#     slow-job line once named only its lane, and finding the job took timing analysis (#375). The name
+#     must be a fixed literal on the same line as the call, so no path and nothing a user typed can
+#     reach the log through it. PostUI is not a lane job. WorkQueue.cs declares the methods and passes
+#     the name through, so it is skipped. The match is case-sensitive, unlike -match.
+$postCall = [regex]'\b(?:WorkQueue\.Post(?!UI\b)\w*|\w*Lane\.Post)\s*\('
+foreach ($f in Get-SourceFiles 'PowerPane' @('*.cs')) {
+    $rel = Get-RelativePath $f
+    if ($rel -eq 'PowerPane/Services/WorkQueue.cs') { continue }
+    $n = 0
+    foreach ($line in Get-Content $f.FullName) {
+        $n++
+        $code = ($line -split '//', 2)[0]
+        foreach ($m in $postCall.Matches($code)) {
+            if ($code.Substring($m.Index + $m.Length) -cnotmatch '^"[a-z][a-z0-9-]*",') {
+                $failures.Add("${rel}:$n posts a lane job without a literal name. Start the call with a fixed name such as ""recent-query"", on the same line.")
+            }
+        }
+    }
+}
+
 if ($failures.Count -gt 0) {
     Write-Host "check-rules: $($failures.Count) violation(s) of the rules in AGENTS.md"
     $failures | ForEach-Object { Write-Host "  $_" }

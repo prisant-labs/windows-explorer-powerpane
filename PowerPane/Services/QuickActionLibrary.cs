@@ -494,7 +494,7 @@ namespace PowerPane.Services
                 if (_codeCheckStarted) return;
                 _codeCheckStarted = true;
             }
-            WorkQueue.Post(() =>
+            WorkQueue.Post("find-editor", () =>
             {
                 bool found = FindCodeExe() != null;
                 lock (Gate) { _codeOnPath = found; _codeChecked = true; }

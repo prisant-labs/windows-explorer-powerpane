@@ -96,9 +96,9 @@ namespace PowerPane.Tests
                 listener.EnableEvents(PerfTrace.Instance, EventLevel.Verbose);
                 var lane = new WorkLane("trace-test-lane", (m, ex) => { }, m => { });
                 var done = new ManualResetEventSlim();
-                lane.Post(() => { });
-                lane.Post(() => { throw new InvalidOperationException("expected"); });
-                lane.Post(done.Set);
+                lane.Post("test-job", () => { });
+                lane.Post("test-job", () => { throw new InvalidOperationException("expected"); });
+                lane.Post("test-job", done.Set);
                 Assert.That(done.Wait(Timeout), Is.True);
                 // The stop for the last job is written after done.Set runs, so give it a moment.
                 SpinWait.SpinUntil(() => listener.Snapshot().Count(e => e.EventName == "LaneJobStop"

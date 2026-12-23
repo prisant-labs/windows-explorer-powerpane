@@ -70,7 +70,7 @@ namespace PowerPane.Services
         public void RefreshAsync()
         {
             if (System.Threading.Interlocked.Exchange(ref _refreshing, 1) == 1) return;
-            WorkQueue.Post(() =>
+            WorkQueue.Post("drive-refresh", () =>
             {
                 try
                 {

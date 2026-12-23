@@ -63,7 +63,7 @@ namespace PowerPane.UI
                     case ClickOutcome.OpenNewWindow:
                         // Starting explorer.exe is process work, so it leaves the UI thread on the lane
                         // for navigations the user clicked, as the quick switcher's new window does.
-                        WorkQueue.PostNavigation(() => ExplorerNavigator.OpenNewWindow(path));
+                        WorkQueue.PostNavigation("open-window", () => ExplorerNavigator.OpenNewWindow(path));
                         break;
                     case ClickOutcome.OpenParent:
                     case ClickOutcome.OpenContainingFolder:
@@ -108,7 +108,7 @@ namespace PowerPane.UI
             }
             // Same as the pinned row's Quick actions submenu: the folder is already known, and the
             // action's own disk or process work runs on the general worker, never the UI thread.
-            WorkQueue.Post(() => QuickActionRunner.Run(def, folder, null));
+            WorkQueue.Post("quick-action", () => QuickActionRunner.Run(def, folder, null));
         }
     }
 }

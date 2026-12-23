@@ -154,5 +154,29 @@ namespace PowerPane.Tests
             Assert.That(ResourceLog.StalledLanes(new[] { Lane("a", 0, 0, 6500, 2000) }, reported, 5000), Has.Count.EqualTo(1));
             Assert.That(ResourceLog.StalledLanes(new[] { Lane("a", 0, 0, 11500, 2000) }, reported, 5000), Is.Empty);
         }
+
+        [Test]
+        public void StallCheck_CatchesASixSecondJobAtEveryPhase()
+        {
+            // The bug: the check ran every 5 seconds for jobs already past 5 seconds, so a job of D
+            // seconds was seen with a chance of only (D - 5) / 5, and a 7,221 ms job went unseen
+            // (#375). Ticks are spaced by the app's own period, and every offset between the job's
+            // start and the first tick is tried.
+            const int Phases = 1000;
+            const long JobMs = 6001;
+            var missed = new List<long>();
+            for (int i = 0; i < Phases; i++)
+            {
+                long phase = (long)i * ResourceLog.StallPeriodMs / Phases;
+                var reported = new long[1];
+                int lines = 0;
+                // The job starts at 0 and runs until JobMs, so a tick at t sees it t milliseconds old.
+                for (long t = phase; t < JobMs; t += ResourceLog.StallPeriodMs)
+                    lines += ResourceLog.StalledLanes(new[] { Lane("a", 0, 0, t, 1) }, reported,
+                        ResourceLog.StallAfterMs).Count;
+                if (lines != 1) missed.Add(phase);
+            }
+            Assert.That(missed.Count, Is.EqualTo(0), "phases, of " + Phases + ", that gave no line or two");
+        }
     }
 }

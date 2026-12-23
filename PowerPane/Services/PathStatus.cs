@@ -188,7 +188,7 @@ namespace PowerPane.Services
             if (probe)
             {
                 var p = path;
-                WorkQueue.Post(() => Probe(p));
+                WorkQueue.Post("path-probe", () => Probe(p));
             }
             return known;
         }
@@ -217,7 +217,7 @@ namespace PowerPane.Services
             if (probe)
             {
                 var p = path;
-                WorkQueue.Post(() => Probe(p));
+                WorkQueue.Post("path-probe", () => Probe(p));
             }
             return e;
         }

@@ -163,7 +163,7 @@ namespace PowerPane.UI
                 if (_draining) return;
                 _draining = true;
             }
-            WorkQueue.Post(DrainBatch);
+            WorkQueue.Post("icon-batch", DrainBatch);
         }
 
         /// <summary>Shows a cached icon or an instant placeholder, and queues the real shell icon for a
@@ -245,7 +245,7 @@ namespace PowerPane.UI
                 if (_draining) return;
                 _draining = true;
             }
-            WorkQueue.Post(DrainBatch);
+            WorkQueue.Post("icon-batch", DrainBatch);
         }
 
         // Extracts up to BatchSize real icons, then reposts itself if more are queued, so other
@@ -300,7 +300,7 @@ namespace PowerPane.UI
                 // every later icon from ever being queued for extraction.
                 bool more;
                 lock (Gate) { more = Jobs.Count > 0; _draining = more; }
-                if (more) WorkQueue.Post(DrainBatch);
+                if (more) WorkQueue.Post("icon-batch", DrainBatch);
             }
 
             if (updates.Count > 0)

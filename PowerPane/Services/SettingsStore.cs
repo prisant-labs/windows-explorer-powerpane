@@ -65,7 +65,7 @@ namespace PowerPane.Services
 
         public SettingsStore()
             : this(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PowerPane"),
-                   WorkQueue.PostSettingsWrite, null)
+                   work => WorkQueue.PostSettingsWrite("settings-write", work), null)
         {
         }
 
