@@ -93,8 +93,9 @@ namespace PowerPane.Services
         }
 
         /// <summary>Opens the latest release's page in the default browser, through
-        /// <see cref="Launcher"/>, off the UI thread because starting a process goes through the shell. The update notice goes here rather than to the
-        /// installer, so the user reads what changed and starts the download themselves (#176).</summary>
+        /// <see cref="Launcher"/>, off the UI thread because starting a process goes through the
+        /// shell. The update notice goes here rather than to the installer, so the user reads what
+        /// changed and starts the download themselves (#176).</summary>
         public static void OpenReleasePage()
         {
             Launcher.Open(ReleasesPage);
