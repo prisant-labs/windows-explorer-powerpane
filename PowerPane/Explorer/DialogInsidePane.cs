@@ -180,7 +180,7 @@ namespace PowerPane.Explorer
                 }
 
                 stage = "moving the dialog's controls";
-                ShiftChildren();
+                ShiftChildren(out _);
                 Repaint();
 
                 stage = "building the pane";
@@ -333,6 +333,7 @@ namespace PowerPane.Explorer
         private void CaptureChildren()
         {
             _orig.Clear();
+            _fight.ForgetPlaced();
             NM.EnumChildWindows(_dlg, (h, l) =>
             {
                 if (NM.GetParent(h) != _dlg) return true;       // direct children only
@@ -371,29 +372,39 @@ namespace PowerPane.Explorer
         // place it already occupies still emits a location-change event, and that event is what fed the
         // oscillation; skipping no-op moves stops the feedback once the layout has settled.
         /// <summary>Move every recorded control to its shifted place, and say how many had to move,
-        /// counting controls brought back inside their parent. Zero means the pass changed nothing.</summary>
-        private int ShiftChildren()
+        /// counting controls brought back inside their parent. Zero means the pass changed nothing.
+        /// <paramref name="putBack"/> counts the controls that had reached their place and were found
+        /// elsewhere, which is the dialog undoing the shift.</summary>
+        private int ShiftChildren(out int putBack)
         {
             int moved = 0;
+            putBack = 0;
             foreach (var kv in _orig)
             {
                 if (!NM.IsWindow(kv.Key)) continue;
                 var r = kv.Value;
-                int tx = r.Left + _width, ty = r.Top;
-                NM.RECT cur;
-                if (NM.GetWindowRect(kv.Key, out cur))
-                {
-                    var tl = new NM.POINT { X = cur.Left, Y = cur.Top };
-                    NM.ScreenToClient(_dlg, ref tl);
-                    if (Math.Abs(tl.X - tx) <= 2 && Math.Abs(tl.Y - ty) <= 2 &&
-                        Math.Abs(cur.Width - r.Width) <= 2 && Math.Abs(cur.Height - r.Height) <= 2)
-                        continue; // already placed
-                }
-                NM.SetWindowPos(kv.Key, IntPtr.Zero, tx, ty, r.Width, r.Height,
+                bool atPlace = AtTarget(kv.Key, r);
+                if (_fight.Observe(kv.Key, atPlace)) putBack++;
+                if (atPlace) continue; // already placed
+                NM.SetWindowPos(kv.Key, IntPtr.Zero, r.Left + _width, r.Top, r.Width, r.Height,
                     NM.SWP_NOZORDER | NM.SWP_NOACTIVATE);
                 moved++;
+                // The move is done when SetWindowPos returns, so a control that took its place is
+                // known to have reached it even if the dialog moves it again before the next pass.
+                _fight.Observe(kv.Key, AtTarget(kv.Key, r));
             }
             return moved + FitOverhangs();
+        }
+
+        /// <summary>True when a control sits at its shifted place with its recorded size.</summary>
+        private bool AtTarget(IntPtr control, NM.RECT original)
+        {
+            NM.RECT cur;
+            if (!NM.GetWindowRect(control, out cur)) return false;
+            var tl = new NM.POINT { X = cur.Left, Y = cur.Top };
+            NM.ScreenToClient(_dlg, ref tl);
+            return Math.Abs(tl.X - (original.Left + _width)) <= 2 && Math.Abs(tl.Y - original.Top) <= 2 &&
+                   Math.Abs(cur.Width - original.Width) <= 2 && Math.Abs(cur.Height - original.Height) <= 2;
         }
 
         /// <summary>Bring back inside its parent any control one level below a shifted control that now
@@ -538,13 +549,23 @@ namespace PowerPane.Explorer
                 }
             }
 
+            int moved, putBack;
+            _applying = true;
+            string step = UiStep.Enter("dialog-layout");
+            try { CaptureNewChildren(); moved = ShiftChildren(out putBack); }
+            finally { UiStep.Leave(step); _applying = false; }
+
+            // Moving another process's windows can let the dialog's destroy event in, which disposes
+            // this pane.
+            if (_disposed || _host == null) return;
+
             // A dialog that keeps putting its controls back owns its own layout, and no number of further
             // passes will change that. Pausing maintenance here left the pane sitting inside the dialog
             // while the dialog's content returned to where it wanted it, so the pane covered the file
             // list's first column and the controls beneath it. Hand it over instead, which is the same
             // outcome the position test above reaches for dialogs that move their controls back in one
             // go rather than by oscillating.
-            if (_fight.Note(now, 0, sizeChanged, wr.Width, wr.Height))
+            if (_fight.Note(now, putBack, sizeChanged, wr.Width, wr.Height))
             {
                 Failed = true;
                 AppFightsLayout = true;
@@ -555,12 +576,6 @@ namespace PowerPane.Explorer
                     " times in under 1.5 s, so it was handed to the beside follower.");
                 return;
             }
-
-            int moved;
-            _applying = true;
-            string step = UiStep.Enter("dialog-layout");
-            try { CaptureNewChildren(); moved = ShiftChildren(); }
-            finally { UiStep.Leave(step); _applying = false; }
 
             bool hostResized = false;
             NM.RECT client, host;
@@ -624,7 +639,7 @@ namespace PowerPane.Explorer
                 CaptureChildren();
                 NM.SetWindowPos(_dlg, IntPtr.Zero, 0, 0, fullW, h, keepPlace);
                 if (_orig.Count == 0) return false;
-                ShiftChildren();
+                ShiftChildren(out _);
             }
             finally { _applying = false; }
 
@@ -675,11 +690,12 @@ namespace PowerPane.Explorer
             if (left < wa.Left) left = wa.Left;
             _moved = left != wr.Left;
 
+            _fight.ForgetPlaced(); // the originals above are recorded anew
             _applying = true;
             try
             {
                 NM.SetWindowPos(_dlg, IntPtr.Zero, left, wr.Top, newW, wr.Height, NM.SWP_NOZORDER | NM.SWP_NOACTIVATE);
-                ShiftChildren();
+                ShiftChildren(out _);
             }
             finally { _applying = false; }
 
@@ -724,7 +740,7 @@ namespace PowerPane.Explorer
             // the old width again puts every control back where it was.
             _width = old;
             _applying = true;
-            try { ShiftChildren(); }
+            try { ShiftChildren(out _); }
             finally { _applying = false; }
             Repaint();
             Log.Info("dialog " + _dlg.ToString("X") + " would not shrink for a " + w +
@@ -778,6 +794,7 @@ namespace PowerPane.Explorer
             // describes where its controls belong any longer. If the pane cannot fit, teardown leaves the
             // dialog where the user put it rather than at the size from before the drag.
             _orig.Clear();
+            _fight.ForgetPlaced();
             _origWinW = wr.Width; _origWinH = wr.Height; _origWinX = wr.Left; _origWinY = wr.Top;
             _keepWinW = 0; _moved = false;
             if (!FitInside(wr))

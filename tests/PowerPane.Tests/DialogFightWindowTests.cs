@@ -1,3 +1,4 @@
+using System;
 using NUnit.Framework;
 using PowerPane.Explorer;
 
@@ -26,6 +27,42 @@ namespace PowerPane.Tests
             var fight = new DialogFightWindow();
             for (int i = 0; i < 30; i++)
                 Assert.That(Pass(fight, unchecked(start + i * 2000), 2), Is.False, "pass " + (i + 1) + ", 2 s after the one before");
+        }
+
+        // A title-bar drag gives a location event per pixel, and each one is a full pass while the dialog
+        // is new. The controls move with the dialog, so none of those passes has anything to put back.
+        [Test]
+        public void Note_PassesThatPutNothingBack_NeverHandOver()
+        {
+            var fight = new DialogFightWindow();
+            for (int i = 0; i < 100; i++)
+                Assert.That(Pass(fight, 10000 + i * 10, 0), Is.False, "pass " + (i + 1) + ", 10 ms after the one before");
+        }
+
+        [Test]
+        public void Placed_OverASequenceOfPasses()
+        {
+            var fight = new DialogFightWindow();
+            IntPtr fighter = new IntPtr(1), never = new IntPtr(2), late = new IntPtr(3);
+
+            // The pass after attach: one control takes its place, one is moved and does not arrive.
+            Assert.That(fight.Observe(fighter, false), Is.False, "seen for the first time");
+            Assert.That(fight.Observe(fighter, true), Is.False, "the read after the move");
+            Assert.That(fight.Observe(never, false), Is.False, "seen for the first time");
+            Assert.That(fight.Observe(never, false), Is.False, "the read after the move");
+
+            // A later pass: a control the dialog built late, one that never arrived, one that left.
+            Assert.That(fight.Observe(late, false), Is.False, "a control built late");
+            Assert.That(fight.Observe(late, true), Is.False);
+            Assert.That(fight.Observe(never, false), Is.False, "a control that has never reached its place");
+            Assert.That(fight.Observe(fighter, false), Is.True, "it had reached its place and left it");
+            Assert.That(fight.Observe(fighter, false), Is.True, "it refuses the place on the read after the move");
+            Assert.That(fight.Observe(fighter, false), Is.True, "and on the next pass it is still a fight");
+            Assert.That(fight.Observe(late, true), Is.False, "a control that stays is nothing to count");
+
+            // The places are recorded anew, at a new pane width or after a border drag.
+            fight.ForgetPlaced();
+            Assert.That(fight.Observe(fighter, false), Is.False, "no place has been reached yet");
         }
 
         [Test]
