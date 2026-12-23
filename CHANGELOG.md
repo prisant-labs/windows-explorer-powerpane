@@ -22,6 +22,7 @@
 - A file opened from the quick switcher, the links on the About page and the release page from the update notice no longer wait behind a copy or a group edit that is still running ([#379](https://github.com/prisant-labs/windows-explorer-powerpane/issues/379)).
 - **Open in new window** in the pane's menus now starts Explorer off PowerPane's UI thread, as a click set to open a new window already did ([#379](https://github.com/prisant-labs/windows-explorer-powerpane/issues/379)).
 - **Edit path** on a pin now closes its prompt at once and writes the shortcut on a background lane, and the row changes when it is written. Before, the check of the new target and the write both ran on PowerPane's UI thread ([#379](https://github.com/prisant-labs/windows-explorer-powerpane/issues/379)).
+- Writing a shortcut for a pin now waits at most a second to learn whether the target is a folder. Before, a share that did not answer held it for the network's own timeout ([#379](https://github.com/prisant-labs/windows-explorer-powerpane/issues/379)).
 
 ## [4.8.0] - 2026-12-19
 

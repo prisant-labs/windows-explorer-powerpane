@@ -17,7 +17,10 @@ namespace PowerPane.Services
             try
             {
                 link.SetPath(targetPath);
-                if (System.IO.Directory.Exists(targetPath))
+                // The answer only decides "Start in", which PowerPane never reads, so a share that does
+                // not answer holds this for a second and not for the network timeout (#379).
+                bool timedOut;
+                if (PathStatus.FolderExistsWithin(targetPath, PathStatus.InteractiveProbeMs, out timedOut))
                     link.SetWorkingDirectory(targetPath);
                 if (!string.IsNullOrEmpty(description))
                     link.SetDescription(description);
