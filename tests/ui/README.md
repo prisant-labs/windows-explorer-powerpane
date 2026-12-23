@@ -25,6 +25,7 @@ The suite is a list of jobs. The runner runs most of them; `header-double-click`
 | Clicks and quick actions | A click, middle-click or Ctrl+click on a pinned folder does the wrong thing, or a quick action or custom command fails. |
 | Themes | The pane's colour does not follow dark mode or high contrast. |
 | A lost window | Explorer restarts while a folder window stays open, and a click in that window's pane does nothing. |
+| A hung window | One Explorer window stops responding, and a click in the pane of another window does nothing until it recovers. |
 | Freezes | PowerPane stops answering for a moment and its log does not say so, or the log reports a freeze that nobody had. |
 | The beside pane | The pane that sits beside a window falls behind while the window is dragged. |
 
