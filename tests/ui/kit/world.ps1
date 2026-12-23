@@ -132,8 +132,20 @@ function Reset-DemoWorld {
     Get-Process notepad, charmap, mspaint -ErrorAction SilentlyContinue | Stop-Process -Force
 
     $shellApp = New-Object -ComObject Shell.Application
-    foreach ($w in @($shellApp.Windows())) { try { $w.Quit() } catch { } }
-    Start-Sleep -Seconds 2
+    # Quit closes one tab, so a window with two tabs stays open with the other one. Once, three such windows
+    # outlived hung-window, and click-actions then read the folder of the wrong window (run 51246168351).
+    for ($round = 0; $round -lt 8 -and @($shellApp.Windows()).Count; $round++) {
+        foreach ($w in @($shellApp.Windows())) { try { $w.Quit() } catch { } }
+        Start-Sleep -Seconds 1
+    }
+    Start-Sleep -Seconds 1
+    $left = @($shellApp.Windows()).Count
+    if ($left) { "reset: $left folder window(s) or tab(s) did not close" }
+    # A pointer that the last job left on the pane's gear opened its tooltip when the new pane appeared under
+    # it. The tooltip covered the gear, and profile-row's click on it was lost.
+    Add-Type -AssemblyName System.Windows.Forms
+    $screen = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+    [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point ([int]($screen.Left + $screen.Width * 0.7)), ([int]($screen.Top + $screen.Height * 0.7))
     if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer.exe; Start-Sleep -Seconds 5; 'reset: restarted the Explorer shell' }
 
     $theme = Join-Path $script:WorldState 'theme.txt'
