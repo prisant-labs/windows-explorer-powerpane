@@ -140,6 +140,11 @@ try {
     $said = @(Receive-AppLogs $exchange $run '03-edges' 'the reset after it timed out')
     Test-Case 'a job whose logs were lost says why' ("$said" -like '*no log collected*03-edges*the reset after it timed out*') "$said"
     Test-Case 'and leaves nothing for the next job to pick up' (-not (Test-Path $latest) -and -not (Test-Path (Join-Path $run 'app-logs\03-edges')))
+    Set-SampleLatest 'logs of an earlier job'
+    Set-Content (Join-Path $latest 'old-logs.txt') 'could not be deleted'
+    $said = @(Receive-AppLogs $exchange $run '03-style' '')
+    Test-Case 'old logs that the kit could not delete are not filed under the next job' ("$said" -like '*no log collected*03-style*' -and
+        -not (Test-Path (Join-Path $run 'app-logs\03-style'))) "$said"
     # Which jobs lose their logs. A Sandbox is restarted after a timeout, and a hosted runner never is.
     foreach ($c in @(
         @('job', $true, $true, $true), @('reset', $true, $true, $true), @('save', $true, $true, $true),

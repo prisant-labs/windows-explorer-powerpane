@@ -93,14 +93,22 @@ function Stop-DemoApp {
 
 # Copies the app's logs to the exchange folder, where the runner on the other side picks them up for the
 # job that just ended (common\suite-list.ps1, Receive-AppLogs). The old copy goes first, so a job whose
-# logs are missing never gets the logs of the job before it. The logs hold only the demo world's paths,
-# and guard.ps1 above keeps this off any real desktop.
+# logs are missing never gets the logs of the job before it. When a file of the old copy cannot be
+# deleted, because another program holds it open, old-logs.txt tells the runner to take none. The logs
+# hold only the demo world's paths, and guard.ps1 above keeps this off any real desktop.
 function Save-AppLogs {
     $latest = 'C:\PowerPaneIO\out\app-logs-latest'
-    if (Test-Path $latest) { Remove-Item $latest -Recurse -Force }
+    if (Test-Path $latest) { Remove-Item $latest -Recurse -Force -ErrorAction SilentlyContinue }
+    if (@(Get-ChildItem $latest -Recurse -File -Force -ErrorAction SilentlyContinue).Count) {
+        'could not be deleted' | Set-Content (Join-Path $latest 'old-logs.txt')
+        "app logs: not saved, because the old copy at $latest could not be deleted"
+        return
+    }
     $logs = Join-Path $env:APPDATA "$($script:WorldApp)\Logs"
     if (-not (Test-Path $logs)) { "app logs: none at $logs"; return }
-    Copy-Item $logs $latest -Recurse -Force
+    # The contents, not the folder: Copy-Item puts a folder inside a target that still exists.
+    New-Item -ItemType Directory -Force $latest | Out-Null
+    Copy-Item (Join-Path $logs '*') $latest -Recurse -Force
     "app logs: saved $(@(Get-ChildItem $latest -File).Count) file(s)"
 }
 

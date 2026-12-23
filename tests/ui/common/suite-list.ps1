@@ -129,6 +129,7 @@ function Get-AppLogLoss([ValidateSet('job', 'reset', 'save')][string]$Step, [boo
 function Receive-AppLogs([string]$OutIo, [string]$RunDir, [string]$Tag, [string]$Lost) {
     $latest = Join-Path $OutIo 'app-logs-latest'
     $to = Join-Path $RunDir "app-logs\$Tag"
+    if (-not $Lost -and (Test-Path (Join-Path $latest 'old-logs.txt'))) { $Lost = 'the kit could not delete the logs of an earlier job' }
     if (-not $Lost -and -not (Test-Path (Join-Path $latest 'debug.log'))) { $Lost = 'the kit saved none' }
     if (-not $Lost) {
         try {

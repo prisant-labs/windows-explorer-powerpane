@@ -77,7 +77,7 @@ The loop runs one job at a time, so a hung job would block every job after it. W
 
 Every job's app log is kept in `app-logs/<NN-name>/` in the run folder, or in the workflow's artifact. The reset deletes the app's data, so it first closes the app and copies the logs to `C:\PowerPaneIO\out\app-logs-latest`. The runner then moves that copy to the folder of the job that just **ended**. After the last job, `kit/save-app-logs.ps1` does the same. With `-Keep`, the app stays open, so that last log has no shutdown lines.
 
-A job that times out in the Sandbox loses its app log, because the Sandbox is restarted without a reset. So does the job before a reset that timed out. Both read "no log collected". The hosted runner is never restarted, so a job that timed out keeps its log there.
+A job that times out in the Sandbox loses its app log, because the Sandbox is restarted without a reset. So does the job before a reset that timed out. So does a job when the reset after it could not delete logs saved earlier. All three read "no log collected". The hosted runner is never restarted, so a job that timed out keeps its log there.
 
 `common/app-log.ps1` counts the lines in each `debug.log` and adds a table to `summary.md`, and to the workflow's run summary. The table is a report only: it has no limits, and it never changes a verdict or an exit code. Some jobs cause these events on purpose, so compare a branch with a run of `main` instead of reading one run alone.
 
