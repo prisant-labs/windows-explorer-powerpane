@@ -16,7 +16,7 @@ PowerPane is a Windows tray app in C# 7.3, .NET Framework 4.8, and WPF, built fo
 | Rules check only | `pwsh -File scripts/check-rules.ps1` |
 | UI suite in Windows Sandbox (opens a window, about 35 minutes) | `pwsh -File tests/ui/sandbox/run-suite.ps1 -Dev` |
 
-A change is not done until the build succeeds with no errors and every test passes. `scripts/test.ps1` runs `scripts/check-rules.ps1` first, which fails on the rules below that a compiler cannot see: a `.cs` file missing from the csproj, a direct `SetWinEventHook` call, a raw private-use icon character, `SettingsStore`'s default constructor in a test, and manual install scripts that kill the app or install different files from the installer.
+A change is not done until the build succeeds with no errors and every test passes. `scripts/test.ps1` runs `scripts/check-rules.ps1` first, which fails on the rules below that a compiler cannot see: a `.cs` file missing from the csproj, a direct `SetWinEventHook` call, a raw private-use icon character, `SettingsStore`'s default constructor in a test, and manual install scripts that kill the app or install different files from the installer. It also guards the UI suite: a script under `tests/ui/` without a byte-order mark, a `ci.txt` job that `suite.txt` does not have, a repeated job name, a known pattern on any job but the accepted ones, and any mention of `tests/ui` in `ci.yml`.
 
 ## Hard rules
 

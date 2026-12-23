@@ -64,6 +64,10 @@ Run it before every release and after any change in `Explorer/`, `Interop/`, a p
 - No tracked text file holds a raw private-use character (U+E000 to U+F8FF). That covers code, XAML, scripts, and documentation, chosen by file extension so images and icons are skipped. Icon glyphs are written as `"\uE713"` in C# and `&#xE713;` in XAML, because some editors and tools drop the raw characters without a trace. One such edit once emptied every icon on the Settings Pane page.
 - No test uses `SettingsStore`'s default constructor.
 - `packaging/Install.ps1` and `packaging/Uninstall.ps1`, which nothing runs in CI, still match the setup program. Neither may stop PowerPane with `Stop-Process` or `taskkill`, and both must pass `--exit`. `Install.ps1` must find every file before it closes the app and must install the same files as `Installer.iss`'s `[Files]` section. `Uninstall.ps1` must close the app before it removes anything, and must remove the Start menu shortcut named by `ShortcutRepair.LinkName`, which `Installer.iss` must also use. The scripts are read with the PowerShell parser, so comments do not count.
+- Every tracked PowerShell script under `tests/ui/` starts with a UTF-8 byte-order mark. Windows PowerShell 5.1 runs those scripts and reads a file without the mark as ANSI.
+- Every job in `tests/ui/ci.txt` is also in `tests/ui/suite.txt` with the same script, and no list names a job twice.
+- A known-failure pattern appears only on `settings` and `beside-edges` in `ci.txt`, and only on `beside-edges` in `suite.txt`. Accepting another one is the maintainer's decision, and it needs an edit in the rules check as well. The check cannot see a pattern that was widened.
+- `ci.yml` never names `tests/ui`, so no UI step can reach `build-and-test`.
 
 A failure lists every file and line that breaks a rule.
 
