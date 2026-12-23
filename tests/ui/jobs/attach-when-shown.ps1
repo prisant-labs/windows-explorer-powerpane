@@ -204,28 +204,18 @@ function Test-Restart {
 
     # The window in front gets the first pane, whatever its place in the queue. PowerPane queues the windows
     # as FindWindowEx lists them, which is Z-order, so the front window is normally queued first anyway, and
-    # a build that ignored the foreground would pass. So another window is put ahead of the front one in
-    # that order, without taking the foreground.
-    $front = [IntPtr]::Zero
-    $arranged = $false
-    if ($windows.Count -ge 2) {
-        $front = [IntPtr]$windows[0]
-        [void](Set-Foreground $front)   # first: the topmost window could take this one's title-bar click
-        $asHex = { param($h) '{0:X}' -f ([IntPtr]$h).ToInt64() }
-        # Two ways, both with no move, size or activation. On a GitHub-hosted runner the first one returned True
-        # and left the front window first in the list. The second lowers the front window itself (HWND_BOTTOM).
-        foreach ($way in 'another window topmost', 'the front window at the bottom') {
-            if ($way -like 'another*') { $moved = [AttachShown]::SetWindowPos([IntPtr]$windows[1], [IntPtr](-1), 0, 0, 0, 0, 0x13) }
-            else { $moved = [AttachShown]::SetWindowPos($front, [IntPtr]1, 0, 0, 0, 0, 0x13) }
-            Start-Sleep -Milliseconds 500
-            $order = @(Get-VisibleCabinets)
-            $now = [QpIn]::GetForegroundWindow()
-            $arranged = $now -eq $front -and $order.Count -eq 6 -and $order[0] -ne $front.ToInt64()
-            Write-Host "NOTE  restart: ${way}: $moved; arranged: $arranged; in front $(& $asHex $now), wanted $(& $asHex $front)"
-            Write-Host "NOTE  restart: listed $(@($order | ForEach-Object { & $asHex $_ }) -join ' ')"
-            if ($arranged) { break }
-        }
-    }
+    # a build that ignored the foreground would pass. So the front window is moved to the bottom of that
+    # order (HWND_BOTTOM, with no move, size or activation), where it keeps the foreground. Making another
+    # window topmost does not do it: on a GitHub-hosted runner that left the front window first in the list.
+    $asHex = { param($h) '{0:X}' -f ([IntPtr]$h).ToInt64() }
+    $front = [IntPtr]$windows[0]
+    [void](Set-Foreground $front)
+    [void][AttachShown]::SetWindowPos($front, [IntPtr]1, 0, 0, 0, 0, 0x13)
+    Start-Sleep -Milliseconds 500
+    $order = @(Get-VisibleCabinets)
+    $now = [QpIn]::GetForegroundWindow()
+    $arranged = $now -eq $front -and $order.Count -eq 6 -and $order[0] -ne $front.ToInt64()
+    Check 'restart: setup: the window in front is not the first one listed' $arranged "in front $(& $asHex $now), wanted $(& $asHex $front); listed $(@($order | ForEach-Object { & $asHex $_ }) -join ' ')"
 
     $old = @(Get-StartedSessions)
     Start-Process $script:Exe
@@ -233,7 +223,10 @@ function Test-Restart {
     $session = Get-StartedSessions | Where-Object { $old -notcontains $_ } | Select-Object -Last 1
     Check 'restart: ExplorerWatcher started again' ([bool]$session)
     if (-not $session) { return }
-    $stillFront = [QpIn]::GetForegroundWindow() -eq $front
+    # PowerPane reads the order and the foreground itself, a moment after this, so both must still hold.
+    $order = @(Get-VisibleCabinets)
+    $now = [QpIn]::GetForegroundWindow()
+    $held = $now -eq $front -and $order.Count -eq 6 -and $order[0] -ne $front.ToInt64()
 
     $hexes = @($windows | ForEach-Object { '{0:X}' -f $_ })
     [void](Wait-Until {
@@ -271,13 +264,11 @@ function Test-Restart {
     Write-Host "NOTE  restart: panes shown $(@($times | Sort-Object) -join ', ') ms after ExplorerWatcher started"
     $firstHex = @($passes | ForEach-Object { $_.Hex }) | Select-Object -First 1
     $frontHex = '{0:X}' -f $front.ToInt64()
-    if ($arranged -and $stillFront) {
-        $said = "in front $frontHex, queued first $(& $asHex $order[0]), first pane $firstHex. " +
+    Check 'restart: setup: that still held once PowerPane had started' $held "in front $(& $asHex $now), wanted $frontHex; listed $(@($order | ForEach-Object { & $asHex $_ }) -join ' ')"
+    if ($arranged -and $held) {
+        $said = "in front $frontHex, listed first $(& $asHex $order[0]), first pane $firstHex. " +
             'A front window that was not ready would lose its turn'
         Check 'restart: the first pane goes to the window in front' ($firstHex -ceq $frontHex) $said
-    } else {
-        Write-Host ("NOTE  restart: the front window's priority was not judged (arranged before the start: $arranged, " +
-            "still in front after it: $stillFront); in front $frontHex, first pane $firstHex")
     }
 }
 
