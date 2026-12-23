@@ -58,6 +58,14 @@ namespace PowerPane.Explorer
         private readonly System.Threading.AutoResetEvent _burstSignal = new System.Threading.AutoResetEvent(false);
         private void Burst(int ms = 250) { _burstUntilTick = Environment.TickCount + ms; _burstSignal.Set(); }
 
+        /// <summary>True while a burst that ends at untilTick is still running. Compares by subtraction,
+        /// so it stays right when Environment.TickCount wraps. The end tick must be a time near now: a
+        /// field left at 0 reads as running for as long as TickCount is negative.</summary>
+        internal static bool BurstActive(int nowTick, int untilTick)
+        {
+            return unchecked(nowTick - untilTick) < 0;
+        }
+
         // The window whose border the user is dragging. Explorer puts its tab back at full width on every
         // resize, programmatic ones included; outside a drag the correction lands before anyone sees it.
         // During a drag the steps come too fast, so reapplying the split after each one made Explorer's
@@ -99,6 +107,10 @@ namespace PowerPane.Explorer
 
         public void Start()
         {
+            // No burst yet, so the last one ends now. Left at 0, the enforcer polled every few
+            // milliseconds from start to the first pane on a PC up for 25 to 50 days (#378).
+            _burstUntilTick = Environment.TickCount;
+
             _lifecycleHook = new WinEventHook(NM.EVENT_OBJECT_CREATE, NM.EVENT_OBJECT_SHOW);
             _lifecycleHook.Event += OnLifecycleEvent;
             _lifecycleHook.Install();
@@ -145,7 +157,7 @@ namespace PowerPane.Explorer
                 // Spin fast only inside a burst (a window just shown or activated). Outside a burst, the
                 // split is held event-driven from OnLocationEvent, so there is no perpetual cross-process
                 // poll to fight Explorer. A window being dragged is skipped (ExplorerWindow.Yielding).
-                if (Environment.TickCount - _burstUntilTick < 0)
+                if (BurstActive(Environment.TickCount, _burstUntilTick))
                 {
                     buffer.Clear();
                     lock (_snapLock) buffer.AddRange(_attached);

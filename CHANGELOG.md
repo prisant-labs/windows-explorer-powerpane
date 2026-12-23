@@ -15,6 +15,7 @@
 - The log now says when the blank strip beside the file list was still there after a window's width changed. Before, such a strip logged nothing until it went away ([#375](https://github.com/prisant-labs/windows-explorer-powerpane/issues/375)).
 
 ### Fixed
+- On a PC that had been running for between 25 and 50 days, PowerPane no longer checks for Explorer windows to hold in place every few milliseconds from the moment it starts until its first pane appears ([#378](https://github.com/prisant-labs/windows-explorer-powerpane/issues/378)).
 - A double-click on the arrow of a group with several tabs toggles the group once. Before, it closed the group and opened it again ([#368](https://github.com/prisant-labs/windows-explorer-powerpane/issues/368)).
 - Renaming a collapsed group with one tab keeps it collapsed. Before, the group opened again after the rename ([#368](https://github.com/prisant-labs/windows-explorer-powerpane/issues/368)).
 - A quick double press on the "+" button in a group's name no longer starts a rename of the group ([#368](https://github.com/prisant-labs/windows-explorer-powerpane/issues/368)).

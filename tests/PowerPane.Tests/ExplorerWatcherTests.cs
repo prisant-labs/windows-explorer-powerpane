@@ -161,6 +161,20 @@ namespace PowerPane.Tests
         }
 
         [Test]
+        public void BurstActive_IsFalseAtItsStartTick()
+        {
+            // TickCount is negative from 24.9 days of uptime to 49.7. A watcher that starts then, and
+            // has had no burst yet, must be idle: its burst ends at the tick it started.
+            int start = -1000000;
+            Assert.That(ExplorerWatcher.BurstActive(start, start), Is.False);
+            Assert.That(ExplorerWatcher.BurstActive(start + 1, start), Is.False);
+            // A burst runs until its end tick, across the wrap too.
+            Assert.That(ExplorerWatcher.BurstActive(start, start + 250), Is.True);
+            Assert.That(ExplorerWatcher.BurstActive(int.MaxValue - 100, unchecked(int.MaxValue + 150)), Is.True);
+            Assert.That(ExplorerWatcher.BurstActive(unchecked(int.MaxValue + 150), int.MaxValue - 100), Is.False);
+        }
+
+        [Test]
         public void DragYieldActive_WithinCap_IsTrue()
         {
             Assert.That(ExplorerWatcher.DragYieldActive(1000, 1000), Is.True);
