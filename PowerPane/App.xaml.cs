@@ -236,6 +236,8 @@ namespace PowerPane
             // Move the breadcrumb off "starting", or a crash hours later would be journaled against
             // startup and point the search at the wrong place entirely.
             Log.Activity("running");
+
+            UiFreezeWatch.Start(Dispatcher); // one log line for each time this thread stops answering (#375)
         }
 
         private static HotkeyService _hotkeys;
@@ -530,11 +532,16 @@ namespace PowerPane
             // Fluent styles into its own Resources itself (never Application.Current.Resources:
             // every Explorer pane inherits whatever lives there), so this call does not repeat
             // FluentThemeService.Attach the way the old window's host code did.
-            _settingsWindow = new PowerPane.UI.Settings.SettingsWindow(Settings, Groups, Theme, _tray?.Icon);
-            _settingsWindow.Closed += (s, a) => _settingsWindow = null;
-            Theme.AttachWindow(_settingsWindow);
-            _settingsWindow.Show();
-            _settingsWindow.Activate();
+            string step = UiStep.Enter("settings-open");
+            try
+            {
+                _settingsWindow = new PowerPane.UI.Settings.SettingsWindow(Settings, Groups, Theme, _tray?.Icon);
+                _settingsWindow.Closed += (s, a) => _settingsWindow = null;
+                Theme.AttachWindow(_settingsWindow);
+                _settingsWindow.Show();
+                _settingsWindow.Activate();
+            }
+            finally { UiStep.Leave(step); }
         }
 
         // ---- Pin mode (the "Add to PowerPane" context menu verb) -------------
@@ -764,6 +771,7 @@ namespace PowerPane
             ShutdownSignal.Stop();
             UpdateNotifier.Stop();
             ResourceLog.Stop();
+            UiFreezeWatch.Stop();    // before the teardown below, which is not watched
 
             try { _recentTracker?.Dispose(); } catch (Exception ex) { Log.Error("recent tracker dispose", ex); }
             try { _navigationListener?.Dispose(); } catch (Exception ex) { Log.Error("navigation listener dispose", ex); }

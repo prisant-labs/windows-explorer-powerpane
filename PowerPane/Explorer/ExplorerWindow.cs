@@ -285,6 +285,7 @@ namespace PowerPane.Explorer
             }
 
             _applying = true;
+            string step = UiStep.Enter("layout");
             try
             {
                 // Independent SetWindowPos calls, NOT a DeferWindowPos batch. DeferWindowPos cannot
@@ -307,6 +308,7 @@ namespace PowerPane.Explorer
             }
             finally
             {
+                UiStep.Leave(step);
                 _applying = false;
             }
 
@@ -739,6 +741,7 @@ namespace PowerPane.Explorer
             StaleSourceGuard.ReleaseContent(_host, "release pane content");
 
             // Restore Explorer's content hosts to full width so the window looks normal afterwards.
+            string step = UiStep.Enter("pane-restore");
             try
             {
                 if (_ready && NM.IsWindow(_cabinet))
@@ -759,6 +762,7 @@ namespace PowerPane.Explorer
             {
                 Log.Error("restore content host failed", ex);
             }
+            finally { UiStep.Leave(step); }
 
             SafeTeardownHost();
         }

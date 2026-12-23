@@ -125,6 +125,27 @@ PerfView takes the name directly: `PerfView /OnlyProviders=*PowerPane collect`.
 
 Since 4.8.0 the line ends with `panes inside N beside N, tabs N, lanes general D/Wms/Rms nav D/Wms/Rms settings D/Wms/Rms uistate D/Wms/Rms` (#361). D is the number of jobs waiting on that lane, W the age of the oldest waiting job, and R the age of the job running now, in whole milliseconds. A second timer checks every second and writes one `lane` event to `events.log` for a job that has run past 5 seconds, because the slow-job line is written only after a job returns, and a job that never returns never logged. A check every 5 seconds missed most jobs that ran only a little past the limit. The slow-job line, the `lane` event and the error for a failed job all name the job, as in `job recent-query` (#375). The name is a fixed literal at the call that posted the job, so it never holds a path or anything a user typed. The tray's **Troubleshooting > Mark a glitch** writes a `mark` event, one numbers-only line per visible Explorer window with an inside pane, and the same resource line at once, ending in `, reason mark`. A report of an unsteady pane can then be matched against the lines around the mark.
 
+### Freezes of the UI thread
+
+The work lanes report their own slow jobs. The UI thread, which is the one a user feels, is watched by `PowerPane/Services/UiFreezeWatch.cs` (#375). A timer ticks every 250 ms and posts a small ping to the UI thread at `Loaded` priority, so the ping waits behind the same work as a click. The watch starts with the first pane, or 30 seconds after the app starts. It writes these lines:
+
+| Line | When | Where |
+|---|---|---|
+| `[ui] freeze watch started: limit 500 ms, tick 250 ms` | Once, when the watch starts to ping | `debug.log` |
+| `[ui] the UI thread did not answer for 1840 ms, step pane-attach` | A freeze of 500 ms or more ended | Both logs |
+| `[ui] the UI thread has not answered for 2010 ms so far, step layout` | Once per freeze, while the freeze goes on, from 2,000 ms | Both logs |
+| `[ui] last 30 min: worst answer 340 ms, freezes 0, not written 0, voided 1, pings 2210` | Every 30 minutes with at least one ping | `debug.log` |
+| `[ui] at exit: worst answer 340 ms, freezes 0, not written 0, voided 1, pings 2210` | Once, with the totals since the start | `debug.log` |
+
+Read them with these limits in mind:
+
+- **The time can be up to 250 ms short**, because the ping can go out that long after the freeze begins. A freeze of 750 ms or more is always caught, and one of 500 to 750 ms often is.
+- **The step is the known slow work the UI thread was doing**, from `UiStep`: `settings-open`, `pane-attach`, `layout`, `pane-restore`, `dialog-attach` or `dialog-layout`. `step none` means that the work has no name yet. A step is always a fixed word. Never use `Log.Activity` for it, because that text holds folder paths.
+- **`voided` counts pings that say nothing.** When the watch's own tick comes 750 ms late, the whole process stood still, as in a sleep, so the ping that was out is not judged.
+- **`not written` counts freezes left out of the log**, because at most six freeze lines are written in ten minutes. A freeze with a "so far" line always gets its end line.
+- **No ping goes out after 10 seconds without input**, so an unused PC shows few pings, and a freeze that starts then is not seen.
+- **It cannot see a stall of the input queue** that inside mode shares with Explorer, because a posted message does not wait for input.
+
 ## Code conventions
 
 - **C# 7.3 and .NET Framework 4.8 only.** That rules out switch expressions, `is not` patterns, nullable reference types, `using` declarations, ranges, records, and target-typed `new()`.
