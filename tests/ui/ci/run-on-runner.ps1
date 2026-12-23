@@ -87,7 +87,7 @@ foreach ($job in $jobs) {
         # Also after a timeout of the job or of this reset: the machine is the same one, so what the kit
         # saved is still the log of the job that ended. A reset that stopped before it deleted the app's
         # data leaves those lines at the start of the next job's log too.
-        Receive-AppLogs $outIo $OutDir $ended ''
+        Receive-AppLogs $outIo $OutDir $ended (Get-AppLogLoss 'reset' ($null -eq $resetLog) $false)
     }
     $t0 = Get-Date
     "[$n/$($jobs.Count)] $($job.Name) (timeout $($job.Timeout) s)"
@@ -104,7 +104,7 @@ foreach ($job in $jobs) {
 # No reset follows the last job, so the kit closes the app and saves that job's logs here.
 $saveLog = Invoke-RunnerJob '99-app-logs' (Join-Path $ui 'kit\save-app-logs.ps1') 90
 Set-Content (Join-Path $OutDir '99-app-logs.log') $(if ($null -eq $saveLog) { 'saving the app logs timed out' } else { $saveLog })
-Receive-AppLogs $outIo $OutDir $tag ''
+Receive-AppLogs $outIo $OutDir $tag (Get-AppLogLoss 'save' ($null -eq $saveLog) $false)
 
 $overall = Get-SuiteOverall $rows
 $minutes = [Math]::Round(((Get-Date) - $started).TotalMinutes, 1)

@@ -111,6 +111,18 @@ function Clear-LatestAppLogs([string]$OutIo) {
     if (Test-Path $latest) { Remove-Item $latest -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
+# Says why the logs of a job are lost, or '' when they can be kept. $Step is what ran: the job itself, the
+# reset after it, or the save after the last job. Only a timeout loses them, and only in the Sandbox,
+# which is restarted after one. A hosted runner stays the same machine, so the next reset still finds them.
+function Get-AppLogLoss([ValidateSet('job', 'reset', 'save')][string]$Step, [bool]$TimedOut, [bool]$Restarts) {
+    if (-not ($TimedOut -and $Restarts)) { return '' }
+    switch ($Step) {
+        'job' { return 'it timed out, and the Sandbox was restarted' }
+        'reset' { return 'the reset after it timed out' }
+        'save' { return 'saving it timed out' }
+    }
+}
+
 # Moves those logs to <run>\app-logs\<tag>, where the tag names the job that ended. $Lost says why the
 # logs cannot be that job's, such as a timeout that restarted the Sandbox. A job without logs gets one
 # "no log collected" line and no folder. It never throws, because missing evidence must not end a run.

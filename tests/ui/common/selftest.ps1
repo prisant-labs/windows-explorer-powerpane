@@ -140,6 +140,22 @@ try {
     $said = @(Receive-AppLogs $exchange $run '03-edges' 'the reset after it timed out')
     Test-Case 'a job whose logs were lost says why' ("$said" -like '*no log collected*03-edges*the reset after it timed out*') "$said"
     Test-Case 'and leaves nothing for the next job to pick up' (-not (Test-Path $latest) -and -not (Test-Path (Join-Path $run 'app-logs\03-edges')))
+    # Which jobs lose their logs. A Sandbox is restarted after a timeout, and a hosted runner never is.
+    foreach ($c in @(
+        @('job', $true, $true, $true), @('reset', $true, $true, $true), @('save', $true, $true, $true),
+        @('job', $true, $false, $false), @('reset', $true, $false, $false), @('save', $true, $false, $false),
+        @('job', $false, $true, $false), @('reset', $false, $true, $false), @('save', $false, $true, $false))) {
+        $why = Get-AppLogLoss $c[0] $c[1] $c[2]
+        Test-Case "log lost: $($c[0]), timed out $($c[1]), restarts $($c[2])" (($why -ne '') -eq $c[3]) "said '$why'"
+    }
+    # A last job that timed out in the Sandbox. The logs there now are older, and must not become its own.
+    Set-SampleLatest 'logs of an earlier job'
+    $said = @(Receive-AppLogs $exchange $run '04-style' (Get-AppLogLoss 'job' $true $true))
+    $row = @(Format-AppLogSummary (Read-AppLogs $run @('04-style'))) | Select-Object -Last 1
+    Test-Case 'a last job that timed out in the Sandbox has no log' ("$said" -like '*no log collected*04-style*' -and $row -like '| 04-style | no log collected |*') "$said / $row"
+    Set-SampleLatest 'logs of the job that timed out'
+    $said = @(Receive-AppLogs $exchange $run '05-style' (Get-AppLogLoss 'job' $true $false))
+    Test-Case 'a job that timed out on the runner keeps its log' ((Test-Path (Join-Path $run 'app-logs\05-style\debug.log')) -and $said.Count -eq 0) "$said"
     Set-SampleLatest 'logs from before a restart'
     Clear-LatestAppLogs $exchange
     Test-Case 'a restart empties the saved logs' (-not (Test-Path $latest))
@@ -256,8 +272,9 @@ try {
     Test-Case 'adding it prints nothing' ($said.Count -eq 0) "$said"
     $before = Get-Content $summary -Raw
     $overall = Get-SuiteOverall @([pscustomobject]@{ Verdict = 'PASS' })
-    foreach ($broken in @({ throw "broken`r`nreader" }, { Get-Item (Join-Path $run 'nothing-here') }, { $overall = 'FAIL'; cmd.exe /c 'exit 3'; throw 'broken' })) {
-        $said = @(); $thrown = Get-Thrown { $script:Said = @(Add-AppLogSummary $broken @($summary)) }
+    foreach ($broken in @({ throw "broken`r`nreader" }, { Get-Item (Join-Path $run 'nothing-here') }, { $overall = 'FAIL'; $global:LASTEXITCODE = 3; throw 'broken' })) {
+        # Continue is PowerShell's own default, so the function must not rely on a caller that sets Stop.
+        $script:Said = @(); $thrown = Get-Thrown { $ErrorActionPreference = 'Continue'; $script:Said = @(Add-AppLogSummary $broken @($summary)) }
         $said = $script:Said
         Test-Case 'a broken reader never stops the run' ($thrown -eq '') $thrown
         Test-Case 'a broken reader prints one line' ($said.Count -eq 1 -and "$said" -notmatch '[\r\n]') "$said"

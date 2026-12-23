@@ -112,25 +112,23 @@ foreach ($job in $jobs) {
         $resetLog = Invoke-SandboxJob "$tag-reset" $resetFile 150
         if ($null -eq $resetLog) {
             "reset before $($job.Name) timed out; restarting the Sandbox"
-            Receive-AppLogs $outIo $runDir $ended 'the reset after it timed out'
-            Stop-Suite-Sandbox; Start-Suite-Sandbox
-        } else {
-            Set-Content (Join-Path $runDir "$tag-reset.log") $resetLog
-            Receive-AppLogs $outIo $runDir $ended ''
-        }
+        } else { Set-Content (Join-Path $runDir "$tag-reset.log") $resetLog }
+        Receive-AppLogs $outIo $runDir $ended (Get-AppLogLoss 'reset' ($null -eq $resetLog) $true)
+        if ($null -eq $resetLog) { Stop-Suite-Sandbox; Start-Suite-Sandbox }
     }
     $t0 = Get-Date
     "[$n/$($jobs.Count)] $($job.Name) (timeout $($job.Timeout) s)"
     $text = Invoke-SandboxJob $tag $job.File $job.Timeout
     $secs = [int]((Get-Date) - $t0).TotalSeconds
     Save-Shots $t0 $tag
+    # The restart below discards the app's data, and no reset runs first to save its logs.
+    $lost = Get-AppLogLoss 'job' ($null -eq $text) $true
+    if ($lost) { Receive-AppLogs $outIo $runDir $tag $lost }
     if ($null -eq $text) {
         $partial = Join-Path $outIo "$tag.log"
         if (Test-Path $partial) { Copy-LogAsUtf8 $partial (Join-Path $runDir "$tag.log") }
         $v = New-TimeoutVerdict $job.Timeout
         "  TIMEOUT; restarting the Sandbox"
-        # The restart discards the app's data, and no reset runs first to save its logs.
-        Receive-AppLogs $outIo $runDir $tag 'it timed out, and the Sandbox was restarted'
         Stop-Suite-Sandbox; Start-Suite-Sandbox
         $fresh = $true
     } else {
@@ -141,14 +139,14 @@ foreach ($job in $jobs) {
     "  $($v.Verdict)  passes=$($v.Passes) fails=$($v.Fails) known=$($v.Known) errors=$($v.Errors) $($secs) s $(if ($v.FirstFail) { '| ' + $v.FirstFail })"
     $rows += [pscustomobject]@{ Job = $job.Name; Tag = $tag; Verdict = $v.Verdict; Passes = $v.Passes; Fails = $v.Fails; Known = $v.Known; Errors = $v.Errors; Seconds = $secs; FirstFail = $v.FirstFail }
 }
-# No reset follows the last job, so its logs are saved here. After a timeout ($fresh) the Sandbox is a
-# new one, which holds nothing of that job.
-if (-not $fresh) {
+# No reset follows the last job, so its logs are saved here. If that job timed out, its logs are already
+# lost, and the Sandbox is a new one that holds nothing of it.
+if (-not $lost) {
     # The kit's script reads this file: a Sandbox kept open keeps its app running too.
     if ($Keep) { Set-Content (Join-Path $io 'keep-app.txt') 'run-suite.ps1 -Keep' }
     $saveLog = Invoke-SandboxJob '99-app-logs' (Join-Path $ui 'kit\save-app-logs.ps1') 90
     if ($null -ne $saveLog) { Set-Content (Join-Path $runDir '99-app-logs.log') $saveLog }
-    Receive-AppLogs $outIo $runDir $tag $(if ($null -eq $saveLog) { 'saving it timed out' } else { '' })
+    Receive-AppLogs $outIo $runDir $tag (Get-AppLogLoss 'save' ($null -eq $saveLog) $true)
 }
 if (-not $Keep) { Stop-Suite-Sandbox }
 
