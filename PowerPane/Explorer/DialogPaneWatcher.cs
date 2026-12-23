@@ -555,11 +555,12 @@ namespace PowerPane.Explorer
         private void DemoteToBeside(IntPtr hwnd)
         {
             bool fights = false;
-            string context = null;
+            string context = null, detail = null;
             if (_inside.TryGetValue(hwnd, out var win))
             {
                 fights = win.AppFightsLayout;
                 context = win.FightContext;
+                detail = win.HandOffDetail;
                 _inside.Remove(hwnd);
                 PublishCounts();
                 try { win.Dispose(); } catch { }
@@ -581,13 +582,15 @@ namespace PowerPane.Explorer
             _beside[hwnd] = pane;
             PublishCounts();
             PositionBeside(hwnd, pane);
-            Log.Event("glitch", fights
+            var said = fights
                 ? "the " + owner + " dialog " + hwnd.ToString("X") + " ran its own layout over the inside " +
                   "pane (" + (context ?? "no recorded action") + "), so it was handed to the beside follower" +
                   (listed ? " and that app's later dialogs skip the inside attempt for the rest of this session."
                           : "; that app's next dialog still tries inside.")
                 : "the " + owner + " dialog " + hwnd.ToString("X") + " changed width under the inside pane, " +
-                  "so this dialog alone was handed to the beside follower.");
+                  "so this dialog alone was handed to the beside follower.";
+            // The counts and sizes of the hand-off, so the next one can be explained from the log (#376).
+            Log.Event("glitch", detail == null ? said : said + " " + detail);
         }
 
         private static string DumpChildren(IntPtr root)

@@ -51,6 +51,9 @@ function Drag-Counting([string]$Name, [int]$X1, [int]$Y1, [int]$X2, [int]$Y2) {
     for ($i = 1; $i -le $steps; $i++) {
         [void][QpIn]::SetCursorPos([int]($X1 + ($X2 - $X1) * $i / $steps), [int]($Y1 + ($Y2 - $Y1) * $i / $steps))
         Start-Sleep -Milliseconds 90
+        # A query sent after the first move alone usually gets no answer until the mouse moves again, and this
+        # script waits for it. That cost a minute, until the query timed out, and gave a freeze line (#375).
+        if ($i -eq 1) { continue }
         $counts += Count-Labels $Name
     }
     Start-Sleep -Milliseconds 300
@@ -91,7 +94,7 @@ if ($a -and $b -and $c) {
     $x = [int](($b[0] + $c[0]) / 2)
     $counts = Drag-Counting 'Alpha' $a[0] $a[1] $x $a[1]
     # The first samples fall before the drag starts. On 4.6.0 the marker blinked: counts 2,2,2,2,1,2,1,1,1,2.
-    $after = @($counts | Select-Object -Skip 4 | Where-Object { $_ -ge 0 })
+    $after = @($counts | Select-Object -Skip 3 | Where-Object { $_ -ge 0 })
     $shown = @($after | Where-Object { $_ -ge 2 }).Count
     Note ("placeholder shown in {0} of the last {1} answered drag samples (counts: {2})" -f $shown, $after.Count, ($counts -join ','))
     Check 'the marker stays shown while the tab crosses the row' ($after.Count -ge 6 -and $shown -eq $after.Count) ("{0} of {1}" -f $shown, $after.Count)

@@ -67,6 +67,7 @@
     <Compile Include="Interop\StaleSourceGuard.cs" />
     <Compile Include="Interop\WinEventHook.cs" />
     <Compile Include="Interop\ExplorerNavigator.cs" />
+    <Compile Include="Interop\NewWindowFallback.cs" />
     <Compile Include="Interop\DialogNavigator.cs" />
     <Compile Include="Explorer\ExplorerWatcher.cs" />
     <Compile Include="Explorer\ExplorerWindow.cs" />
@@ -77,6 +78,7 @@
     <Compile Include="Explorer\NavigationListener.cs" />
     <Compile Include="Explorer\DialogPaneWatcher.cs" />
     <Compile Include="Explorer\DialogInsidePane.cs" />
+    <Compile Include="Explorer\DialogFightWindow.cs" />
     <Compile Include="Interop\VirtualDesktop.cs" />
     <Compile Include="Interop\ResizeBorder.cs" />
     <Compile Include="Models\Models.cs" />

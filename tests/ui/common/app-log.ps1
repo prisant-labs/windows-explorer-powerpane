@@ -14,7 +14,7 @@ function Read-AppLog([string]$Folder) {
     $slow = New-Object System.Collections.Generic.List[object]
     $freezes = New-Object System.Collections.Generic.List[object]
     $stuck = @{}      # a session's "so far" line that has no end line yet
-    $dialogs = @{}    # session and window handle, because two places report one hand-off
+    $dialogs = @{}    # session and window handle, because a build before 4.9.0 reports one hand-off twice
     $n = @{ Lines = 0; Appeared = 0; Gone = 0; Survived = 0; Failed = 0; Rescued = 0; Errors = 0; Crashes = 0 }
     $watchStarted = $false; $watchExited = $false
     $lineForm = [regex]'^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3} \[(\w+)\s*\] \{([^}]*)\} (.*)$'
