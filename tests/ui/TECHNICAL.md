@@ -34,7 +34,7 @@ Jobs run under Windows PowerShell 5.1, because that is the PowerShell a clean Wi
 - The user is `WDAGUtilityAccount`, the account Windows Sandbox always signs in with.
 - `GITHUB_ACTIONS` is `true` and `RUNNER_ENVIRONMENT` is `github-hosted`. GitHub sets the second variable only on the throwaway machines it provides. A self-hosted runner is somebody's real computer, so the guard refuses it too.
 
-`helpers.ps1` and `world.ps1` dot-source the guard first, and every job dot-sources `helpers.ps1`, so a job started on a developer's desktop stops before it touches anything. `ci/run-on-runner.ps1` dot-sources it as well. The host-side scripts in `sandbox/` do not need it, because they only start and talk to a Sandbox.
+`helpers.ps1` and `world.ps1` dot-source the guard first, and every job dot-sources `helpers.ps1`, so a job started on a developer's desktop stops before it touches anything. That holds only where `C:\PowerPaneKit` exists: without it, the dot-source fails and the job carries on, so never start a job file directly. `ci/run-on-runner.ps1` dot-sources it as well. The host-side scripts in `sandbox/` do not need it, because they only start and talk to a Sandbox.
 
 The guard exists because `Reset-DemoWorld` deletes `%APPDATA%\PowerPane` and `%LOCALAPPDATA%\PowerPane`, stops every PowerPane process, and closes every Explorer window. On a real desktop that wipes the user's pins and settings. The repository's hard rule against running `PowerPane.exe` on a developer's desktop applies here too.
 

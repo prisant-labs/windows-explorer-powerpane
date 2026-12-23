@@ -42,7 +42,7 @@ flowchart LR
 - **Windows Sandbox** is a feature of Windows 10 and 11 Pro and Enterprise. It starts a clean, empty copy of Windows in a window, and it throws everything away when the window closes. The suite gives the Sandbox invented folders such as `Projects\Apollo` and `Clients\Contoso`, so nothing in it is yours. Networking and the shared clipboard are turned off.
 - **A GitHub-hosted runner** is a fresh Windows Server machine that GitHub lends for one workflow run and then deletes. The `ui-smoke` workflow builds the app there and runs the jobs on that machine's desktop. A probe on 2026-11-29 showed that the pane attaches to Explorer and to a Save As dialog there. [TECHNICAL.md](TECHNICAL.md#where-each-check-runs) says how each job was calibrated there.
 
-Every job and every script in `kit/` checks where it is before it does anything. Anywhere other than those two places, it stops with an error. The scripts in `sandbox/` run on your PC, and they only start the Sandbox, give it work and close it. `common/selftest.ps1` runs anywhere, because it checks the suite's own rules on sample text and touches no desktop.
+Every script in `kit/` checks where it is before it does anything, and every job loads that check with the kit. Anywhere other than those two places, the check stops with an error. Start a job only through a runner, never as a file of its own: without the staged kit, the job cannot load the check, and it carries on. The scripts in `sandbox/` run on your PC, and they only start the Sandbox, give it work and close it. `common/selftest.ps1` runs anywhere, because it checks the suite's own rules on sample text and touches no desktop.
 
 ## How the tests fit with the others
 
