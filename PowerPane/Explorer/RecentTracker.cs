@@ -12,7 +12,8 @@ namespace PowerPane.Explorer
     /// slow safety poll. There is deliberately no NAMECHANGE hook: that event fires for nearly every
     /// control text change on the desktop, and answering each one with a cross-process Shell COM
     /// enumeration stalled the input queue the UI thread shares with Explorer. The COM query itself
-    /// always runs on the background worker, never on the UI thread.
+    /// runs on a background lane of its own, never on the UI thread. It has no time limit, and on the
+    /// general lane everything else there waited for it (#374).
     /// </summary>
     internal sealed class RecentTracker : IDisposable
     {
@@ -21,6 +22,36 @@ namespace PowerPane.Explorer
         private volatile bool _busy;    // one COM query in flight at a time
         private IntPtr _lastHwnd;
         private string _lastPath;
+        private volatile bool _askAgain;    // the last answer was overtaken by a move
+
+        /// <summary>How the app sends the query to its lane (#374). A field, so a test can see where the job
+        /// runs.</summary>
+        internal static readonly Action<Action> DefaultPost = a => WorkQueue.PostExplorerQuery("recent-query", a);
+
+        private readonly Action<Action> _post;
+        private readonly Func<IntPtr, string> _readPath;
+        private readonly Action<string> _record;
+        private readonly Action<string, Exception> _onError;
+
+        public RecentTracker()
+            : this(DefaultPost, ExplorerNavigator.GetCurrentPath, path => App.Recents?.RecordNavigation(path), Log.Error)
+        {
+        }
+
+        internal RecentTracker(Action<Action> post, Func<IntPtr, string> readPath, Action<string> record,
+            Action<string, Exception> onError)
+        {
+            _post = post;
+            _readPath = readPath;
+            _record = record;
+            _onError = onError;
+        }
+
+        /// <summary>Whether a query is in flight, for tests.</summary>
+        internal bool Busy { get { return _busy; } }
+
+        /// <summary>Whether the next poll tick queries whatever ShouldQuery says, for tests.</summary>
+        internal bool AskAgain { get { return _askAgain; } }
 
         public void Start()
         {
@@ -85,38 +116,63 @@ namespace PowerPane.Explorer
             long tab = NM.FindWindowEx(hwnd, IntPtr.Zero, "ShellTabWindowClass", null).ToInt64();
             string title = NM.TextOf(hwnd);
             int now = Environment.TickCount;
-            if (fromPoll && !ShouldQuery(hwnd == _queriedHwnd, tab == _queriedTab,
+            if (fromPoll && !PollDue(hwnd == _queriedHwnd, tab == _queriedTab,
                     string.Equals(title, _queriedTitle, StringComparison.Ordinal), unchecked(now - _queriedTick)))
                 return;
             _queriedHwnd = hwnd;
             _queriedTab = tab;
             _queriedTitle = title;
             _queriedTick = now;
+            BeginQuery(hwnd);
+        }
 
+        /// <summary>Asks Explorer for the window's folder on the query lane, and records the answer. Split
+        /// from Track so a test can run it without a window.</summary>
+        internal void BeginQuery(IntPtr hwnd)
+        {
+            // Taken before the job waits for Explorer, so a move reported while it waits shows.
+            object token = WindowFolderHistory.Token(hwnd);
             _busy = true;
-            WorkQueue.Post("recent-query", () =>
+            // Cleared before the query goes out, so only this query's own answer can set it again.
+            _askAgain = false;
+            _post(() =>
             {
                 try
                 {
-                    var path = ExplorerNavigator.GetCurrentPath(hwnd);
-                    WindowFolderHistory.Record(hwnd, path);
-                    if (!string.IsNullOrEmpty(path) &&
-                        !(hwnd == _lastHwnd && string.Equals(path, _lastPath, StringComparison.OrdinalIgnoreCase)))
+                    var path = _readPath(hwnd);
+                    if (string.IsNullOrEmpty(path)) return;
+                    // The window moved while Explorer was answering, so the answer names a folder it has
+                    // left. Recording it would put that folder on top of Recent, and would make it the
+                    // newest in the history Copy path reads (#374). The next poll tick asks again.
+                    object now;
+                    if (!WindowFolderHistory.RecordIfUnchanged(hwnd, path, token, out now))
                     {
-                        _lastHwnd = hwnd;
-                        _lastPath = path;
-                        App.Recents?.RecordNavigation(path);
+                        _askAgain = true;
+                        return;
                     }
+                    if (hwnd == _lastHwnd && string.Equals(path, _lastPath, StringComparison.OrdinalIgnoreCase))
+                        return;
+                    _lastHwnd = hwnd;
+                    _lastPath = path;
+                    _record(path);
                 }
-                catch (Exception ex) { Log.Error("recent track", ex); }
+                catch (Exception ex) { _onError("recent track", ex); }
                 finally { _busy = false; }
             });
         }
 
-        /// <summary>Whether a poll tick should run the COM query. Any change to the window, its front tab,
-        /// or its title queries at once. Otherwise the query still runs every RefreshMs, which catches a
-        /// move between two folders with the same name, since the title shows only the folder's name.
-        /// Activation events never ask: they always query.</summary>
+        /// <summary>Whether this poll tick queries. A dropped answer asks again even when nothing visible
+        /// has changed (#374), and otherwise ShouldQuery decides. Not static, so a test sees it read the
+        /// flag that the query job sets.</summary>
+        internal bool PollDue(bool sameWindow, bool sameTab, bool sameTitle, int msSinceLastQuery)
+        {
+            return _askAgain || ShouldQuery(sameWindow, sameTab, sameTitle, msSinceLastQuery);
+        }
+
+        /// <summary>Whether what a poll tick sees calls for the COM query. Any change to the window, its
+        /// front tab, or its title queries at once. Otherwise the query still runs every RefreshMs, which
+        /// catches a move between two folders with the same name, since the title shows only the folder's
+        /// name. Activation events never ask: they always query.</summary>
         internal static bool ShouldQuery(bool sameWindow, bool sameTab, bool sameTitle, int msSinceLastQuery)
         {
             if (!sameWindow || !sameTab || !sameTitle) return true;
