@@ -84,6 +84,8 @@ foreach ($job in $jobs) {
     if ($n -gt 1) {
         $resetLog = Invoke-RunnerJob "$tag-reset" (Join-Path $ui 'kit\reset-world.ps1') 150
         Set-Content (Join-Path $OutDir "$tag-reset.log") $(if ($null -eq $resetLog) { 'reset timed out' } else { $resetLog })
+        # A window that would not close can fail the next job, which then looks like the app's fault.
+        ($resetLog -join "`n") -split '\r?\n' | Where-Object { $_ -match ', [1-9]\d* still open$' } | ForEach-Object { "before $($job.Name): $_" }
         # Also after a timeout of the job or of this reset: the machine is the same one, so what the kit
         # saved is still the log of the job that ended. A reset that stopped before it deleted the app's
         # data leaves those lines at the start of the next job's log too.

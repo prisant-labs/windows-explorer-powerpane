@@ -112,7 +112,11 @@ foreach ($job in $jobs) {
         $resetLog = Invoke-SandboxJob "$tag-reset" $resetFile 150
         if ($null -eq $resetLog) {
             "reset before $($job.Name) timed out; restarting the Sandbox"
-        } else { Set-Content (Join-Path $runDir "$tag-reset.log") $resetLog }
+        } else {
+            Set-Content (Join-Path $runDir "$tag-reset.log") $resetLog
+            # A window that would not close can fail the next job, which then looks like the app's fault.
+            ($resetLog -join "`n") -split '\r?\n' | Where-Object { $_ -match ', [1-9]\d* still open$' } | ForEach-Object { "before $($job.Name): $_" }
+        }
         Receive-AppLogs $outIo $runDir $ended (Get-AppLogLoss 'reset' ($null -eq $resetLog) $true)
         if ($null -eq $resetLog) { Stop-Suite-Sandbox; Start-Suite-Sandbox }
     }

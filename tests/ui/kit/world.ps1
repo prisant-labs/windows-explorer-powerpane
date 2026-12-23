@@ -134,9 +134,8 @@ function Reset-DemoWorld {
     $shellApp = New-Object -ComObject Shell.Application
     foreach ($w in @($shellApp.Windows())) { try { $w.Quit() } catch { } }
     Start-Sleep -Seconds 2
-    # Quit can close one tab of a window that has two, and more calls then leave the window as it is. Three
-    # such windows once outlived hung-window, and click-actions read the folder of the wrong one (run
-    # 51246168351). Closing a window by its handle takes all its tabs.
+    # hung-window leaves a window that no number of Quit calls closed, on any build. Three of them met
+    # click-actions, which read the folder of the wrong one (run 51246168351). Closing by handle worked.
     if (-not ('WorldWin' -as [type])) {
         Add-Type -TypeDefinition @'
 using System;
@@ -154,13 +153,16 @@ public static class WorldWin {
 }
 '@
     }
-    $left = @([WorldWin]::Folders())
-    if ($left.Count) {
-        foreach ($h in $left) { [WorldWin]::Close($h) }
-        $clock = [Diagnostics.Stopwatch]::StartNew()
-        while (@([WorldWin]::Folders()).Count -and $clock.ElapsedMilliseconds -lt 8000) { Start-Sleep -Milliseconds 100 }
-        "reset: closed $($left.Count) folder window(s) by handle, $(@([WorldWin]::Folders()).Count) still open"
+    $asked = @{}
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while ($clock.ElapsedMilliseconds -lt 8000) {
+        $open = @([WorldWin]::Folders())
+        if (-not $open.Count) { break }
+        foreach ($h in $open) { if (-not $asked["$h"]) { $asked["$h"] = $true; [WorldWin]::Close($h) } }
+        Start-Sleep -Milliseconds 100
     }
+    # The runners print this line when a window is still open, because the next job then starts wrong.
+    if ($asked.Count) { "reset: asked $($asked.Count) folder window(s) to close by handle, $(@([WorldWin]::Folders()).Count) still open" }
     # A pointer that the last job left on the pane's gear opened its tooltip when the new pane appeared under
     # it. The tooltip covered the gear, and profile-row's click on it was lost.
     Add-Type -AssemblyName System.Windows.Forms
