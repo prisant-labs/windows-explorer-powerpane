@@ -207,7 +207,7 @@ The two lists are calibrated separately. The runner is Windows Server 2025 with 
 | tabs | Windows 11 tabs never cover the pane, through new, switched, closed, restored and maximized tabs |
 | attach-when-shown | The `pane shown` line (#378): a window that `explorer.exe` opens, and one made hidden through COM and shown later, each write one line for their own handle with `shownToPane` and `attachToPane` as numbers, and an `attach pass=` line names each. The hidden one writes no `pane shown` line before it is shown. It notes how long each pane took as seen from outside the app, and judges no time. Sandbox only until it passes on the runner |
 | settings | Every Settings page, search, the keyboard walk, themes, the minimum size, and the open time (AC-24: a later open within 500 ms, the first open within 1000 ms) |
-| pin-menus | Pin menus for folders, files and dialogs, and the submenu |
+| pin-menus | Pin menus for folders, files and dialogs, and the submenu, whose copy actions also work on a pin whose folder is gone (#381) |
 | pin-to-top | Pin to top, sorting, drags, moving to a group, and a restart (#301) |
 | tab-drag | Reordering a group's tabs by drag: a tab moved right lands where the marker showed, the selected tab stays selected, a tab dropped on its own place renames nothing, the drop marker goes away when a tab is dragged off the row onto a pin, and a restart keeps the order (#333). It notes how often the drop marker showed during the drag |
 | tab-to-profile | Moving and copying one tab to another profile from its menu: a move takes the tab out of its group and makes it a group of one tab in the other profile with its pins in order, a copy leaves the tab in place, and the other profile shows both after a switch (#341) |
