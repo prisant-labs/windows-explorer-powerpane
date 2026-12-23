@@ -130,8 +130,8 @@ namespace PowerPane.Services
             });
         }
 
-        // Called on the UI thread when the groups folder setting changes, usually a profile switch, and
-        // by the tray's Reload groups.
+        // Called on the UI thread when the groups folder setting changes, usually a profile switch, after
+        // edits made outside the store, such as a profile's folder moving, and by the tray's Reload groups.
         public void Reload()
         {
             if (DropIfRootChanged()) RaiseChanged();
