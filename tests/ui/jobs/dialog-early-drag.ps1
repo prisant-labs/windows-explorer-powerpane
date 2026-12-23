@@ -54,6 +54,8 @@ public static class QpEarly {
         var p = new POINT { X = r.L, Y = r.T }; ScreenToClient(dlg, ref p);
         return new int[] { p.X, p.Y, r.R - r.L, r.B - r.T };
     }
+    [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint action, uint param, ref bool value, uint flags);
+    [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint action, uint param, IntPtr value, uint flags);
     static bool Near(int[] a, int[] b) { return Math.Abs(a[0] - b[0]) <= 2 && Math.Abs(a[1] - b[1]) <= 2; }
     // SWP_NOZORDER | SWP_NOACTIVATE, the flags PowerPane moves a dialog's controls with.
     public static void Move(IntPtr h, int[] to) { SetWindowPos(h, IntPtr.Zero, to[0], to[1], to[2], to[3], 0x0014); }
@@ -189,6 +191,14 @@ function Invoke-TitleDrag([IntPtr]$Dlg, $Since) {
     $script:TitleMoved = @(($after[0] - $s[0]), ($after[1] - $s[1]))
 }
 
+# With "Show window contents while dragging" off, as on a GitHub-hosted runner, a drag moves an outline and
+# the dialog itself does not follow the pointer. Changed only after a successful read, as in beside-edges.
+$dragFull = $false
+$dragRead = [QpEarly]::SystemParametersInfo(0x0026, 0, [ref]$dragFull, 0)   # SPI_GETDRAGFULLWINDOWS
+"show window contents while dragging: $(if ($dragRead) { $dragFull } else { 'could not read; left alone' })"
+$dragChanged = $dragRead -and -not $dragFull
+if ($dragChanged) { [void][QpEarly]::SystemParametersInfo(0x0025, 1, [IntPtr]::Zero, 2); 'turned it on for this job' }   # SPI_SETDRAGFULLWINDOWS, SPIF_SENDCHANGE
+
 [void][QpEarly]::timeBeginPeriod(1)
 try {
     '== 1. a title-bar drag right after a border drag =='
@@ -279,6 +289,7 @@ try {
 } finally {
     [QpIn]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
     [void][QpEarly]::timeEndPeriod(1)
+    if ($dragChanged) { [void][QpEarly]::SystemParametersInfo(0x0025, 0, [IntPtr]::Zero, 2) }
     Close-StandardDialogs
     Clear-DialogSizes
     Restart-App
