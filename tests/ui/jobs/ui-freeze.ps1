@@ -53,6 +53,17 @@ public static class UiFreeze {
         finally { if (status == 0) NtResumeProcess(h); CloseHandle(h); }
         return status == 0 ? "ok" : "NtSuspendProcess returned " + status;
     }
+    // A clock of this process, which PowerPane cannot hold up: the longest time between two 20 ms sleeps.
+    static volatile bool _beating; static long _gap; static Thread _beat;
+    public static void StartClock() {
+        _gap = 0; _beating = true;
+        _beat = new Thread(() => {
+            var w = System.Diagnostics.Stopwatch.StartNew(); long last = 0;
+            while (_beating) { Thread.Sleep(20); long now = w.ElapsedMilliseconds; _gap = Math.Max(_gap, now - last); last = now; }
+        });
+        _beat.IsBackground = true; _beat.Start();
+    }
+    public static long StopClock() { _beating = false; _beat.Join(); return _gap; }
     // Stops the thread first, so that a ping is out and has no answer when the whole process stops.
     public static string StopThreadThenProcess(uint thread, uint process, int leadMs, int ms) {
         IntPtr h = OpenThread(0x0002, false, thread);
@@ -76,20 +87,35 @@ function Get-Said($Lines) {
     if ($said.Count) { $said -join ' / ' } else { 'no freeze line' }
 }
 
+# The watch voids a ping when its tick is 750 ms late, and its ticks are 250 ms apart. So a pause of 500 ms can
+# do that, and a clock that read 450 ms may have missed the rest.
+$pauseMs = 450
+
 # One pixel of real mouse movement. It counts as input, which SetCursorPos does not, and the watch sends
 # no ping after 10 s without input.
 function Send-Input { [QpIn]::mouse_event(0x0001, 1, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 50 }
 
 # Stops the UI thread for 1.2 s and checks that this gave exactly one freeze line. A ping can go out up to
 # 250 ms after the stop, so the line can say about 950 ms.
+# When the whole PC stands still during the stop, the watch's own timer is late, and it must void the ping
+# instead of logging it. A Sandbox on a busy PC does that: in 40 stops, five pauses of 1.4 s or more gave five
+# missed freezes, and 40 stops without a pause gave none. So a stop without its line is tried again, but only
+# when this process's own clock paused too. A miss with a steady clock fails at once.
 function Test-Stop([string]$What) {
-    Send-Input
-    $from = (Read-Log).Count; $fromEvents = (Read-Log 'events.log').Count
-    $stopped = [UiFreeze]::StopThread($uiThread, 1200)
-    Start-Sleep -Milliseconds 1000
-    $lines = @(Get-FreezeLines $from)
+    for ($try = 1; ; $try++) {
+        Send-Input
+        $from = (Read-Log).Count; $fromEvents = (Read-Log 'events.log').Count
+        [UiFreeze]::StartClock()
+        $stopped = [UiFreeze]::StopThread($uiThread, 1200)
+        Start-Sleep -Milliseconds 1000
+        $gap = [UiFreeze]::StopClock()
+        $lines = @(Get-FreezeLines $from)
+        if ($lines.Count -or $gap -lt $pauseMs -or $try -ge 4) { break }
+        Note "${What}: the PC itself stood still for $gap ms, so this stop says nothing. Try $($try + 1)"
+        Start-Sleep -Seconds 2
+    }
     $ms = -1; if ($lines.Count -eq 1 -and $lines[0] -match 'did not answer for (\d+) ms, step \S+$') { $ms = [int]$Matches[1] }
-    Check "$What gives one freeze line" ($stopped -eq 'ok' -and $ms -ge 900 -and $ms -le 1900) "stop: $stopped; $(Get-Said $lines)"
+    Check "$What gives one freeze line" ($stopped -eq 'ok' -and $ms -ge 900 -and $ms -le 1900) "stop: $stopped; $(Get-Said $lines); longest pause of the PC: $gap ms, try $try"
     Check "  the same line is in events.log" (@(Get-FreezeLines $fromEvents 'events.log').Count -eq 1) (Get-Said (Get-FreezeLines $fromEvents 'events.log'))
 }
 
