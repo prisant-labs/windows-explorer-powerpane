@@ -393,7 +393,7 @@ foreach ($f in Get-SourceFiles 'PowerPane/UI' @('*.cs')) {
 $launcherCode = (Get-Content (Join-Path $root 'PowerPane/Services/Launcher.cs') |
     ForEach-Object { ($_ -split '//', 2)[0] }) -join "`n"
 $launcherPosts = [ordered]@{
-    'Open(string target)'                              = 'DefaultOpenPost'
+    'Open(string target)'                            = 'DefaultOpenPost'
     'StartProgram(string exePath, string arguments)' = 'DefaultStartPost'
 }
 foreach ($signature in $launcherPosts.Keys) {
