@@ -3,15 +3,17 @@
 # so the jobs run on its desktop instead of in Windows Sandbox. The jobs, the demo world and the verdict
 # rules are the same ones the Sandbox suite uses; only the transport differs.
 #
-# Usage (from .github\workflows\ui-smoke.yml):
-#   pwsh -File tests\ui\ci\run-on-runner.ps1 -Exe PowerPane\bin\x64\Release\PowerPane.exe -OutDir $env:RUNNER_TEMP\ui-smoke
+# Usage (from .github\workflows\ui-smoke.yml, which runs the list in parts, each on a runner of its own):
+#   pwsh -File tests\ui\ci\run-on-runner.ps1 -Exe <the built app> -OutDir $env:RUNNER_TEMP\ui-smoke -Shard <k> -Of <n>
+# Without -Shard and -Of it runs the whole list. Get-SuitePlan in common\suite-list.ps1 says which jobs a
+# part holds.
 # From .github\workflows\ui-probe.yml, to try jobs that are not in ci.txt yet:
 #   pwsh -File tests\ui\ci\run-on-runner.ps1 -Exe <exe> -Probe -Only tab-style,tabs -Repeat 3
 #
 # It refuses to run anywhere but a GitHub-hosted runner, because it deletes PowerPane's data and
 # drives the desktop. Exits 1 when any job does not pass.
 param([Parameter(Mandatory)][string]$Exe, [string]$List, [string]$OutDir, [string[]]$Only, [string]$Label,
-      [switch]$Probe, [ValidateRange(1, 5)][int]$Repeat = 1)
+      [switch]$Probe, [ValidateRange(1, 5)][int]$Repeat = 1, [int]$Shard = 1, [int]$Of = 1)
 $ErrorActionPreference = 'Stop'
 $ui = Split-Path $PSScriptRoot -Parent
 . (Join-Path $ui 'kit\guard.ps1')
@@ -27,7 +29,22 @@ if ($Probe) {
     $from += ', then suite.txt without known patterns'
 } else { $jobs = Read-SuiteList $List $ui $Only }
 $jobs = @(Expand-SuiteRepeat $jobs $Repeat)
+if ($PSBoundParameters.ContainsKey('Shard') -ne $PSBoundParameters.ContainsKey('Of')) { throw 'Pass -Shard and -Of together.' }
+if ($Of -gt 1 -and ($Probe -or $Repeat -gt 1)) { throw 'A part is a share of a whole list, so it goes with neither -Probe nor -Repeat.' }
+$plan = @(Get-SuitePlan $jobs $Shard $Of)
+$share = if ($Of -gt 1) { ", part $Shard of $Of" } else { '' }
 New-Item -ItemType Directory -Force $OutDir | Out-Null
+# What the job that joins the parts reads. Written now, so that a part that stops early is still known.
+$part = [pscustomobject]@{ Shard = $Shard; Of = $Of; Finished = $false; Build = (Get-BuildNote $Exe); Hash = (Get-BuildHash $Exe)
+    Runner = ''; Minutes = 0; Rows = @() }
+if (-not $plan.Count) {
+    # A very long job can leave the part before it empty. That is a finished part with nothing to run.
+    $part.Finished = $true
+    Save-SuitePart $OutDir $part
+    "Part $Shard of $Of holds no job."
+    exit 0
+}
+Save-SuitePart $OutDir $part
 
 # Stage the same folders the Sandbox maps, so every job and library path works unchanged.
 $kit = 'C:\PowerPaneKit'
@@ -66,8 +83,10 @@ function Save-Shots([datetime]$Since, [string]$Prefix) {
 $os = Get-CimInstance Win32_OperatingSystem
 Add-Type -AssemblyName System.Windows.Forms
 $screen = [System.Windows.Forms.SystemInformation]::VirtualScreen
+$part.Runner = "Runner: $($os.Caption) build $($os.BuildNumber), screen $($screen.Width)x$($screen.Height)."
 "Runner: $($os.Caption) build $($os.BuildNumber), screen $($screen.Width)x$($screen.Height), session $((Get-Process -Id $PID).SessionId)"
-"Suite: $($jobs.Count) job(s) from $from against $app $((Get-Item $Exe).VersionInfo.FileVersion)"
+$count = if ($Of -gt 1) { "$($plan.Count) of $($jobs.Count)" } else { "$($jobs.Count)" }
+"Suite: $count job(s) from $from$share against $app $((Get-Item $Exe).VersionInfo.FileVersion)"
 $started = Get-Date
 
 $world = Invoke-RunnerJob '00-world' (Join-Path $ui 'kit\build-world.ps1') 180
@@ -77,11 +96,11 @@ if ($null -eq $world -or $world -notmatch 'running: True') { throw "The demo wor
 $rows = @()
 $n = 0
 $tag = ''
-foreach ($job in $jobs) {
+foreach ($step in $plan) {
     $n++
-    $ended = $tag
-    $tag = Get-JobTag $n $job.Name
-    if ($n -gt 1) {
+    $job = $step.Job
+    $tag = $step.Tag
+    if ($step.Reset) {
         $resetLog = Invoke-RunnerJob "$tag-reset" (Join-Path $ui 'kit\reset-world.ps1') 150
         Set-Content (Join-Path $OutDir "$tag-reset.log") $(if ($null -eq $resetLog) { 'reset timed out' } else { $resetLog })
         # A window that would not close can fail the next job, which then looks like the app's fault.
@@ -89,10 +108,10 @@ foreach ($job in $jobs) {
         # Also after a timeout of the job or of this reset: the machine is the same one, so what the kit
         # saved is still the log of the job that ended. A reset that stopped before it deleted the app's
         # data leaves those lines at the start of the next job's log too.
-        Receive-AppLogs $outIo $OutDir $ended (Get-AppLogLoss 'reset' ($null -eq $resetLog) $false)
+        Receive-AppLogs $outIo $OutDir $step.Ended (Get-AppLogLoss 'reset' ($null -eq $resetLog) $false)
     }
     $t0 = Get-Date
-    "[$n/$($jobs.Count)] $($job.Name) (timeout $($job.Timeout) s)"
+    "[$n/$($plan.Count)] $($job.Name) (timeout $($job.Timeout) s)"
     $text = Invoke-RunnerJob $tag $job.File $job.Timeout
     $secs = [int]((Get-Date) - $t0).TotalSeconds
     Save-Shots $t0 $tag
@@ -101,6 +120,9 @@ foreach ($job in $jobs) {
     $v = if ($null -eq $text) { New-TimeoutVerdict $job.Timeout } else { Get-Verdict $text $job }
     "  $($v.Verdict)  passes=$($v.Passes) fails=$($v.Fails) known=$($v.Known) errors=$($v.Errors) $($secs) s $(if ($v.FirstFail) { '| ' + $v.FirstFail })"
     $rows += [pscustomobject]@{ Job = $job.Name; Tag = $tag; Verdict = $v.Verdict; Passes = $v.Passes; Fails = $v.Fails; Known = $v.Known; Errors = $v.Errors; Seconds = $secs; FirstFail = $v.FirstFail }
+    $part.Rows = $rows
+    $part.Minutes = [Math]::Round(((Get-Date) - $started).TotalMinutes, 1)
+    Save-SuitePart $OutDir $part
 }
 
 # No reset follows the last job, so the kit closes the app and saves that job's logs here.
@@ -110,15 +132,19 @@ Receive-AppLogs $outIo $OutDir $tag (Get-AppLogLoss 'save' ($null -eq $saveLog) 
 
 $overall = Get-SuiteOverall $rows
 $minutes = [Math]::Round(((Get-Date) - $started).TotalMinutes, 1)
-$title = if ($Probe) { 'UI probe of chosen jobs on a GitHub-hosted runner' } else { 'UI smoke run on a GitHub-hosted runner' }
+$part.Minutes = $minutes
+$part.Finished = $true
+Save-SuitePart $OutDir $part
+$title = if ($Probe) { 'UI probe of chosen jobs on a GitHub-hosted runner' } else { "UI smoke run on a GitHub-hosted runner$share" }
 $md = Format-SuiteSummary $title $Exe $Label $minutes $overall $rows
-$md += @('', "Runner: $($os.Caption) build $($os.BuildNumber), screen $($screen.Width)x$($screen.Height).")
+$md += @('', $part.Runner)
 $md | Set-Content (Join-Path $OutDir 'summary.md') -Encoding UTF8
 if ($env:GITHUB_STEP_SUMMARY) { $md | Add-Content $env:GITHUB_STEP_SUMMARY -Encoding UTF8 }
 # A report only, added after the verdict above is settled.
 Add-AppLogSummary { Read-AppLogs $OutDir $rows.Tag } @((Join-Path $OutDir 'summary.md'), $env:GITHUB_STEP_SUMMARY)
 ''
 $rows | Format-Table Job, Verdict, Passes, Fails, Known, Errors, Seconds -AutoSize | Out-String | Write-Output
-# A probe never prints the SUITE line, which stands for the whole list.
-"$(if ($Probe) { 'PROBE' } else { 'SUITE' }): $overall in $minutes min."
+# A probe or a part never prints the SUITE line, which stands for the whole list.
+$line = if ($Probe) { 'PROBE' } elseif ($Of -gt 1) { "PART $Shard of $Of" } else { 'SUITE' }
+"${line}: $overall in $minutes min."
 if ($overall -like 'FAIL*') { exit 1 } else { exit 0 }

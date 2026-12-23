@@ -7,7 +7,7 @@ This page is for people who run, change or extend the UI suite. [README.md](READ
 | Path | What it holds | Runs where |
 |---|---|---|
 | `suite.txt` | The Sandbox suite list: the jobs, in order, with their timeouts and patterns | Read by `sandbox/run-suite.ps1` |
-| `ci.txt` | The runner suite list, calibrated separately | Read by `ci/run-on-runner.ps1` |
+| `ci.txt` | The runner suite list, calibrated separately | Read by `ci/run-on-runner.ps1` and `ci/merge-shards.ps1` |
 | `kit/guard.ps1` | The check that stops every kit script outside Windows Sandbox or a GitHub-hosted runner | Everywhere the kit runs |
 | `kit/world.ps1` | The demo world: invented folders, two PowerPane groups, the running app, one Explorer window, and `Reset-DemoWorld` | Sandbox and runner |
 | `kit/inside.ps1` | The Sandbox's logon script: builds the world, then runs jobs from the inbox one at a time | Sandbox |
@@ -17,12 +17,13 @@ This page is for people who run, change or extend the UI suite. [README.md](READ
 | `kit/suite-lib.ps1` | `Check` and `Write-Result`, the result contract for new jobs | Inside jobs |
 | `lib/pane.ps1`, `lib/ux-audit.ps1` | Libraries that several jobs dot-source from `C:\PowerPaneIO\lib` | Inside jobs |
 | `jobs/*.ps1` | The suite jobs, one file per suite-list name | Inside jobs |
-| `common/suite-list.ps1` | Reading a suite list, scoring a log (`Get-Verdict`) and writing the summary, shared by both runners | Host and runner |
+| `common/suite-list.ps1` | Reading a suite list, scoring a log (`Get-Verdict`), splitting a list into parts and judging them, and writing the summary | Host and runner |
 | `common/app-log.ps1` | Counting what the app logged during each job, for the table in the summary | Host and runner |
 | `common/selftest.ps1` | Checks the rules in `common/` on sample text. It starts no app and reads no desktop, so it is safe anywhere. `run-suite.ps1`, `ui-smoke` and `ui-probe` run it first | Host and runner |
 | `sandbox/start.ps1`, `job.ps1`, `stop.ps1` | Start a Sandbox, run one job in it, close it | Developer's PC |
 | `sandbox/run-suite.ps1` | The Sandbox suite runner | Developer's PC |
 | `ci/run-on-runner.ps1` | The runner suite runner, for `.github/workflows/ui-smoke.yml` and `ui-probe.yml` | GitHub-hosted runner |
+| `ci/merge-shards.ps1` | Joins the parts of a `ui-smoke` run and decides it. It only reads files, so it is safe anywhere | GitHub-hosted runner |
 | `out/` | Staged kit, exchange folder, run folders and screenshots. Git ignores it. | Developer's PC |
 
 Jobs run under Windows PowerShell 5.1, because that is the PowerShell a clean Windows ships with. The host scripts run under PowerShell 7 (`pwsh`). Job files are saved as UTF-8 with a byte-order mark, because Windows PowerShell 5.1 reads a file without one as ANSI.
@@ -71,11 +72,32 @@ The loop runs one job at a time, so a hung job would block every job after it. W
 
 ### How a runner run differs
 
-`ci/run-on-runner.ps1` has no host and guest. It stages the same `C:\PowerPaneKit` and `C:\PowerPaneIO` folders on the runner itself, so every job and library path works unchanged. It builds the world with `kit/build-world.ps1`, then starts each job as its own `powershell.exe` process with every output stream redirected to its log, as the Sandbox loop does. A job that passes its timeout has its whole process tree killed with `taskkill /T /F`, because there is no Sandbox to restart. The runner keeps job logs as UTF-8. It writes `summary.md`, adds the same table to the workflow's run summary, and the workflow uploads the run folder as the `ui-smoke` artifact.
+`ci/run-on-runner.ps1` has no host and guest. It stages the same `C:\PowerPaneKit` and `C:\PowerPaneIO` folders on the runner itself, so every job and library path works unchanged. It builds the world with `kit/build-world.ps1`, then starts each job as its own `powershell.exe` process with every output stream redirected to its log, as the Sandbox loop does. A job that passes its timeout has its whole process tree killed with `taskkill /T /F`, because there is no Sandbox to restart. The runner keeps job logs as UTF-8. It writes `summary.md`, adds the same table to the workflow's run summary, and the workflow uploads the run folder as an artifact.
+
+### The parts of a ui-smoke run
+
+`ui-smoke` runs `ci.txt` in parts, side by side, to shorten the wait. The Sandbox suite stays in one piece, because only one Sandbox can run at a time.
+
+```mermaid
+flowchart LR
+    B["build<br/>self-test, app build"] --> S1["ui-shard 1<br/>artifact ui-smoke-1"]
+    B --> S2["ui-shard 2<br/>artifact ui-smoke-2"]
+    B --> S3["ui-shard 3<br/>artifact ui-smoke-3"]
+    S1 --> M["ui-smoke<br/>joins the parts<br/>artifact ui-smoke"]
+    S2 --> M
+    S3 --> M
+```
+
+- **One build.** The `build` job uploads the app as the `ui-app` artifact, so every part tests the same file.
+- **The split.** `run-on-runner.ps1 -Shard <k> -Of <n>` cuts the list into `n` unbroken parts, balanced by the timeout column: a job belongs to the part that holds the middle of its timeout range. No job name appears in the workflow, so a new job lands in a part by itself. The number of parts is the workflow's matrix.
+- **Order and resets.** Each part keeps the order of the list and runs on its own machine, so its first job needs no reset. A job keeps its number from the whole list, such as `14-profile-row`, in its file names.
+- **What a part leaves.** Its job logs, screenshots, app logs and `summary.md`, and `part.json` with its rows. The runner writes `part.json` before the first job and after each one, so a part that is stopped still leaves the rows it had. Its last line reads `PART <k> of <n>:`, because `SUITE:` stands for the whole list.
+- **The verdict.** The `ui-smoke` job runs `ci/merge-shards.ps1`. It fails unless the `build` job and every part succeeded, every part left a finished result for the same build, and every job of `ci.txt` has exactly one row, a `PASS`. The rows are judged by the verdict rules below, so an accepted known failure still passes. It has `if: always()`, because GitHub reports a skipped job as a success. A commit without a `ui-smoke` result has not been tested.
+- **The joined summary.** The `ui-smoke` artifact holds one `summary.md`, with every row, the reasons for a failure, and the app-log table of every part. The logs and screenshots stay in `ui-smoke-1` and the other part artifacts.
 
 ### The app's own logs
 
-Every job's app log is kept in `app-logs/<NN-name>/` in the run folder, or in the workflow's artifact. The reset deletes the app's data, so it first closes the app and copies the logs to `C:\PowerPaneIO\out\app-logs-latest`. The runner then moves that copy to the folder of the job that just **ended**. After the last job, `kit/save-app-logs.ps1` does the same. With `-Keep`, the app stays open, so that last log has no shutdown lines.
+Every job's app log is kept in `app-logs/<NN-name>/` in the run folder, or in the workflow's artifact for that part. The reset deletes the app's data, so it first closes the app and copies the logs to `C:\PowerPaneIO\out\app-logs-latest`. The runner then moves that copy to the folder of the job that just **ended**. After the last job, `kit/save-app-logs.ps1` does the same. With `-Keep`, the app stays open, so that last log has no shutdown lines.
 
 A job that times out in the Sandbox loses its app log, because the Sandbox is restarted without a reset. So does the job before a reset that timed out. So does a job when the reset after it could not delete logs saved earlier. All three read "no log collected". The hosted runner is never restarted, so a job that timed out keeps its log there.
 
@@ -152,7 +174,7 @@ flowchart TD
 - Error records are counted from their `+ CategoryInfo` and `+ FullyQualifiedErrorId` lines. A pass with errors becomes `ERRORS`, because a job that stopped on an error may already have printed some `PASS` lines.
 - The runner adds `TIMEOUT` for a job that never finished, and `-Rescore` adds `MISSING` for a job with no log.
 
-The suite passes only when every job's verdict is `PASS`. `run-suite.ps1` and `run-on-runner.ps1` exit 1 otherwise.
+The suite passes only when every job's verdict is `PASS`. `run-suite.ps1` and `run-on-runner.ps1` exit 1 otherwise. A `ui-smoke` run also has to satisfy the rules under "The parts of a ui-smoke run".
 
 ## The suite lists
 
@@ -194,7 +216,7 @@ The two lists are calibrated separately. The runner is Windows Server 2025 with 
 | profile-row | Hiding a profile from the profile row (#296) |
 | click-actions | The click actions chosen in Settings (#269) |
 | quick-actions | Quick actions, custom commands and selection actions (#189 to #191) |
-| ui-freeze | The freeze watch's `[ui]` lines (#375): a 1.2 s stop of PowerPane's UI thread is logged once with its length, in both logs, and a 3 s stop of the whole process while a ping is open, a menu held open for 4 s and a tab drag held still for 4 s are not logged. A stop inside the menu and inside the drag is logged, which shows that the watch was measuring there and not only silent. The exit line must count the same freezes, at least 40 pings and a voided one. Its freezes in the app-log table are on purpose. Sandbox only until it passes on the runner |
+| ui-freeze | The freeze watch's `[ui]` lines (#375): a 1.2 s stop of PowerPane's UI thread is logged once with its length, in both logs, and a 3 s stop of the whole process while a ping is open, a menu held open for 4 s and a tab drag held still for 4 s are not logged. A stop inside the menu and inside the drag is logged, which shows that the watch was measuring there and not only silent. The exit line must count the same freezes, at least 40 pings and a voided one. The job runs a clock of its own beside each 1.2 s stop. When a stop gives no line and that clock paused for 450 ms or more, the PC stood still and the watch may have been right to void the ping, so the job tries that stop again, at most four times in all. A stop that gives no line while the clock is steady fails at once. Its freezes in the app-log table are on purpose. Sandbox only until it passes on the runner |
 | theme-regress | A pane colour repaints live, follows dark mode, and survives high contrast (#134) |
 | beside-edges | The beside pane during edge, corner and title-bar drags of an Explorer window and a Save dialog (#235) |
 | hung-window | A pin click in one Explorer window while another one is hung (#377). The job opens windows A and B, takes the one that comes first in Explorer's list as A, and suspends A's thread for at least 3 seconds around each click in B. The click must land within 2 seconds, with one tab in B and with two, where the front tab must move and the other must keep its folder. The log must say that an entry answered late and that no lookup thread is left, and no click may open a window. The job checks before the click and just before the resume that A is silent, and that it answers again afterwards, so a run in which A was not hung fails its setup check. A second process resumes A after 20 seconds in case the job cannot. A click in the hung window's own pane is not judged: Windows holds it until the window recovers, so PowerPane cannot see it during the hang. Unit tests cover the read that gives up. Sandbox only until it passes on the runner |
@@ -283,7 +305,7 @@ AC-24 gives Settings a 500 ms budget to open. Since #325 the Sandbox judges that
 | beside-edges | Yes | Yes. Back on `ci.txt` for [#320 (beside-edges dialog case on the runner)](https://github.com/prisant-labs/windows-explorer-powerpane/issues/320), and passing since [run 46421633541](https://github.com/prisant-labs/windows-explorer-powerpane/actions/runs/46421633541), except twice on the Explorer title-bar move; "The first sample of a hide case" above explains that failure. Three runner causes are fixed: in runs 1 and 2 the fixed 1300x800 rectangle ran off the screen and the corner press hit Show desktop, so the job now fits the rectangle to the screen; in run 3 every sample read flush because the runner has "Show window contents while dragging" off, so Windows dragged an outline, and the job now turns that setting on for its run. In run 4 every Explorer case and five of the six dialog cases passed, but the dialog left-edge drag did not move the dialog. The cause was the dialog's minimum width on the small screen, a harness cause and not a PowerPane bug: the fitted 597 px rectangle was already at the Save dialog's minimum, so the dialog could not get narrower. The job now measures that minimum and sizes the dialog at least 150 px above it, on a small screen only. |
 | tab-drag | Yes | Yes, since [run 47473167317](https://github.com/prisant-labs/windows-explorer-powerpane/actions/runs/47473167317), its first on the runner: 17 of 17 checks passed, and the drop marker showed in 12 of 12 samples on the 1024x768 screen. No runner cause needed a fix |
 | tab-to-profile | Yes | Yes, since [run 48487335848](https://github.com/prisant-labs/windows-explorer-powerpane/actions/runs/48487335848), its first on the runner: 14 of 14 checks passed in 45 s on the 1024x768 screen. No runner cause needed a fix. That run's suite failed on `beside-edges`, on the Explorer title-bar sample described under "The first sample of a hide case" |
-| ui-freeze | Yes | Not yet. It may join `ci.txt` after three passes in a row through the `ui-probe` workflow, and only when the runner's own stalls do not show up in the times where it expects no freeze line. If they do, it stays in the Sandbox only |
+| ui-freeze | Yes | Not yet. It may join `ci.txt` after three passes in a row through the `ui-probe` workflow, and only when the runner's own stalls do not show up in the times where it expects no freeze line. If they do, it stays in the Sandbox only. A measurement of 240 stops there on 2026-12-22 (run 51255249313) had no pause over 40 ms, and the watch counted all 240 |
 | hung-window | Yes | Not yet, so `ui-smoke` does not test a click while another Explorer window is hung. It may join `ci.txt` after three passes in a row through the `ui-probe` workflow whose logs also show that A was suspended and recovered, both times |
 | orphan-window | Yes | Not yet, so `ui-smoke` does not test a click in a window that Explorer does not list. It may join `ci.txt` after three passes in a row through the `ui-probe` workflow whose logs also show that the setup held: the window was in a second Explorer process, and Explorer stopped listing it. If none of the job's three ways gives such a window on the runner, it stays in the Sandbox only |
 
@@ -311,7 +333,7 @@ gh workflow run ui-probe.yml --ref <branch> -f jobs=tab-style,tabs -f repeat=3
 5. Add a line to `suite.txt`, with a timeout about twice the job's usual run time. Put a job that changes the theme or leaves windows behind near the end.
 6. If you can, prove the job against a build that has its bug, and record that control in the "Evidence so far" table.
 7. Run the whole suite, because a job can pass alone and fail after another job.
-8. Add the job to `ci.txt` only after it has passed on the runner. "Trying a job on the runner" above says how to run it there first.
+8. Add the job to `ci.txt` only after it has passed on the runner. "Trying a job on the runner" above says how to run it there first. The workflow needs no change, because the split reads the list's timeouts.
 
 ## Troubleshooting
 
