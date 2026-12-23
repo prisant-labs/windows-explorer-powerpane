@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
@@ -51,11 +52,19 @@ namespace PowerPane.Interop
     {
         /// <summary>Navigate on the navigation lane. Enumerating shell windows is cross-process COM
         /// that blocks for as long as Explorer is busy, and the UI thread shares Explorer's input queue
-        /// in Inside mode, so this must never run there.</summary>
+        /// in Inside mode, so this must never run there. When Explorer does not list the window, the
+        /// folder opens in a new one (#373).</summary>
         public static void NavigateAsync(IntPtr topLevelHwnd, string path)
         {
-            WorkQueue.PostNavigation("navigate-explorer", () => Navigate(topLevelHwnd, path));
+            long clickedMs = NowMs();
+            WorkQueue.PostNavigation("navigate-explorer", () => Fallback.After(Navigate(topLevelHwnd, path), topLevelHwnd, path, clickedMs));
         }
+
+        private static readonly NewWindowFallback Fallback =
+            new NewWindowFallback(OpenNewWindow, NowMs, line => Log.Event("navigate", line));
+
+        /// <summary>Not Environment.TickCount, which turns negative after 24.9 days.</summary>
+        private static long NowMs() { return Stopwatch.GetTimestamp() / (Stopwatch.Frequency / 1000); }
 
         // 0x800700AA is ERROR_BUSY surfaced through COM: the window is mid-operation rather than wrong
         // or gone, so the call is worth making again once the shell has had a moment.
@@ -681,21 +690,24 @@ namespace PowerPane.Interop
             return null;
         }
 
-        /// <summary>Open a folder in a brand new Explorer window (used by "Open in new window").</summary>
-        public static void OpenNewWindow(string path)
+        /// <summary>Open a folder in a brand new Explorer window (used by "Open in new window"). False when
+        /// explorer.exe could not be started.</summary>
+        public static bool OpenNewWindow(string path)
         {
             try
             {
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                Process.Start(new ProcessStartInfo
                 {
                     FileName = "explorer.exe",
                     Arguments = "\"" + path + "\"",
                     UseShellExecute = true
                 });
+                return true;
             }
             catch (Exception ex)
             {
                 Log.Event("navigate", "opening '" + path + "' in a new window failed", ex);
+                return false;
             }
         }
 

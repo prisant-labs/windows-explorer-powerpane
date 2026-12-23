@@ -67,6 +67,7 @@
     <Compile Include="Interop\StaleSourceGuard.cs" />
     <Compile Include="Interop\WinEventHook.cs" />
     <Compile Include="Interop\ExplorerNavigator.cs" />
+    <Compile Include="Interop\NewWindowFallback.cs" />
     <Compile Include="Interop\DialogNavigator.cs" />
     <Compile Include="Explorer\ExplorerWatcher.cs" />
     <Compile Include="Explorer\ExplorerWindow.cs" />
