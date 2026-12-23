@@ -960,6 +960,243 @@ namespace PowerPane.Tests
 
         private static PinnedTab MainTab(TwoProfiles f) { f.Store.ScanOnce(); return f.Store.Groups[0].Tabs[0]; }
 
+        // ---- Edit path as a group edit (#379) ---------------------------------
+
+        [Test]
+        public void SetPinTarget_ChangesOnlyTheTarget()
+        {
+            using (var f = new TwoProfiles())
+            {
+                Touch(MainDir(f), "001_Zephyr.lnk");
+                Touch(MainDir(f), "002!_Apollo.lnk");
+                Touch(MainDir(f), "003_Borealis.lnk");
+                var pin = MainTab(f).Items.Single(p => p.DisplayName == "Apollo");
+                var before = FileNames(MainDir(f));
+                // A missing folder inside the test's own directory: the target is taken as typed.
+                var missing = Path.Combine(f.Temp.Path, "Not there");
+
+                Assert.That(f.Store.SetPinTarget(pin, missing, out _), Is.True);
+
+                Assert.That(FileNames(MainDir(f)), Is.EqualTo(before));
+                Assert.That(ShellLink.ResolveTarget(pin.LinkPath), Is.EqualTo(missing));
+                var tab = f.Store.Groups[0].Tabs[0];
+                Assert.That(Names(tab), Is.EqualTo(new[] { "Apollo", "Zephyr", "Borealis" }));
+                Assert.That(tab.Items[0].PinnedToTop, Is.True);
+                Assert.That(tab.Items[0].TargetPath, Is.EqualTo(missing), "the store has published the new target");
+                Assert.That(f.Notes, Is.Empty);
+            }
+        }
+
+        [TestCase(null)]
+        [TestCase("  ")]
+        public void SetPinTarget_BlankTarget_IsRefused(string target)
+        {
+            using (var f = new TwoProfiles())
+            {
+                Touch(MainDir(f), "001_Apollo.lnk");
+                var pin = MainTab(f).Items[0];
+                var old = ShellLink.ResolveTarget(pin.LinkPath);
+
+                Assert.That(f.Store.SetPinTarget(pin, target, out _), Is.False);
+                Assert.That(ShellLink.ResolveTarget(pin.LinkPath), Is.EqualTo(old));
+            }
+        }
+
+        [Test]
+        public void SetPinTarget_LinkGoneOrStale_CreatesNothing()
+        {
+            using (var f = new TwoProfiles())
+            {
+                Touch(MainDir(f), "001_Apollo.lnk");
+                var pin = MainTab(f).Items[0];
+                // A rename that ran first changed the file name. Writing the old one would add a second pin.
+                f.Store.RenamePin(pin, "Borealis");
+                var before = f.Tree();
+
+                Assert.That(f.Store.SetPinTarget(pin, f.Temp.Path, out _), Is.False);
+
+                Assert.That(f.Tree(), Is.EqualTo(before));
+                Assert.That(f.Notes, Is.EqualTo(new[]
+                {
+                    "edit path: the pin was renamed, moved or removed before the edit ran, so its target was not changed"
+                }));
+
+                // After a profile switch the shortcut is still there, and is left as it was.
+                var renamed = MainTab(f).Items[0];
+                var old = ShellLink.ResolveTarget(renamed.LinkPath);
+                f.Notes.Clear();
+                f.SwitchToB();
+
+                Assert.That(f.Store.SetPinTarget(renamed, f.Temp.Path, out _), Is.False);
+
+                Assert.That(f.Tree(), Is.EqualTo(before));
+                Assert.That(ShellLink.ResolveTarget(renamed.LinkPath), Is.EqualTo(old));
+                Assert.That(f.Notes.Count, Is.EqualTo(1));
+            }
+        }
+
+        // Runs each edit with the row's own PinnedFolder, which keeps the target it was drawn with, and
+        // then moves the key as the UI thread does. uiLate lets every edit finish before the first key
+        // move, which is what a busy UI thread does.
+        private static string KeyAfterEdits(TwoProfiles f, string keyOn, bool uiLate, params KeyValuePair<PinnedFolder, string>[] edits)
+        {
+            var keys = PinHotkeyModel.Assign(null, 1, keyOn);
+            var moves = new List<System.Action>();
+            foreach (var edit in edits)
+            {
+                string left;
+                if (f.Store.SetPinTarget(edit.Key, edit.Value, out left))
+                    moves.Add(() => keys = PinHotkeyModel.MigrateTarget(keys, left, edit.Value));
+                if (uiLate) continue;
+                moves.ForEach(m => m());
+                moves.Clear();
+            }
+            moves.ForEach(m => m());
+            return PinHotkeyModel.TargetOf(keys, 1);
+        }
+
+        private static KeyValuePair<PinnedFolder, string> Edit(PinnedFolder pin, string target)
+        {
+            return new KeyValuePair<PinnedFolder, string>(pin, target);
+        }
+
+        private static string Folder(TwoProfiles f, string name)
+        {
+            return Directory.CreateDirectory(Path.Combine(f.Temp.Path, name)).FullName;
+        }
+
+        private static PinnedFolder Pin(TwoProfiles f, string fileName, string target)
+        {
+            var link = Path.Combine(MainDir(f), fileName);
+            ShellLink.Create(link, target);
+            return MainTab(f).Items.Single(p => p.LinkPath == link);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void SetPinTarget_SecondEditFromTheSameRow_TakesTheKeyAlong(bool uiLate)
+        {
+            using (var f = new TwoProfiles())
+            {
+                string a = Folder(f, "Apollo"), b = Folder(f, "Borealis"), c = Folder(f, "Contoso");
+                var pin = Pin(f, "001_Pin.lnk", a);
+
+                var key = KeyAfterEdits(f, a, uiLate, Edit(pin, b), Edit(pin, c));
+
+                Assert.That(ShellLink.ResolveTarget(pin.LinkPath), Is.EqualTo(c));
+                Assert.That(key, Is.EqualTo(c), "the key follows the pin to its last folder");
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void SetPinTarget_CorrectedBackFromTheSameRow_IsNotDropped(bool uiLate)
+        {
+            using (var f = new TwoProfiles())
+            {
+                string a = Folder(f, "Apollo"), b = Folder(f, "Borealis");
+                var pin = Pin(f, "001_Pin.lnk", a);
+
+                var key = KeyAfterEdits(f, a, uiLate, Edit(pin, b), Edit(pin, a));
+
+                Assert.That(ShellLink.ResolveTarget(pin.LinkPath), Is.EqualTo(a), "the row still says a, but the shortcut said b");
+                Assert.That(key, Is.EqualTo(a));
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void SetPinTarget_TwoPinsOnOneFolder_TheKeyLeavesWithTheLastOne(bool uiLate)
+        {
+            using (var f = new TwoProfiles())
+            {
+                string a = Folder(f, "Apollo"), b = Folder(f, "Borealis"), c = Folder(f, "Contoso");
+                Pin(f, "001_First.lnk", a);
+                Pin(f, "002_Second.lnk", a);
+                var rows = MainTab(f).Items.ToList();
+
+                Assert.That(KeyAfterEdits(f, a, uiLate, Edit(rows[0], b)), Is.EqualTo(a), "the other pin is still on a");
+
+                Assert.That(f.Store.SetPinTarget(rows[0], a, out _), Is.True);
+                Assert.That(KeyAfterEdits(f, a, uiLate, Edit(rows[0], b), Edit(rows[1], c)), Is.EqualTo(c));
+            }
+        }
+
+        // A sync or antivirus program can hold a shortcut open for a moment, and the scan then lists that
+        // pin with no target. One such scan must not make the key leave a folder that is still pinned.
+        [Test]
+        public void SetPinTarget_OtherPinUnreadableDuringTheScan_LeavesTheKey()
+        {
+            using (var f = new TwoProfiles())
+            {
+                string a = Folder(f, "Apollo"), b = Folder(f, "Borealis");
+                var first = Pin(f, "001_First.lnk", a);
+                var second = Pin(f, "002_Second.lnk", a);
+                f.Store.ReadTarget = link => link == second.LinkPath ? null : ShellLink.ResolveTarget(link);
+
+                string left;
+                Assert.That(f.Store.SetPinTarget(first, b, out left), Is.True);
+
+                Assert.That(MainTab(f).Items.Single(p => p.LinkPath == second.LinkPath).TargetPath, Is.Empty, "the scan could not read it");
+                Assert.That(left, Is.Null, "the other pin is still on a");
+            }
+        }
+
+        [Test]
+        public void SetPinTarget_OtherPinUnreadableInTheScanBefore_LeavesTheKey()
+        {
+            using (var f = new TwoProfiles())
+            {
+                string a = Folder(f, "Apollo"), b = Folder(f, "Borealis");
+                var first = Pin(f, "001_First.lnk", a);
+                var second = Pin(f, "002_Second.lnk", a);
+                f.Store.ReadTarget = link => link == second.LinkPath ? null : ShellLink.ResolveTarget(link);
+                f.Store.ScanOnce();
+                f.Store.ReadTarget = ShellLink.ResolveTarget;
+
+                string left;
+                Assert.That(f.Store.SetPinTarget(first, b, out left), Is.True);
+
+                Assert.That(left, Is.Null, "the edit's own scan read the other pin on a");
+            }
+        }
+
+        [TestCase(null)]
+        [TestCase("")]
+        public void SetPinTarget_OldTargetUnreadable_StillWritesAndMovesNoKey(string read)
+        {
+            using (var f = new TwoProfiles())
+            {
+                string a = Folder(f, "Apollo"), b = Folder(f, "Borealis");
+                var pin = Pin(f, "001_Pin.lnk", a);
+                f.Store.ReadTarget = link => read;
+
+                string left;
+                Assert.That(f.Store.SetPinTarget(pin, b, out left), Is.True, "Edit path is how a broken pin is repaired");
+
+                Assert.That(ShellLink.ResolveTarget(pin.LinkPath), Is.EqualTo(b));
+                Assert.That(left, Is.Null);
+            }
+        }
+
+        [Test]
+        public void SetPinTarget_SameTargetAsTheShortcut_WritesNothing()
+        {
+            using (var f = new TwoProfiles())
+            {
+                var a = Folder(f, "Apollo");
+                var pin = Pin(f, "001_Pin.lnk", a);
+                var stamp = new System.DateTime(2026, 1, 2, 3, 4, 5, System.DateTimeKind.Utc);
+                File.SetLastWriteTimeUtc(pin.LinkPath, stamp);
+
+                string left;
+                Assert.That(f.Store.SetPinTarget(pin, a.ToUpperInvariant(), out left), Is.False);
+
+                Assert.That(left, Is.Null);
+                Assert.That(File.GetLastWriteTimeUtc(pin.LinkPath), Is.EqualTo(stamp));
+            }
+        }
+
         [Test]
         public void Scan_WithoutAMarker_ShowsTheStoredOrder()
         {

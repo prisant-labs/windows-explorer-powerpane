@@ -61,9 +61,7 @@ namespace PowerPane.UI
                         if (navigate != null) navigate(path);
                         break;
                     case ClickOutcome.OpenNewWindow:
-                        // Starting explorer.exe is process work, so it leaves the UI thread on the lane
-                        // for navigations the user clicked, as the quick switcher's new window does.
-                        WorkQueue.PostNavigation("open-window", () => ExplorerNavigator.OpenNewWindow(path));
+                        ExplorerNavigator.OpenNewWindowAsync(path);
                         break;
                     case ClickOutcome.OpenParent:
                     case ClickOutcome.OpenContainingFolder:
@@ -88,8 +86,7 @@ namespace PowerPane.UI
         /// <summary>Opens a file in its default program, as a file row's left click always has.</summary>
         public static void OpenFile(string path)
         {
-            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true }); }
-            catch (Exception ex) { Log.Error("open '" + path + "'", ex); }
+            Launcher.Open(path);
         }
 
         private static void RunQuickAction(AppSettings settings, string action, string folder)

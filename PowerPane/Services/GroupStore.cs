@@ -48,6 +48,10 @@ namespace PowerPane.Services
         /// <summary>The clock RecoverTemps reads. Tests replace it to step past TempGrace (#338).</summary>
         internal Func<DateTime> Clock = () => DateTime.UtcNow;
 
+        /// <summary>How a scan and SetPinTarget read a shortcut's own target. Tests replace it to stand
+        /// in for a shortcut that cannot be read, which would otherwise write to the log (#379).</summary>
+        internal Func<string, string> ReadTarget = ShellLink.ResolveTarget;
+
         /// <summary>Asks for one more scan after the delay, when a scan left a temporary name waiting.
         /// Defaults to a timer that requests a rescan; tests replace it so no scan runs after their
         /// folder is gone (#338).</summary>
@@ -130,8 +134,8 @@ namespace PowerPane.Services
             });
         }
 
-        // Called on the UI thread when the groups folder setting changes, usually a profile switch, and
-        // after edits made outside the store, such as a pin's new path.
+        // Called on the UI thread when the groups folder setting changes, usually a profile switch, after
+        // edits made outside the store, such as a profile's folder moving, and by the tray's Reload groups.
         public void Reload()
         {
             if (DropIfRootChanged()) RaiseChanged();
@@ -458,8 +462,8 @@ namespace PowerPane.Services
         private bool Stale(params string[] paths) { return Refuse(paths, BelongsTo); }
         private bool StaleGroup(params string[] groupPaths) { return Refuse(groupPaths, IsGroupIn); }
 
-        /// <summary>For an edit made outside the store, such as a pin's new path: true when path is in
-        /// the current groups folder. Notes a refusal in the log, like the store's own edits.</summary>
+        /// <summary>For a UI handler that asks before it goes on, such as after a prompt: true when path
+        /// is in the current groups folder. Notes a refusal in the log, like the store's own edits.</summary>
         internal bool IsCurrent(string path) { return path != null && !Stale(path); }
 
         private bool Refuse(string[] paths, Func<string, string, bool> owned)
@@ -512,13 +516,13 @@ namespace PowerPane.Services
             return pins;
         }
 
-        private static void LoadPins(string tabDir, PinnedTab tab, bool readStyles)
+        private void LoadPins(string tabDir, PinnedTab tab, bool readStyles)
         {
             PinSortMode mode;
             TabStyle style;
             foreach (var pin in ReadPinFiles(tabDir, readStyles, out mode, out style))
             {
-                var target = ShellLink.ResolveTarget(pin.LinkPath) ?? string.Empty;
+                var target = ReadTarget(pin.LinkPath) ?? string.Empty;
                 // Existence and file-vs-folder come from the background probe cache, never from a
                 // direct disk hit here: scans run on the UI thread after mutations, and probing a
                 // dead network target inline froze the input queue shared with Explorer.
@@ -1259,6 +1263,58 @@ namespace PowerPane.Services
                 if (!string.Equals(dest, folder.LinkPath, StringComparison.OrdinalIgnoreCase))
                     File.Move(folder.LinkPath, dest);
             });
+        }
+
+        /// <summary>Points a pin at another target and keeps its file name, so its name, place and
+        /// pinned-to-top flag stay. The target is taken as typed. True when the shortcut was written.
+        /// leftTarget is then the folder the pin left, or null when another pin still points there or
+        /// the old target could not be read, so a key on that folder must not follow this pin.
+        /// Call it on the store that <see cref="PostEdit"/> passes in, because the write and the rescan
+        /// can both wait on a slow disk (#379).</summary>
+        public bool SetPinTarget(PinnedFolder folder, string target, out string leftTarget)
+        {
+            leftTarget = null;
+            if (folder == null || string.IsNullOrWhiteSpace(target) || Stale(folder.LinkPath)) return false;
+            // A rename or a reorder that ran before this edit changed the shortcut's file name, and
+            // writing the old name would make a second pin. Losing the edit is safer.
+            if (!File.Exists(folder.LinkPath))
+            {
+                _info("edit path: the pin was renamed, moved or removed before the edit ran, so its target was not changed");
+                return false;
+            }
+            // Read from the shortcut and never from folder, whose row keeps the target it was drawn with
+            // until a rescan reaches the pane. A second edit made before that would be compared with the
+            // wrong folder and would leave the key behind (#379).
+            var old = ReadTarget(folder.LinkPath);
+            if (string.Equals(target, old, StringComparison.OrdinalIgnoreCase)) return false;
+            // Whether the key stays is asked of the list before this edit's scan and of the list after it.
+            // Either scan can meet a shortcut or a folder it cannot read for a moment, and it then
+            // publishes a list that lacks a pin which is still there. A key that stays by mistake can be
+            // given to another pin, but one that leaves by mistake stops working for the pin that has it.
+            bool stillPinned = OtherPinOn(old, folder);
+            try { ShellLink.Create(folder.LinkPath, target); }
+            catch (Exception ex)
+            {
+                Log.Error("edit the path of '" + folder.DisplayName + "'", ex);
+                return false;
+            }
+            // No Reload: that would also rebuild the file watcher for nothing.
+            ScanOnce(); RaiseChanged();
+            // Asked here and not on the UI thread, so each edit counts the pins as it left them, however
+            // late the key moves.
+            stillPinned = stillPinned || OtherPinOn(old, folder);
+            if (!stillPinned && !string.IsNullOrEmpty(old)) leftTarget = old;
+            return true;
+        }
+
+        // Whether a folder pin other than this one points at target in the list as it is published now.
+        // This pin is left out by its file, because until its edit's scan is published the list still
+        // shows its old target.
+        private bool OtherPinOn(string target, PinnedFolder except)
+        {
+            return _groups.SelectMany(g => g.Tabs).SelectMany(t => t.Items).Any(p => !p.IsFile
+                && !string.Equals(p.LinkPath, except.LinkPath, StringComparison.OrdinalIgnoreCase)
+                && PinHotkeyModel.Same(p.TargetPath, target));
         }
 
         /// <summary>Pin a pin to the top of its tab, or unpin it (#301). Only the flag in the file name
