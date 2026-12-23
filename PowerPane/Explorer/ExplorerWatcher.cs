@@ -25,7 +25,8 @@ namespace PowerPane.Explorer
         private readonly Dictionary<IntPtr, ExplorerWindow> _windows = new Dictionary<IntPtr, ExplorerWindow>();
         private readonly Dictionary<IntPtr, int> _pending = new Dictionary<IntPtr, int>();
         // When each folder window that has no pane yet was shown, as Stopwatch stamps, for the "pane shown"
-        // line (#378). Entries leave with the window's place in _pending, or when the window closes.
+        // line (#378). An entry leaves when the pane is attached or the window is gone. One whose attach gave
+        // up stays, because the sweep queues that window again and no new show event comes.
         private readonly Dictionary<IntPtr, long> _shown = new Dictionary<IntPtr, long>();
         // Numbers each run of OnRetryTick's loop. Static, so a watcher that a settings change replaces
         // does not start the numbers again within one log session.
@@ -354,8 +355,8 @@ namespace PowerPane.Explorer
             // Copy keys so we can mutate the dictionary while iterating.
             foreach (var hwnd in new List<IntPtr>(_pending.Keys))
             {
-                if (!NM.IsWindow(hwnd)) { done.Add(hwnd); continue; }
-                if (_windows.ContainsKey(hwnd)) { done.Add(hwnd); continue; }
+                if (!NM.IsWindow(hwnd)) { done.Add(hwnd); _shown.Remove(hwnd); continue; }
+                if (_windows.ContainsKey(hwnd)) { done.Add(hwnd); _shown.Remove(hwnd); continue; }
 
                 var win = new ExplorerWindow(hwnd);
                 win.OnFirstShown = () => Burst(); // hold the split briefly the moment the strip first appears
@@ -373,6 +374,7 @@ namespace PowerPane.Explorer
                     TrackAttached(win, true);
                     Burst();
                     done.Add(hwnd);
+                    _shown.Remove(hwnd);
                     Log.Info(FormatAttachPass(pass, hwnd, queued));
                 }
                 else
@@ -389,7 +391,7 @@ namespace PowerPane.Explorer
                 }
             }
 
-            foreach (var h in done) { _pending.Remove(h); _shown.Remove(h); }
+            foreach (var h in done) _pending.Remove(h);
             if (_pending.Count == 0) _retryTimer.Stop();
         }
 
@@ -443,6 +445,8 @@ namespace PowerPane.Explorer
                 }
             }
 
+            ForgetGone(_shown, NM.IsWindow); // a window that gave up has no other way out if its destroy is missed
+
             // Ask Windows for the Explorer windows by class. Enumerating every top-level window and reading
             // each one's class made hundreds of reads and allocations a second to find a handful
             // (prisant-labs/windows-explorer-powerpane#44).
@@ -457,6 +461,14 @@ namespace PowerPane.Explorer
         }
 
         private static readonly string[] ExplorerClasses = { "CabinetWClass", "ExploreWClass" };
+
+        /// <summary>Drop the show times of windows that no longer exist.</summary>
+        internal static void ForgetGone(Dictionary<IntPtr, long> shown, Predicate<IntPtr> exists)
+        {
+            if (shown.Count == 0) return;
+            foreach (var hwnd in new List<IntPtr>(shown.Keys))
+                if (!exists(hwnd)) shown.Remove(hwnd);
+        }
 
         // ---- device-change sink ---------------------------------------------
 

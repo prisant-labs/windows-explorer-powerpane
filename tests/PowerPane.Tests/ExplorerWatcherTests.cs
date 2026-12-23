@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using NUnit.Framework;
 using PowerPane.Explorer;
 using PowerPane.Interop;
@@ -84,6 +85,17 @@ namespace PowerPane.Tests
         {
             Assert.That(ExplorerWatcher.FormatAttachPass(12, new IntPtr(0x1A2B), 5),
                 Is.EqualTo("attach pass=12 cabinet=1A2B queued=5"));
+        }
+
+        [Test]
+        public void ForgetGone_KeepsTheShowTimesOfWindowsThatStillExist()
+        {
+            // A window whose attach gave up keeps its show time until the window is gone (#378).
+            var shown = new Dictionary<IntPtr, long> { { new IntPtr(1), 10 }, { new IntPtr(2), 20 } };
+
+            ExplorerWatcher.ForgetGone(shown, h => h == new IntPtr(2));
+
+            Assert.That(shown.Keys, Is.EqualTo(new[] { new IntPtr(2) }));
         }
 
         [Test]
