@@ -141,6 +141,8 @@ foreach ($job in $jobs) {
         $fresh = $false
     }
     "  $($v.Verdict)  passes=$($v.Passes) fails=$($v.Fails) known=$($v.Known) errors=$($v.Errors) $($secs) s $(if ($v.FirstFail) { '| ' + $v.FirstFail })"
+    # A report only. It says that a real mouse crossed the Sandbox window, which can fail a job.
+    if ($text) { $text -split '\r?\n' | Where-Object { $_ -match '^\s*NOTE  the pointer was moved from outside' } | ForEach-Object { "  $($_.Trim())" } }
     $rows += [pscustomobject]@{ Job = $job.Name; Tag = $tag; Verdict = $v.Verdict; Passes = $v.Passes; Fails = $v.Fails; Known = $v.Known; Errors = $v.Errors; Seconds = $secs; FirstFail = $v.FirstFail }
 }
 # No reset follows the last job, so its logs are saved here. If that job timed out, its logs are already

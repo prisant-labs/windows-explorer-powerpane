@@ -24,8 +24,6 @@ public static class QpDrag {
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint flags);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
-    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
-    [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e);
     public static RECT Visible(IntPtr h) { RECT r; if (DwmGetWindowAttribute(h, 9, out r, 16) != 0) GetWindowRect(h, out r); return r; }
     public static RECT Rect(IntPtr h) { RECT r; GetWindowRect(h, out r); return r; }
     // The pane: a top-level window owned by the Explorer window and belonging to PowerPane.
@@ -35,8 +33,6 @@ public static class QpDrag {
             if (p == qpPid && GetWindow(h, 4) == owner) { found = h; return false; } return true; }, IntPtr.Zero);
         return found;
     }
-    public static void Down() { mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero); }
-    public static void Up() { mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero); }
 }
 "@
 
@@ -78,12 +74,13 @@ function State([IntPtr]$Cab, [IntPtr]$Pane) {
 # Drag one edge (or the title bar) of $Win from ($x,$y) by ($dx,$dy) in 30 steps; returns the samples.
 function Drag-Edge([IntPtr]$Win, [IntPtr]$Pane, [int]$x, [int]$y, [int]$dx, [int]$dy) {
     [QpDrag]::SetForegroundWindow($Win) | Out-Null; Start-Sleep -Milliseconds 300
-    [QpDrag]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 250
-    [QpDrag]::Down(); Start-Sleep -Milliseconds 100
+    # Through QpIn, which says when something else moved the pointer.
+    [QpIn]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 250
+    [QpIn]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 100
     $s = @()
     $script:firstMis = ''
     foreach ($i in 1..30) {
-        [QpDrag]::SetCursorPos($x + [int]($dx * $i / 30), $y + [int]($dy * $i / 30)) | Out-Null
+        [QpIn]::SetCursorPos($x + [int]($dx * $i / 30), $y + [int]($dy * $i / 30)) | Out-Null
         Start-Sleep -Milliseconds 20
         $one = State $Win $Pane
         # Evidence for #336, never part of a verdict: which step the first misplaced sample was, and
@@ -94,7 +91,7 @@ function Drag-Edge([IntPtr]$Win, [IntPtr]$Pane, [int]$x, [int]$y, [int]$dx, [int
         }
         $s += $one
     }
-    [QpDrag]::Up(); Start-Sleep -Milliseconds 900
+    [QpIn]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 900
     return ,$s
 }
 
