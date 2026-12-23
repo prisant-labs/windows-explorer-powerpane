@@ -2232,6 +2232,34 @@ namespace PowerPane.Tests
             }
         }
 
+        [Test]
+        public void RescanIfChanged_TheSearchForTemporaryNamesFailed_Scans()
+        {
+            using (var f = Edited())
+            {
+                // The scan leaves this pin out. Only the search for temporary names knows that it waits.
+                Touch(MainDir(f), "~new~waiting.lnk");
+                var away = f.RootA + " away";
+                var errors = new List<string>();
+                int rechecks = 0;
+                f.Store.ScheduleRecheck = _ => rechecks++;
+                // The clock is read after the print and just before the search, so the folder is gone for the
+                // search alone and back for the rest of the scan.
+                f.Store.Clock = () => { Directory.Move(f.RootA, away); return System.DateTime.UtcNow; };
+                f.Store.OnError = (what, ex) => { errors.Add(what); Directory.Move(away, f.RootA); };
+                Assert.That(f.Store.ScanOnce(), Is.True, "the scan itself read everything");
+                Assert.That(errors, Is.EqualTo(new[] { "recover temps" }));
+                Assert.That(rechecks, Is.EqualTo(0), "nothing else would look for the name again");
+                f.Store.Clock = () => System.DateTime.UtcNow;
+                int scans = f.Store.ScanCount;
+
+                f.Store.RescanIfChanged();
+
+                Assert.That(f.Store.ScanCount, Is.EqualTo(scans + 1));
+                Assert.That(rechecks, Is.EqualTo(1), "the waiting name was found");
+            }
+        }
+
         // Open with no sharing, as another program may hold a file for a moment.
         private static FileStream Locked(string path)
         {

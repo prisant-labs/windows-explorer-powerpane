@@ -309,7 +309,7 @@ namespace PowerPane.Services
                 // makes the folder differ from the print, and the watcher scans again. After the scan, that
                 // change would be in the print and not in the groups, and would stay hidden (#381).
                 print = TakePrint(root);
-                if (RecoverTemps(root, _tempsSeen, Clock()))
+                if (RecoverTemps(root, _tempsSeen, Clock(), failed))
                     ScheduleRecheck(TempGrace + TimeSpan.FromMilliseconds(500));
                 // A temporary name still there is waiting, or could not be renamed. The next scan tries again.
                 if (_tempsSeen.Count > 0) readAll = false;
@@ -673,8 +673,11 @@ namespace PowerPane.Services
         /// A temporary name is renamed only when an earlier scan saw it at least TempGrace before
         /// <paramref name="now"/>; seen records first sightings and drops names that are gone, because
         /// a rename keeps an entry's old timestamps and the disk cannot tell its age (#338). Returns
-        /// true when a name is left waiting, so the caller schedules another scan.</summary>
-        internal static bool RecoverTemps(string root, IDictionary<string, DateTime> seen, DateTime now)
+        /// true when a name is left waiting, so the caller schedules another scan. A listing that fails goes
+        /// to <paramref name="failed"/>, the log by default, because a name may then be waiting that
+        /// neither the result nor seen tells of (#381).</summary>
+        internal static bool RecoverTemps(string root, IDictionary<string, DateTime> seen, DateTime now,
+            Action<string, Exception> failed = null)
         {
             bool waiting = false;
             bool listed = false;
@@ -708,7 +711,7 @@ namespace PowerPane.Services
                 }
                 listed = true;
             }
-            catch (Exception ex) { Log.Error("recover temps", ex); }
+            catch (Exception ex) { (failed ?? Log.Error)("recover temps", ex); }
             // Forget names that are gone, such as a reorder that finished or a groups folder left by a
             // profile switch. After a listing that failed partway, keep them all, since a name missing
             // from it may still be there.
