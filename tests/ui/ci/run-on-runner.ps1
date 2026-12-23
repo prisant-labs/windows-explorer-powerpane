@@ -3,10 +3,10 @@
 # so the jobs run on its desktop instead of in Windows Sandbox. The jobs, the demo world and the verdict
 # rules are the same ones the Sandbox suite uses; only the transport differs.
 #
-# Usage (from .github\workflows\ui-smoke.yml):
-#   pwsh -File tests\ui\ci\run-on-runner.ps1 -Exe PowerPane\bin\x64\Release\PowerPane.exe -OutDir $env:RUNNER_TEMP\ui-smoke
-# ui-smoke runs the list in parts, each on a runner of its own. -Shard and -Of pick one part, and
-# Get-SuitePlan in common\suite-list.ps1 says which jobs it holds.
+# Usage (from .github\workflows\ui-smoke.yml, which runs the list in parts, each on a runner of its own):
+#   pwsh -File tests\ui\ci\run-on-runner.ps1 -Exe <the built app> -OutDir $env:RUNNER_TEMP\ui-smoke -Shard <k> -Of <n>
+# Without -Shard and -Of it runs the whole list. Get-SuitePlan in common\suite-list.ps1 says which jobs a
+# part holds.
 # From .github\workflows\ui-probe.yml, to try jobs that are not in ci.txt yet:
 #   pwsh -File tests\ui\ci\run-on-runner.ps1 -Exe <exe> -Probe -Only tab-style,tabs -Repeat 3
 #

@@ -1,6 +1,8 @@
 ﻿# Checks the rules in common\ that both runners trust, on sample text: how a suite list is read, how a
-# job's log is scored, which app log belongs to which job, and what the app-log summary counts. It
-# starts no app, loads nothing from kit\, and never looks at the desktop, so it is safe on any machine.
+# job's log is scored, which app log belongs to which job, what the app-log summary counts, how a list
+# is split into parts, and what makes the parts pass. For that last one it also runs ci\merge-shards.ps1
+# on sample folders. It starts no app, loads nothing from kit\, and never looks at the desktop, so it is
+# safe on any machine.
 # It writes only to its own folder under the system temp folder.
 #
 # run-suite.ps1 and the UI workflows call it first, so a broken rule stops a run in a second instead of
