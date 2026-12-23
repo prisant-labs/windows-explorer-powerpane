@@ -12,7 +12,8 @@ namespace PowerPane.Explorer
     /// slow safety poll. There is deliberately no NAMECHANGE hook: that event fires for nearly every
     /// control text change on the desktop, and answering each one with a cross-process Shell COM
     /// enumeration stalled the input queue the UI thread shares with Explorer. The COM query itself
-    /// always runs on the background worker, never on the UI thread.
+    /// runs on a background lane of its own, never on the UI thread. It has no time limit, and on the
+    /// general lane everything else there waited for it (#374).
     /// </summary>
     internal sealed class RecentTracker : IDisposable
     {
@@ -23,9 +24,9 @@ namespace PowerPane.Explorer
         private string _lastPath;
         private volatile bool _askAgain;    // the last answer was overtaken by a move
 
-        /// <summary>How the app sends the query to a worker. A field, so a test can see where the job
+        /// <summary>How the app sends the query to its lane (#374). A field, so a test can see where the job
         /// runs.</summary>
-        internal static readonly Action<Action> DefaultPost = a => WorkQueue.Post("recent-query", a);
+        internal static readonly Action<Action> DefaultPost = a => WorkQueue.PostExplorerQuery("recent-query", a);
 
         private readonly Action<Action> _post;
         private readonly Func<IntPtr, string> _readPath;
@@ -128,8 +129,8 @@ namespace PowerPane.Explorer
             BeginQuery(hwnd);
         }
 
-        /// <summary>Asks Explorer for the window's folder on a worker, and records the answer. Split from
-        /// Track so a test can run it without a window.</summary>
+        /// <summary>Asks Explorer for the window's folder on the query lane, and records the answer. Split
+        /// from Track so a test can run it without a window.</summary>
         internal void BeginQuery(IntPtr hwnd)
         {
             // Taken before the job waits for Explorer, so a move reported while it waits shows.

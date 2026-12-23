@@ -17,6 +17,11 @@ namespace PowerPane.Services
     /// poll, path probes, drag-and-drop copies, and the update check, so a click waited for whatever
     /// was running, for seconds behind a large copy or a dead network share
     /// (prisant-labs/windows-explorer-powerpane#38).
+    ///
+    /// So does the background question of which folder Explorer shows. It is a cross-process COM call
+    /// with no time limit, and on the general lane everything else there waited for as long as Explorer
+    /// took to answer. One desktop's log holds general-lane jobs of up to 48 seconds that fit this query
+    /// (prisant-labs/windows-explorer-powerpane#374).
     /// </summary>
     internal static class WorkQueue
     {
@@ -29,9 +34,13 @@ namespace PowerPane.Services
         // (prisant-labs/windows-explorer-powerpane#163).
         private static readonly WorkLane SettingsWrites = new WorkLane("PowerPaneSettingsWriter");
 
+        // The Recent query's lane (#374). STA like every lane, which the query needs: the lookup of a
+        // tab's handle fails from an MTA thread.
+        private static readonly WorkLane ExplorerQueries = new WorkLane("PowerPaneExplorerQuery");
+
         /// <summary>Queue work on the general worker. Never blocks the caller. <paramref name="job"/>
         /// names the work in the slow-job line, the stalled-job line, and the failure line (#375), here
-        /// and in the two methods below. Pass a fixed lower-case literal, never text that holds a path
+        /// and in the three methods below. Pass a fixed lower-case literal, never text that holds a path
         /// or anything a user typed. scripts/check-rules.ps1 fails on anything else.</summary>
         public static void Post(string job, Action work) { General.Post(job, work); }
 
@@ -44,8 +53,13 @@ namespace PowerPane.Services
         /// only ever waits for an earlier click.</summary>
         public static void PostNavigation(string job, Action work) { Navigation.Post(job, work); }
 
+        /// <summary>Queue the background question of which folder Explorer shows. Only RecentTracker
+        /// posts here, and never a user's click: the call has no time limit, so a click queued behind it
+        /// could wait for as long as Explorer takes (#374).</summary>
+        public static void PostExplorerQuery(string job, Action work) { ExplorerQueries.Post(job, work); }
+
         /// <summary>How many lanes <see cref="Snapshot"/> fills.</summary>
-        internal const int LaneCount = 4;
+        internal const int LaneCount = 5;
 
         /// <summary>Fills <paramref name="lanes"/> with each lane's waiting depth, job ages, and running
         /// job, by name, for the resource line and the stalled-job check (#361). The caller owns the
@@ -58,6 +72,7 @@ namespace PowerPane.Services
             lanes[1] = Navigation.Counters("nav");
             lanes[2] = SettingsWrites.Counters("settings");
             lanes[3] = UiState.LaneCounters();
+            lanes[4] = ExplorerQueries.Counters("query");
         }
 
         /// <summary>Run on the WPF UI thread without waiting for it.</summary>

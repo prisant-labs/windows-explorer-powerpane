@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using NUnit.Framework;
 using PowerPane.Explorer;
 using PowerPane.Services;
@@ -80,6 +81,19 @@ namespace PowerPane.Tests
                 Posted.Clear();
                 job();
             }
+        }
+
+        [Test]
+        public void DefaultPost_RunsOnTheQueryLane()
+        {
+            // The delegate the app uses. On the general lane, a slow Explorer held up everything else there.
+            string thread = null;
+            var done = new ManualResetEventSlim();
+
+            RecentTracker.DefaultPost(() => { thread = Thread.CurrentThread.Name; done.Set(); });
+
+            Assert.That(done.Wait(5000), Is.True);
+            Assert.That(thread, Is.EqualTo("PowerPaneExplorerQuery"));
         }
 
         [Test]
