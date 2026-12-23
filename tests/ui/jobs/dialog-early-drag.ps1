@@ -3,14 +3,17 @@
 # line that says why. Three cases, each with a fresh PowerPane, because two dialogs that fight the pane
 # send every later dialog of their app beside, and every dialog here comes from powershell.exe.
 #   1. A title-bar drag within 300 ms of a border drag's release, which restarts the 2-second settling
-#      period. A build before the #376 fix hands the dialog over here: it counted every pass, moved or not.
+#      period. A build before the #376 fix counted every pass, moved or not, so it should hand the dialog
+#      over here.
 #   2. The job moves all of the dialog's controls back and nudges the dialog by 1 px. The dialog goes
 #      beside at once, by the position test.
 #   3. After a border drag, the job moves two buttons back and nudges the dialog, waits until PowerPane
 #      puts them back, and does it again, until the dialog goes beside or the settling period ends.
-# Cases 2 and 3 play a hostile app. A build before the fix passes their "goes beside" checks and fails
-# only the checks of the hand-off line, which it did not write. The clock defect (a tick count that is
-# negative) cannot be shown here, because a Sandbox starts near zero; the unit tests cover it.
+# Cases 2 and 3 play a hostile app. On a build before the fix, three checks should fail: the early drag,
+# and the two checks of the hand-off line, which that build does not write. Both "goes beside" checks
+# should pass there. That is the expectation the job was written to, not a result: the job had not run
+# on such a build when this was written. The clock defect (a tick count that is negative) cannot be
+# shown here, because a Sandbox starts near zero; the unit tests cover it.
 #   pwsh -File tests\ui\sandbox\job.ps1 -Name dialog-early-drag -File tests\ui\jobs\dialog-early-drag.ps1 -TimeoutSec 180
 . C:\PowerPaneKit\suite-lib.ps1
 if (-not ('QpEarly' -as [type])) {
