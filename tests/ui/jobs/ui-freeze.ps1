@@ -53,6 +53,15 @@ public static class UiFreeze {
         finally { if (status == 0) NtResumeProcess(h); CloseHandle(h); }
         return status == 0 ? "ok" : "NtSuspendProcess returned " + status;
     }
+    // Stops the thread first, so that a ping is out and has no answer when the whole process stops.
+    public static string StopThreadThenProcess(uint thread, uint process, int leadMs, int ms) {
+        IntPtr h = OpenThread(0x0002, false, thread);
+        if (h == IntPtr.Zero) return "OpenThread failed";
+        int before = -1; string stopped = "not tried";
+        try { before = SuspendThread(h); Thread.Sleep(leadMs); if (before == 0) stopped = StopProcess(process, ms); }
+        finally { if (before >= 0) ResumeThread(h); CloseHandle(h); }
+        return before == 0 ? stopped : "SuspendThread returned " + before;
+    }
 }
 "@
 }
@@ -147,11 +156,14 @@ if ($ready) {
         Start-Sleep -Seconds 1
         $from = (Read-Log).Count
         Send-Input
-        $stopped = [UiFreeze]::StopProcess($appId, 3000)
+        # An idle UI thread answers a ping at once, and an answered ping is no freeze however long the process
+        # then stands still. So the UI thread stops 400 ms earlier: a ping goes out every 250 ms, and the one
+        # that is out then stays open through the stop. Only the late-tick rule keeps it from being a freeze.
+        $stopped = [UiFreeze]::StopThreadThenProcess($uiThread, $appId, 400, 3000)
         Start-Sleep -Milliseconds 1500
         $lines = @(Get-FreezeLines $from)
         Check 'a 3 s stop of the whole process gives no freeze line' ($stopped -eq 'ok' -and $lines.Count -eq 0) "stop: $stopped; $(Get-Said $lines)"
-        # That the watch had a ping out then shows in the exit line below, as a voided ping.
+        # The exit line below must also count a voided ping, but it counts the whole session, so this check is the proof.
 
         '== 4. a menu held open =='
         # Manuals is a pin of the Reference group. Explorer's list shows Projects, so it has no such name.
