@@ -191,11 +191,14 @@ function Test-PinClick([IntPtr]$Window, [string]$Name, [switch]$Double) {
     $before = @(Get-Folders); $from = @(Read-Events).Count
     $clock = [Diagnostics.Stopwatch]::StartNew(); $ms = -1
     if ($Double) { Invoke-DoubleClick $at[0] $at[1] } else { Invoke-Click $at[0] $at[1] }
+    # The clock starts before the pointer moves, and the click helpers wait before the press and after the
+    # release. The window is looked for only after that, so the time in the note is an upper limit.
+    $looked = $clock.ElapsedMilliseconds
     while ($ms -lt 0 -and $clock.ElapsedMilliseconds -lt 10000) {
         $new = @(Get-Folders | Where-Object { $before -notcontains $_ })
         if (@($new | Where-Object { [QpIn]::Txt($_) -like "$Name*" }).Count) { $ms = $clock.ElapsedMilliseconds } else { Start-Sleep -Milliseconds 50 }
     }
-    if ($ms -ge 0) { Note "$Name was on screen $ms ms after the click; the new window is in front: $($new -contains [QpIn]::GetForegroundWindow())" }
+    if ($ms -ge 0) { Note "$Name was first seen $ms ms after the click began, and was not looked for before $looked ms; the new window is in front: $($new -contains [QpIn]::GetForegroundWindow())" }
     # Time for a second window, which must not come.
     Start-Sleep -Seconds 4
     $result.New = @(Get-Folders | Where-Object { $before -notcontains $_ })
