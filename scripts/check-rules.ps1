@@ -403,6 +403,15 @@ foreach ($signature in $launcherPosts.Keys) {
         $failures.Add("PowerPane/Services/Launcher.cs: the public $signature must be one call that passes $post, so the start runs on the launch lane.")
     }
 }
+# A new method that started a program where it is called would pass the check above and rule 12. So every
+# other public or internal method there takes the post it starts through, as the two test seams do.
+$launcherMethod = [regex]'\b(?:public|internal)\s+static\s+[^=;{}()]*?\b(\w+)\s*\(([^()]*)\)'
+foreach ($m in $launcherMethod.Matches($launcherCode)) {
+    $parameters = ($m.Groups[2].Value -replace '\s+', ' ').Trim()
+    $signature = "$($m.Groups[1].Value)($parameters)"
+    if ($launcherPosts.Contains($signature) -or $parameters -cmatch '\bAction<Action> post\b') { continue }
+    $failures.Add("PowerPane/Services/Launcher.cs: $signature takes no post. A new way in must post to the launch lane, so add it to rule 13 in scripts/check-rules.ps1.")
+}
 
 if ($failures.Count -gt 0) {
     Write-Host "check-rules: $($failures.Count) violation(s) of the rules in AGENTS.md"

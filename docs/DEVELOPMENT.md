@@ -72,7 +72,7 @@ Run it before every release and after any change in `Explorer/`, `Interop/`, a p
 - `ci.yml` never names `tests/ui`, so no UI step can reach `build-and-test`.
 - Every lane post under `PowerPane/` starts with a fixed literal job name on the same line as the call, so the log can name the job and no path or typed text reaches it through the name. `PostUI` is not a lane post (#375).
 - No file under `PowerPane/UI/` calls `Process.Start`, `OpenNewWindow`, `ShellLink.Create` or `App.Groups.SetPinTarget`, because each can wait on a disk or a share on a thread that shares Explorer's input queue. Text after `//` is ignored. `Services/` is left out, because many program starts are right there (#379).
-- The public `Open` and `StartProgram` in `PowerPane/Services/Launcher.cs` are each one call that passes its default post. Those posts put the start on the launch lane, and no test calls the public methods, because they would start a program.
+- The public `Open` and `StartProgram` in `PowerPane/Services/Launcher.cs` are each one call that passes its default post. Those posts put the start on the launch lane, and no test calls the public methods, because they would start a program. Every other `public` or `internal` method in that file takes an `Action<Action> post` argument. A new method that started a program directly would otherwise pass this check and the one for `PowerPane/UI/`.
 
 A failure lists every file and line that breaks a rule.
 
