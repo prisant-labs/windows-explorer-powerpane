@@ -30,6 +30,8 @@ namespace PowerPane.Explorer
         // Numbers each run of OnRetryTick's loop. Static, so a watcher that a settings change replaces
         // does not start the numbers again within one log session.
         private static int _attachPass;
+        // The window whose pane is being built, which is not in _windows yet. UI thread only.
+        private ExplorerWindow _building;
 
         private WinEventHook _lifecycleHook;   // CREATE / DESTROY / SHOW
         private WinEventHook _locationHook;     // LOCATIONCHANGE
@@ -226,8 +228,11 @@ namespace PowerPane.Explorer
         {
             long now = Stopwatch.GetTimestamp();
             ExplorerWindow held;
-            if (_windows.TryGetValue(hwnd, out held)) held.NoteShown(now);
-            else _shown[hwnd] = now;
+            if (_windows.TryGetValue(hwnd, out held)) { held.NoteShown(now); return; }
+            _shown[hwnd] = now; // kept for the next try, should this attach fail
+            // Building a pane can deliver this event, and TryAttach can show the pane before it returns, so
+            // the window being built is told at once.
+            if (_building != null && _building.Cabinet == hwnd) _building.NoteShown(now);
         }
 
         /// <summary>The line written after each attach (#378): the number of the pass that built the pane,
@@ -345,14 +350,14 @@ namespace PowerPane.Explorer
                 if (_shown.TryGetValue(hwnd, out shownAt)) win.NoteShown(shownAt); // before TryAttach can show the pane
                 bool attached;
                 string step = UiStep.Enter("pane-attach");
+                var outer = _building;
+                _building = win;
                 try { attached = win.TryAttach(); }
-                finally { UiStep.Leave(step); }
+                finally { _building = outer; UiStep.Leave(step); }
                 if (attached)
                 {
                     _windows[hwnd] = win;
                     TrackAttached(win, true);
-                    // A show event can arrive while the pane is being built, before the window is held.
-                    if (_shown.TryGetValue(hwnd, out shownAt)) win.NoteShown(shownAt);
                     Burst();
                     done.Add(hwnd);
                     Log.Info(FormatAttachPass(pass, hwnd, queued));
