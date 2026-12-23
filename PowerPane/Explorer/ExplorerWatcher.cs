@@ -23,12 +23,16 @@ namespace PowerPane.Explorer
         private const uint WM_DEVICECHANGE = 0x0219;
 
         private readonly Dictionary<IntPtr, ExplorerWindow> _windows = new Dictionary<IntPtr, ExplorerWindow>();
-        private readonly Dictionary<IntPtr, int> _pending = new Dictionary<IntPtr, int>();
+        // The windows waiting for a pane. See AttachPass.
+        private readonly Dictionary<IntPtr, Waiting> _pending = new Dictionary<IntPtr, Waiting>();
+        private int _arrivals;          // numbers the windows as they join the queue
+        private bool _inAttachPass;     // building a pane can deliver events, the retry timer's tick included
+        private bool _disposed;         // set first in Dispose. UI thread only.
         // When each folder window that has no pane yet was shown, as Stopwatch stamps, for the "pane shown"
         // line (#378). An entry leaves when the pane is attached or the window is gone. One whose attach gave
         // up stays, because the sweep queues that window again and no new show event comes.
         private readonly Dictionary<IntPtr, long> _shown = new Dictionary<IntPtr, long>();
-        // Numbers each run of OnRetryTick's loop. Static, so a watcher that a settings change replaces
+        // Numbers each attach pass. Static, so a watcher that a settings change replaces
         // does not start the numbers again within one log session.
         private static int _attachPass;
         // The window whose pane is being built, which is not in _windows yet. UI thread only.
@@ -54,6 +58,14 @@ namespace PowerPane.Explorer
         private volatile int _burstUntilTick;
         private readonly System.Threading.AutoResetEvent _burstSignal = new System.Threading.AutoResetEvent(false);
         private void Burst(int ms = 250) { _burstUntilTick = Environment.TickCount + ms; _burstSignal.Set(); }
+
+        /// <summary>True while a burst that ends at untilTick is still running. Compares by subtraction,
+        /// so it stays right when Environment.TickCount wraps. The end tick must be a time near now: a
+        /// field left at 0 reads as running for as long as TickCount is negative.</summary>
+        internal static bool BurstActive(int nowTick, int untilTick)
+        {
+            return unchecked(nowTick - untilTick) < 0;
+        }
 
         // The window whose border the user is dragging. Explorer puts its tab back at full width on every
         // resize, programmatic ones included; outside a drag the correction lands before anyone sees it.
@@ -96,6 +108,10 @@ namespace PowerPane.Explorer
 
         public void Start()
         {
+            // No burst yet, so the last one ends now. Left at 0, the enforcer polled every few
+            // milliseconds from start to the first pane on a PC up for 25 to 50 days (#378).
+            _burstUntilTick = Environment.TickCount;
+
             _lifecycleHook = new WinEventHook(NM.EVENT_OBJECT_CREATE, NM.EVENT_OBJECT_SHOW);
             _lifecycleHook.Event += OnLifecycleEvent;
             _lifecycleHook.Install();
@@ -142,7 +158,7 @@ namespace PowerPane.Explorer
                 // Spin fast only inside a burst (a window just shown or activated). Outside a burst, the
                 // split is held event-driven from OnLocationEvent, so there is no perpetual cross-process
                 // poll to fight Explorer. A window being dragged is skipped (ExplorerWindow.Yielding).
-                if (Environment.TickCount - _burstUntilTick < 0)
+                if (BurstActive(Environment.TickCount, _burstUntilTick))
                 {
                     buffer.Clear();
                     lock (_snapLock) buffer.AddRange(_attached);
@@ -188,7 +204,7 @@ namespace PowerPane.Explorer
 
         private void OnLifecycleEvent(uint eventType, IntPtr hwnd, int idObject, int idChild, uint thread)
         {
-            if (idObject != NM.OBJID_WINDOW || idChild != 0 || hwnd == IntPtr.Zero) return;
+            if (_disposed || idObject != NM.OBJID_WINDOW || idChild != 0 || hwnd == IntPtr.Zero) return;
 
             if (eventType == NM.EVENT_OBJECT_DESTROY)
             {
@@ -321,9 +337,17 @@ namespace PowerPane.Explorer
             return cls == "CabinetWClass" || cls == "ExploreWClass";
         }
 
+        /// <summary>A queued window: when it joined the queue, and how many attaches have failed.</summary>
+        private sealed class Waiting
+        {
+            public int Arrival;
+            public int Tries;
+        }
+
         private void QueueAttach(IntPtr hwnd)
         {
-            if (!_pending.ContainsKey(hwnd)) _pending[hwnd] = 0;
+            if (_disposed) return; // it would start the retry timer again
+            if (!_pending.ContainsKey(hwnd)) _pending[hwnd] = new Waiting { Arrival = ++_arrivals };
             if (!_retryTimer.IsEnabled) _retryTimer.Start();
         }
 
@@ -345,54 +369,106 @@ namespace PowerPane.Explorer
             catch (Exception ex) { Log.Error("DumpChildren failed", ex); }
         }
 
-        private void OnRetryTick(object sender, EventArgs e)
+        private void OnRetryTick(object sender, EventArgs e) { AttachPass(); }
+
+        /// <summary>Attach at most one pane, so a start with many windows open does not build them all in
+        /// one run on the UI thread, which shares Explorer's input queue (#378). The retry timer runs a
+        /// pass while any window is queued. Building takes long enough for other windows to open and
+        /// close, so the foreground window and the order are read again on every pass.</summary>
+        private void AttachPass()
         {
+            if (_disposed || _inAttachPass) return;
             if (_pending.Count == 0) { _retryTimer.Stop(); return; }
 
-            int pass = ++_attachPass;
-            int queued = _pending.Count;
-            var done = new List<IntPtr>();
-            // Copy keys so we can mutate the dictionary while iterating.
-            foreach (var hwnd in new List<IntPtr>(_pending.Keys))
+            _inAttachPass = true;
+            try
             {
-                if (!NM.IsWindow(hwnd)) { done.Add(hwnd); _shown.Remove(hwnd); continue; }
-                if (_windows.ContainsKey(hwnd)) { done.Add(hwnd); _shown.Remove(hwnd); continue; }
+                int pass = ++_attachPass;
+                int queued = _pending.Count;
+                var arrivals = new List<KeyValuePair<IntPtr, int>>(queued);
+                foreach (var kv in _pending) arrivals.Add(new KeyValuePair<IntPtr, int>(kv.Key, kv.Value.Arrival));
+                WalkQueue(OrderForAttach(arrivals, NM.GetForegroundWindow()), DropIfDone,
+                    hwnd => TryAttachQueued(hwnd, pass, queued));
+            }
+            finally { _inAttachPass = false; }
+            if (_pending.Count == 0) _retryTimer.Stop();
+        }
 
-                var win = new ExplorerWindow(hwnd);
-                win.OnFirstShown = () => Burst(); // hold the split briefly the moment the strip first appears
-                long shownAt;
-                if (_shown.TryGetValue(hwnd, out shownAt)) win.NoteShown(shownAt); // before TryAttach can show the pane
-                bool attached;
-                string step = UiStep.Enter("pane-attach");
-                var outer = _building;
-                _building = win;
-                try { attached = win.TryAttach(); }
-                finally { _building = outer; UiStep.Leave(step); }
-                if (attached)
+        /// <summary>The order a pass tries the queued windows in: the foreground window first, because
+        /// someone is looking at it, then the others as they arrived. The int of each pair is the order of
+        /// arrival, kept because a Dictionary promises no order.</summary>
+        internal static List<IntPtr> OrderForAttach(IEnumerable<KeyValuePair<IntPtr, int>> queuedWithSequence, IntPtr foreground)
+        {
+            var byArrival = new List<KeyValuePair<IntPtr, int>>(queuedWithSequence);
+            byArrival.Sort((a, b) => a.Value.CompareTo(b.Value));
+            var order = new List<IntPtr>(byArrival.Count);
+            foreach (var kv in byArrival) order.Insert(kv.Key == foreground ? 0 : order.Count, kv.Key);
+            return order;
+        }
+
+        /// <summary>One walk over the queue. drop is asked about every window, and returns true for one
+        /// that has left the queue. The others are tried in turn until one attaches, so a window that is
+        /// not ready yet does not hold back those behind it.</summary>
+        internal static void WalkQueue(List<IntPtr> order, Predicate<IntPtr> drop, Predicate<IntPtr> tryAttach)
+        {
+            bool attached = false;
+            foreach (var hwnd in order)
+                if (!drop(hwnd) && !attached) attached = tryAttach(hwnd);
+        }
+
+        // Drop a window that is gone or already held. A hidden window stays: it still gets a pane.
+        private bool DropIfDone(IntPtr hwnd)
+        {
+            // A build that failed earlier in this pass can have delivered this window's destroy event.
+            if (!_pending.ContainsKey(hwnd)) return true;
+            if (NM.IsWindow(hwnd) && !_windows.ContainsKey(hwnd)) return false;
+            _pending.Remove(hwnd);
+            _shown.Remove(hwnd);
+            return true;
+        }
+
+        private bool TryAttachQueued(IntPtr hwnd, int pass, int queued)
+        {
+            // Read before the build, which can deliver this window's destroy event and remove the entry.
+            Waiting waiting;
+            if (!_pending.TryGetValue(hwnd, out waiting)) return false;
+
+            var win = new ExplorerWindow(hwnd);
+            win.OnFirstShown = () => Burst(); // hold the split briefly the moment the strip first appears
+            long shownAt;
+            if (_shown.TryGetValue(hwnd, out shownAt)) win.NoteShown(shownAt); // before TryAttach can show the pane
+            bool attached;
+            string step = UiStep.Enter("pane-attach");
+            var outer = _building;
+            _building = win;
+            try { attached = win.TryAttach(); }
+            finally { _building = outer; UiStep.Leave(step); }
+
+            if (!attached)
+            {
+                if (++waiting.Tries > 12)
                 {
-                    _windows[hwnd] = win;
-                    TrackAttached(win, true);
-                    Burst();
-                    done.Add(hwnd);
-                    _shown.Remove(hwnd);
-                    Log.Info(FormatAttachPass(pass, hwnd, queued));
+                    // Give up, but record the child window classes so we can see what the real
+                    // content host is on this Windows build if ShellTabWindowClass was not found.
+                    // The show time stays, because the sweep queues the window again.
+                    DumpChildren(hwnd);
+                    _pending.Remove(hwnd);
+                    win.Dispose();
                 }
-                else
-                {
-                    int attempts = ++_pending[hwnd];
-                    if (attempts > 12)
-                    {
-                        // Give up, but record the child window classes so we can see what the real
-                        // content host is on this Windows build if ShellTabWindowClass was not found.
-                        DumpChildren(hwnd);
-                        done.Add(hwnd);
-                        win.Dispose();
-                    }
-                }
+                return false;
             }
 
-            foreach (var h in done) _pending.Remove(h);
-            if (_pending.Count == 0) _retryTimer.Stop();
+            // A message delivered during the build can have replaced this watcher, after a change in
+            // Settings. Nothing would manage or remove a pane stored now.
+            if (_disposed) { win.Dispose(); return true; }
+
+            _windows[hwnd] = win;
+            TrackAttached(win, true);
+            Burst();
+            _pending.Remove(hwnd);
+            _shown.Remove(hwnd);
+            Log.Info(FormatAttachPass(pass, hwnd, queued));
+            return true;
         }
 
         /// <summary>Re-sweep open Explorer windows. Reapplies layout to tracked ones, attaches new
@@ -507,11 +583,20 @@ namespace PowerPane.Explorer
 
         public void Dispose()
         {
+            // First, so that an event or a tick already on its way does nothing, and a pane being built
+            // now is not stored.
+            _disposed = true;
             _stopEnforcer = true;
             try { _burstSignal.Set(); } catch { } // wake the enforcer out of its idle wait so it can exit
             try { if (_enforcer != null && !_enforcer.Join(200)) { } } catch { }
             try { _burstSignal.Dispose(); } catch { }
             lock (_snapLock) { _attached.Clear(); PaneCounts.SetExplorerInside(0); } // #361
+
+            // The hooks go before the panes, so removing a pane cannot bring an event back here.
+            try { _lifecycleHook?.Dispose(); } catch { }
+            try { _locationHook?.Dispose(); } catch { }
+            try { _foregroundHook?.Dispose(); } catch { }
+            try { _moveSizeHook?.Dispose(); } catch { }
 
             try { _retryTimer?.Stop(); } catch { }
             try { _sweepTimer?.Stop(); } catch { }
@@ -524,10 +609,6 @@ namespace PowerPane.Explorer
             _pending.Clear();
             _shown.Clear();
 
-            try { _lifecycleHook?.Dispose(); } catch { }
-            try { _locationHook?.Dispose(); } catch { }
-            try { _foregroundHook?.Dispose(); } catch { }
-            try { _moveSizeHook?.Dispose(); } catch { }
             try { _deviceSink?.Dispose(); } catch { }
         }
     }

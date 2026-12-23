@@ -1,11 +1,17 @@
-﻿# Suite job: the "pane shown" line (#378). Each new Explorer window writes one line that says how long the
-# window was on screen before its pane appeared, and how long ago PowerPane began building that pane. Two
-# new windows are checked: one that explorer.exe opens, and one made hidden and shown later, as a window
-# that Windows preloads is. The job also times each window from outside and prints that as a NOTE, as a
-# check on the app's own number. No time is judged. A build from before v4.9.0 writes no such line
-# and fails the line checks. The restart with six windows open is not here yet: it needs the change to one
-# pane per timer tick.
+﻿# Suite job: when a pane appears (#378). Each new Explorer window writes one "pane shown" line that says how
+# long the window was on screen before its pane appeared, and how long ago PowerPane began building that
+# pane. Two new windows are checked: one that explorer.exe opens, and one made hidden and shown later, as a
+# window that Windows preloads is. The job also times each window from outside and prints that as a NOTE, as
+# a check on the app's own number. Neither time is judged. A build from before v4.9.0 writes no such line
+# and fails the line checks.
+# Then PowerPane restarts with six windows open. It must build one pane per attach pass, so no two
+# "attach pass=" lines share a number, and every pane must show within 5 s of "ExplorerWatcher started". A
+# build that attaches every queued window in one pass writes six lines with the same number. The window in
+# front must get the first pane, even when another window is queued ahead of it.
 #   pwsh -File tests\ui\sandbox\job.ps1 -Name attachshown -File tests\ui\jobs\attach-when-shown.ps1 -TimeoutSec 300
+# pane.ps1 is loaded before suite-lib.ps1, so Check and Write-Result are the suite library's.
+. C:\PowerPaneKit\helpers.ps1
+. C:\PowerPaneIO\lib\pane.ps1
 . C:\PowerPaneKit\suite-lib.ps1
 
 if (-not ('AttachShown' -as [type])) {
@@ -22,6 +28,7 @@ public static class AttachShown {
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
     [DllImport("kernel32.dll")] static extern IntPtr CreateWaitableTimerExW(IntPtr attributes, IntPtr name, uint flags, uint access);
     [DllImport("kernel32.dll")] static extern bool SetWaitableTimer(IntPtr timer, ref long due, int period, IntPtr routine, IntPtr arg, bool resume);
     [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr h, uint ms);
@@ -168,6 +175,103 @@ function Test-NewWindow([string]$What, $Sampler, [int]$From) {
     Write-Host ("NOTE  {0}: seen from outside, the pane was visible {1:F0} ms after the window" -f $What, $Sampler.ShownToPaneMs)
 }
 
+# The session of every "ExplorerWatcher started" line in the log. A new one tells a restarted app's lines
+# from the old ones, even when the log rolled over in between.
+function Get-StartedSessions {
+    @(Read-Log | ForEach-Object { if ($_ -cmatch '\{([^}]*)\} ExplorerWatcher started') { $Matches[1] } })
+}
+function Get-LogTime([string]$Line) {
+    [datetime]::ParseExact($Line.Substring(0, 23), 'yyyy-MM-dd HH:mm:ss.fff', [Globalization.CultureInfo]::InvariantCulture)
+}
+
+# Restarts PowerPane with six folder windows open, and checks how their panes were built.
+function Test-Restart {
+    Stop-Pane
+    Check 'restart: PowerPane stopped' (-not (Get-Process $QpApp -ErrorAction SilentlyContinue))
+    # Windows from earlier steps close first, so that exactly six are open. They open while the app is
+    # stopped, so that none has a pane before the restart.
+    foreach ($w in @((New-Object -ComObject Shell.Application).Windows())) { try { $w.Quit() } catch { } }
+    [void](Wait-Until { @(Get-VisibleCabinets).Count -eq 0 } 10000)
+    foreach ($folder in 'Projects', 'Clients', 'Reference', 'Archive', 'Projects\Apollo', 'Projects\Borealis') {
+        Start-Process explorer.exe "C:\Demo\$folder"
+        Start-Sleep -Milliseconds 1500
+    }
+    [void](Wait-Until { @(Get-VisibleCabinets).Count -eq 6 } 15000)
+    Start-Sleep -Seconds 2          # the tab windows are there by now
+    $windows = @(Get-VisibleCabinets)
+    foreach ($w in $windows) { [void]$made.Add($w) }
+    Check 'restart: six folder windows are open' ($windows.Count -eq 6) "$($windows.Count) windows"
+
+    # The window in front gets the first pane, whatever its place in the queue. PowerPane queues the windows
+    # as FindWindowEx lists them, which is Z-order, so the front window is normally queued first anyway, and
+    # a build that ignored the foreground would pass. So the front window is moved to the bottom of that
+    # order (HWND_BOTTOM, with no move, size or activation), where it keeps the foreground. Making another
+    # window topmost does not do it: on a GitHub-hosted runner that left the front window first in the list.
+    $asHex = { param($h) '{0:X}' -f ([IntPtr]$h).ToInt64() }
+    $front = [IntPtr]$windows[0]
+    [void](Set-Foreground $front)
+    [void][AttachShown]::SetWindowPos($front, [IntPtr]1, 0, 0, 0, 0, 0x13)
+    Start-Sleep -Milliseconds 500
+    $order = @(Get-VisibleCabinets)
+    $now = [QpIn]::GetForegroundWindow()
+    $arranged = $now -eq $front -and $order.Count -eq 6 -and $order[0] -ne $front.ToInt64()
+    Check 'restart: setup: the window in front is not the first one listed' $arranged "in front $(& $asHex $now), wanted $(& $asHex $front); listed $(@($order | ForEach-Object { & $asHex $_ }) -join ' ')"
+
+    $old = @(Get-StartedSessions)
+    Start-Process $script:Exe
+    [void](Wait-Until { @(Get-StartedSessions | Where-Object { $old -notcontains $_ }).Count -gt 0 } 20000)
+    $session = Get-StartedSessions | Where-Object { $old -notcontains $_ } | Select-Object -Last 1
+    Check 'restart: ExplorerWatcher started again' ([bool]$session)
+    if (-not $session) { return }
+    # PowerPane reads the order and the foreground itself, a moment after this, so both must still hold.
+    $order = @(Get-VisibleCabinets)
+    $now = [QpIn]::GetForegroundWindow()
+    $held = $now -eq $front -and $order.Count -eq 6 -and $order[0] -ne $front.ToInt64()
+
+    $hexes = @($windows | ForEach-Object { '{0:X}' -f $_ })
+    [void](Wait-Until {
+        $all = @(Read-Log | Where-Object { $_.Contains("{$session}") })
+        @($hexes | Where-Object { $hex = $_; -not @($all | Where-Object { $_ -cmatch "\} pane shown cabinet=$hex " }).Count }).Count -eq 0
+    } 20000)
+    Start-Sleep -Seconds 2          # a second attach pass line, if one came, is there by now
+    $lines = @(Read-Log | Where-Object { $_.Contains("{$session}") })
+
+    $passes = @($lines | ForEach-Object {
+        if ($_ -cmatch '\} attach pass=(\d+) cabinet=([0-9A-F]+) queued=(\d+)$') {
+            [pscustomobject]@{ Pass = [int]$Matches[1]; Hex = $Matches[2]; Queued = [int]$Matches[3] }
+        }
+    })
+    $named = @($hexes | Where-Object { @($passes | ForEach-Object { $_.Hex }) -ccontains $_ })
+    Check 'restart: an attach pass line for each of the six windows' ($named.Count -eq 6) "$($named.Count) of 6"
+    $numbers = @($passes | ForEach-Object { $_.Pass } | Sort-Object -Unique)
+    $said = "$($passes.Count) lines, $($numbers.Count) pass numbers: " +
+        (@($passes | ForEach-Object { "pass=$($_.Pass) queued=$($_.Queued)" }) -join ', ')
+    Check 'restart: no two attach pass= lines share a number' ($passes.Count -ge 6 -and $numbers.Count -eq $passes.Count) $said
+
+    $panes = @($windows | Where-Object {
+        $pane = [AttachShown]::ChildByTitle([IntPtr]$_, $paneTitle)
+        $pane -ne [IntPtr]::Zero -and [AttachShown]::IsWindowVisible($pane)
+    })
+    Check 'restart: all six windows have a visible pane' ($panes.Count -eq 6) "$($panes.Count) of 6"
+
+    $started = $lines | Where-Object { $_ -cmatch '\} ExplorerWatcher started' } | Select-Object -First 1
+    $times = @(foreach ($hex in $hexes) {
+        $shown = $lines | Where-Object { $_ -cmatch "\} pane shown cabinet=$hex " } | Select-Object -First 1
+        if ($shown -and $started) { [int]((Get-LogTime $shown) - (Get-LogTime $started)).TotalMilliseconds }
+    })
+    $slowest = ($times | Measure-Object -Maximum).Maximum
+    Check 'restart: every pane shows within 5 s of "ExplorerWatcher started"' ($times.Count -eq 6 -and $slowest -le 5000) "$($times.Count) of 6, the last after $slowest ms"
+    Write-Host "NOTE  restart: panes shown $(@($times | Sort-Object) -join ', ') ms after ExplorerWatcher started"
+    $firstHex = @($passes | ForEach-Object { $_.Hex }) | Select-Object -First 1
+    $frontHex = '{0:X}' -f $front.ToInt64()
+    Check 'restart: setup: that still held once PowerPane had started' $held "in front $(& $asHex $now), wanted $frontHex; listed $(@($order | ForEach-Object { & $asHex $_ }) -join ' ')"
+    if ($arranged -and $held) {
+        $said = "in front $frontHex, listed first $(& $asHex $order[0]), first pane $firstHex. " +
+            'A front window that was not ready would lose its turn'
+        Check 'restart: the first pane goes to the window in front' ($firstHex -ceq $frontHex) $said
+    }
+}
+
 try {
     $first = Get-ExplorerWindow
     $ready = Wait-Until { [AttachShown]::ChildByTitle($first, $paneTitle) -ne [IntPtr]::Zero } 15000
@@ -204,6 +308,10 @@ try {
         [AttachShown]::Show()
         Test-NewWindow 'made hidden, then shown' $sampler $from
     }
+
+    # --- a restart with six windows open -------------------------------------------------------
+    try { [AttachShown]::Quit() } catch { Write-Host "NOTE  Quit failed: $($_.Exception.Message)" }
+    Test-Restart
 }
 finally {
     try { [AttachShown]::Quit() } catch { Write-Host "NOTE  Quit failed: $($_.Exception.Message)" }

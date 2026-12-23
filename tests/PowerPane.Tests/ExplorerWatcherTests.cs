@@ -98,6 +98,82 @@ namespace PowerPane.Tests
             Assert.That(shown.Keys, Is.EqualTo(new[] { new IntPtr(2) }));
         }
 
+        // ---- one pane per tick (#378) -----------------------------------------
+
+        private static KeyValuePair<IntPtr, int> Waiting(int hwnd, int arrival)
+        {
+            return new KeyValuePair<IntPtr, int>(new IntPtr(hwnd), arrival);
+        }
+
+        private static IntPtr[] Handles(params int[] hwnds)
+        {
+            return Array.ConvertAll(hwnds, h => new IntPtr(h));
+        }
+
+        [Test]
+        public void OrderForAttach_ForegroundThenOldest()
+        {
+            // Listed out of order on purpose: a Dictionary promises no order, so the arrival number decides.
+            var queued = new[] { Waiting(0xC, 3), Waiting(0xA, 1), Waiting(0xD, 4), Waiting(0xB, 2) };
+
+            Assert.That(ExplorerWatcher.OrderForAttach(queued, new IntPtr(0xC)), Is.EqualTo(Handles(0xC, 0xA, 0xB, 0xD)));
+            // A foreground window that is not queued, such as a dialog, changes nothing and is not added.
+            Assert.That(ExplorerWatcher.OrderForAttach(queued, new IntPtr(0x99)), Is.EqualTo(Handles(0xA, 0xB, 0xC, 0xD)));
+        }
+
+        /// <summary>Runs one pass and returns the windows it tried to attach, in order.</summary>
+        private static List<IntPtr> Pass(IntPtr[] order, int[] gone, int[] ready, List<IntPtr> dropped = null)
+        {
+            var tried = new List<IntPtr>();
+            ExplorerWatcher.WalkQueue(new List<IntPtr>(order),
+                h =>
+                {
+                    if (Array.IndexOf(Handles(gone), h) < 0) return false;
+                    if (dropped != null) dropped.Add(h);
+                    return true;
+                },
+                h => { tried.Add(h); return Array.IndexOf(Handles(ready), h) >= 0; });
+            return tried;
+        }
+
+        [Test]
+        public void WalkQueue_StopsAtTheFirstWindowThatAttaches()
+        {
+            Assert.That(Pass(Handles(1, 2, 3), new int[0], new[] { 1, 2, 3 }), Is.EqualTo(Handles(1)));
+        }
+
+        [Test]
+        public void WalkQueue_AWindowThatIsNotReadyDoesNotHoldBackTheNext()
+        {
+            Assert.That(Pass(Handles(1, 2, 3), new int[0], new[] { 2, 3 }), Is.EqualTo(Handles(1, 2)));
+        }
+
+        [Test]
+        public void WalkQueue_DropsAClosedWindowWithoutTryingIt()
+        {
+            var dropped = new List<IntPtr>();
+
+            var tried = Pass(Handles(1, 2, 3), new[] { 1, 3 }, new[] { 2 }, dropped);
+
+            Assert.That(tried, Is.EqualTo(Handles(2)));
+            // The one behind the attached window leaves too, so it cannot keep the timer running.
+            Assert.That(dropped, Is.EqualTo(Handles(1, 3)));
+        }
+
+        [Test]
+        public void BurstActive_IsFalseAtItsStartTick()
+        {
+            // TickCount is negative from 24.9 days of uptime to 49.7. A watcher that starts then, and
+            // has had no burst yet, must be idle: its burst ends at the tick it started.
+            int start = -1000000;
+            Assert.That(ExplorerWatcher.BurstActive(start, start), Is.False);
+            Assert.That(ExplorerWatcher.BurstActive(start + 1, start), Is.False);
+            // A burst runs until its end tick, across the wrap too.
+            Assert.That(ExplorerWatcher.BurstActive(start, start + 250), Is.True);
+            Assert.That(ExplorerWatcher.BurstActive(int.MaxValue - 100, unchecked(int.MaxValue + 150)), Is.True);
+            Assert.That(ExplorerWatcher.BurstActive(unchecked(int.MaxValue + 150), int.MaxValue - 100), Is.False);
+        }
+
         [Test]
         public void DragYieldActive_WithinCap_IsTrue()
         {
