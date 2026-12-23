@@ -70,6 +70,7 @@ Run it before every release and after any change in `Explorer/`, `Interop/`, a p
 - Every job in `tests/ui/ci.txt` is also in `tests/ui/suite.txt` with the same script, and no list names a job twice.
 - A known-failure pattern appears only on `settings` and `beside-edges` in `ci.txt`, and only on `beside-edges` in `suite.txt`. Accepting another one is the maintainer's decision, and it needs an edit in the rules check as well. The check cannot see a pattern that was widened.
 - `ci.yml` never names `tests/ui`, so no UI step can reach `build-and-test`.
+- Every lane post under `PowerPane/` starts with a fixed literal job name on the same line as the call, so the log can name the job and no path or typed text reaches it through the name. `PostUI` is not a lane post (#375).
 
 A failure lists every file and line that breaks a rule.
 
