@@ -19,6 +19,9 @@ namespace PowerPane.Tests
         private const long Target = 0x900, Other = 0x100;
         // Long enough for a busy PC. A test that should not wait this long measures its own time.
         private const int Plenty = 10000;
+        // For a read that must run out of time. Every entry that does answer must have done so by then, also
+        // on a busy PC: 300 ms was once too short to start three threads.
+        private const int Short = 1500;
 
         private ManualResetEvent _resume;
         private List<string> _log;
@@ -159,7 +162,7 @@ namespace PowerPane.Tests
             Assert.That(read.Complete, Is.True, "no windows is an answer");
             Assert.That(Lines(), Is.Empty);
 
-            read = Lookup(i => i == 1 ? Hung(i) : Entry(i, Other)).Run(3, Target, 1, NoActiveTab, 200, out chosen);
+            read = Lookup(i => i == 1 ? Hung(i) : Entry(i, Other)).Run(3, Target, 1, NoActiveTab, Short, out chosen);
             Assert.That(read.Complete, Is.False);
             Assert.That(new[] { read.Entries, read.Unreadable, read.Unanswered }, Is.EqualTo(new[] { 3, 0, 1 }));
             Assert.That(chosen.Hwnd, Is.EqualTo(0));
@@ -172,14 +175,14 @@ namespace PowerPane.Tests
             // The tab in front has not answered. Moving another one is worse than moving none.
             EntryAnswer chosen;
             Func<int, EntryAnswer> tabs = i => i == 1 ? Hung(i, Target) : Entry(i, Target, tab: 0x10);
-            var read = Lookup(tabs).Run(2, Target, 2, () => 0x20, 200, out chosen);
+            var read = Lookup(tabs).Run(2, Target, 2, () => 0x20, Short, out chosen);
             Assert.That(chosen.Hwnd, Is.EqualTo(0));
             Assert.That(read.Complete, Is.False);
             Assert.That(read.Unanswered, Is.EqualTo(1));
 
             // The user went back to the tab that had answered, and no later answer came to notice it.
             var clock = Stopwatch.StartNew();
-            Lookup(tabs).Run(2, Target, 2, () => clock.ElapsedMilliseconds < 150 ? 0x20 : 0x10, 300, out chosen);
+            Lookup(tabs).Run(2, Target, 2, () => clock.ElapsedMilliseconds < Short / 2 ? 0x20 : 0x10, Short, out chosen);
             Assert.That(chosen.Tab, Is.EqualTo(0x10));
         }
 
@@ -190,7 +193,7 @@ namespace PowerPane.Tests
             bool hung = true;
             var lookup = Lookup(i => Volatile.Read(ref hung) ? Hung(i) : Entry(i, Other));
 
-            var read = lookup.Run(70, Target, 1, NoActiveTab, 2000, out chosen);
+            var read = lookup.Run(70, Target, 1, NoActiveTab, Short * 2, out chosen);
             Assert.That(_started, Is.EqualTo(64), "the 65th thread never starts");
             Assert.That(lookup.Waiting, Is.EqualTo(64));
             Assert.That(read.Complete, Is.False);
@@ -253,7 +256,7 @@ namespace PowerPane.Tests
                     earlier.Set();
                     return Hung(i);
                 }, maxWaiting: 3);
-                lookup.Run(2, Target, 1, NoActiveTab, 200, out chosen);
+                lookup.Run(2, Target, 1, NoActiveTab, Short, out chosen);
                 Assert.That(chosen.Hwnd, Is.EqualTo(0));
                 Until(() => _started == 2, "both threads of the first click began");
 

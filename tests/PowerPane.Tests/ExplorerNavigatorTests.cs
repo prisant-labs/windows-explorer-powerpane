@@ -547,6 +547,7 @@ namespace PowerPane.Tests
             using (var resume = new System.Threading.ManualResetEvent(false))
             {
                 int asked = 0;
+                // The 1.5 s are for a busy PC, where the other two entries must still answer in time.
                 var clock = System.Diagnostics.Stopwatch.StartNew();
                 var lookup = new WindowListLookup((i, hwnd, readTab) =>
                 {
@@ -560,7 +561,7 @@ namespace PowerPane.Tests
                 object window = null;
                 int reads = 0;
                 var outcome = ExplorerNavigator.FindWithRetry(
-                    () => { reads++; return last = ExplorerNavigator.ReadForClick(list, target, lookup, () => 300 - (int)clock.ElapsedMilliseconds, last, out window); },
+                    () => { reads++; return last = ExplorerNavigator.ReadForClick(list, target, lookup, () => 1500 - (int)clock.ElapsedMilliseconds, last, out window); },
                     () => window != null, () => { }, () => true);
                 Assert.That(outcome, Is.EqualTo(NavigateOutcome.Incomplete), "Missing would open a window nobody asked for");
                 Assert.That(clock.ElapsedMilliseconds, Is.LessThan(5000));
