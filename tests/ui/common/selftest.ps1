@@ -1,6 +1,8 @@
 ﻿# Checks the rules in common\ that both runners trust, on sample text: how a suite list is read, how a
-# job's log is scored, which app log belongs to which job, and what the app-log summary counts. It
-# starts no app, loads nothing from kit\, and never looks at the desktop, so it is safe on any machine.
+# job's log is scored, which app log belongs to which job, what the app-log summary counts, how a list
+# is split into parts, and what makes the parts pass. For that last one it also runs ci\merge-shards.ps1
+# on sample folders. It starts no app, loads nothing from kit\, and never looks at the desktop, so it is
+# safe on any machine.
 # It writes only to its own folder under the system temp folder.
 #
 # run-suite.ps1 and the UI workflows call it first, so a broken rule stops a run in a second instead of
@@ -289,6 +291,149 @@ try {
         Test-Case 'a broken reader leaves the verdict alone' ($overall -eq 'PASS (1 jobs)') $overall
     }
     Test-Case 'a broken reader leaves the summary alone' ((Get-Content $summary -Raw) -eq $before)
+
+    # The parts of the ui-smoke workflow. A list is split into unbroken parts by its timeout column.
+    function New-SampleJobs([int[]]$Timeouts) {
+        $i = 0
+        foreach ($t in $Timeouts) { $i++; [pscustomobject]@{ Name = "job$i"; Timeout = $t } }
+    }
+    function Get-PartNames($Jobs, [int]$Of) {
+        (1..$Of | ForEach-Object { (@(Get-SuitePlan $Jobs $_ $Of) | ForEach-Object { $_.Job.Name }) -join ',' }) -join ' / '
+    }
+    foreach ($c in @(
+        @('equal jobs make equal parts',                          @(100, 100, 100, 100, 100, 100), 3, 'job1,job2 / job3,job4 / job5,job6'),
+        @('a long job fills a part on its own',                   @(600, 100, 100, 100),           2, 'job1 / job2,job3,job4'),
+        @('a job whose middle is on a border goes to the later part', @(100, 100, 100),            2, 'job1 / job2,job3'),
+        @('a very long job can leave a part empty',               @(1000, 10, 10),                 3, ' / job1 / job2,job3'),
+        @('one part is the whole list',                           @(100, 100),                     1, 'job1,job2'))) {
+        $got = Get-PartNames (New-SampleJobs $c[1]) $c[2]
+        Test-Case "split: $($c[0])" ($got -eq $c[3]) $got
+    }
+    foreach ($c in @(@(0, 3), @(4, 3), @(1, 0))) {
+        $thrown = Get-Thrown { Get-SuitePlan (New-SampleJobs 100, 100) $c[0] $c[1] }
+        Test-Case "part $($c[0]) of $($c[1]) stops the run" ($thrown -like '*part*') "threw '$thrown'"
+    }
+    # The real lists, so a new job always lands in exactly one part.
+    foreach ($list in 'ci.txt', 'suite.txt') {
+        $jobs = @(Read-SuiteList (Join-Path $ui $list) $ui $null)
+        foreach ($of in 1..5) {
+            $parts = @(foreach ($k in 1..$of) { , @(Get-SuitePlan $jobs $k $of) })
+            $steps = @($parts | ForEach-Object { $_ })
+            Test-Case "the $of parts of $list together are the list, in order" (($steps.Job.Name -join ',') -eq ($jobs.Name -join ','))
+            Test-Case "no part of $of is empty for $list" (@($parts | Where-Object { $_.Count -eq 0 }).Count -eq 0)
+            $wrong = @(for ($i = 0; $i -lt $steps.Count; $i++) {
+                if ($steps[$i].Number -ne ($i + 1) -or $steps[$i].Tag -ne (Get-JobTag ($i + 1) $jobs[$i].Name)) { $steps[$i].Tag } })
+            Test-Case "a job keeps its number from the whole $list in $of parts" ($wrong.Count -eq 0) "$wrong"
+            $wrong = @(foreach ($part in $parts) {
+                for ($i = 0; $i -lt $part.Count; $i++) {
+                    $ended = if ($i) { $part[$i - 1].Tag } else { '' }
+                    if ($part[$i].Reset -ne ($i -gt 0) -or $part[$i].Ended -ne $ended) { $part[$i].Tag }
+                } })
+            Test-Case "a reset runs before every job but the first of its part ($list, $of parts)" ($wrong.Count -eq 0) "$wrong"
+        }
+    }
+    $first = @(Get-SuitePlan (Read-SuiteList (Join-Path $ui 'ci.txt') $ui $null) 2 3)[0]
+    Test-Case 'the first job of part 2 asks for no reset, though it is not the first of the list' (
+        $first.Number -gt 1 -and $first.Reset -eq $false -and $first.Ended -eq '') "number $($first.Number), reset $($first.Reset)"
+
+    # What the ui-smoke job decides from the parts.
+    $listed = @(New-SampleJobs 100, 100, 100, 100)
+    function New-SampleRow([string]$Job, [string]$Verdict = 'PASS', [int]$Known = 0) {
+        [pscustomobject]@{ Job = $Job; Tag = "01-$Job"; Verdict = $Verdict; Passes = 1; Fails = 0; Known = $Known; Errors = 0; Seconds = 1; FirstFail = '' }
+    }
+    function New-SamplePart([int]$Shard, [int]$Of, $Rows, [bool]$Finished = $true, [string]$Hash = 'aaaa') {
+        [pscustomobject]@{ Shard = $Shard; Of = $Of; Finished = $Finished; Build = 'sample build'; Hash = $Hash
+            Runner = 'sample runner'; Minutes = 1.5; Label = ''; Rows = @($Rows) }
+    }
+    $one = New-SamplePart 1 2 @((New-SampleRow 'job1'), (New-SampleRow 'job2' 'PASS' 1))
+    $two = New-SamplePart 2 2 @((New-SampleRow 'job3'), (New-SampleRow 'job4'))
+    function Test-Parts([string]$What, $Parts, [string]$Want, [string]$Build = 'success', [string]$Shards = 'success') {
+        $problems = @(Get-ShardProblems $listed $Parts $Build $Shards)
+        $text = $problems -join '; '
+        $ok = if ($Want) { $text -like $Want } else { $problems.Count -eq 0 }
+        Test-Case "ui-smoke: $What" $ok "problems: $text"
+    }
+    Test-Parts 'all parts, all jobs, passes and a known failure pass' @($one, $two) ''
+    Test-Parts 'a missing part fails' @($one) '*part 2 of 2*job3 has no row*job4 has no row*'
+    Test-Parts 'a missing first part fails' @($two) '*part 1 of 2*'
+    Test-Parts 'no part at all fails' @() '*no part*job1 has no row*'
+    Test-Parts 'a repeated job fails' @($one, (New-SamplePart 2 2 @((New-SampleRow 'job2'), (New-SampleRow 'job3'), (New-SampleRow 'job4')))) '*job2 has 2 rows*'
+    Test-Parts 'a job without a row fails' @($one, (New-SamplePart 2 2 @(New-SampleRow 'job3'))) '*job4 has no row*'
+    Test-Parts 'a row for a job the list does not hold fails' @($one, (New-SamplePart 2 2 @((New-SampleRow 'job3'), (New-SampleRow 'job4'), (New-SampleRow 'job9')))) '*job9*'
+    Test-Parts 'a part that did not finish fails' @($one, (New-SamplePart 2 2 @((New-SampleRow 'job3'), (New-SampleRow 'job4')) $false)) '*part 2 of 2 did not finish*'
+    Test-Parts 'a part that reported twice fails' @($one, $two, $two) '*part 2 of 2*2 results*'
+    Test-Parts 'parts that disagree on the count fail' @($one, (New-SamplePart 2 3 @((New-SampleRow 'job3'), (New-SampleRow 'job4')))) '*disagree*'
+    Test-Parts 'a part number beyond the count fails' @($one, $two, (New-SamplePart 3 2 @())) '*part 3 of 2*'
+    Test-Parts 'parts that tested different builds fail' @($one, (New-SamplePart 2 2 @((New-SampleRow 'job3'), (New-SampleRow 'job4')) $true 'bbbb')) '*different builds*'
+    Test-Parts 'an empty part beside full ones passes' @((New-SamplePart 1 3 @()), (New-SamplePart 2 3 @((New-SampleRow 'job1'), (New-SampleRow 'job2'))), (New-SamplePart 3 3 @((New-SampleRow 'job3'), (New-SampleRow 'job4')))) ''
+    foreach ($verdict in 'FAIL', 'ERRORS', 'NO VERDICT', 'TIMEOUT', 'MISSING') {
+        Test-Parts "a $verdict row fails" @($one, (New-SamplePart 2 2 @((New-SampleRow 'job3' $verdict), (New-SampleRow 'job4')))) "*job3: $verdict*"
+    }
+    # A part's rows can all pass while its job did not succeed, such as an upload that was cancelled.
+    foreach ($result in 'failure', 'cancelled', 'skipped', '') {
+        Test-Parts "parts that ended as '$result' fail" @($one, $two) "*ui-shard*'$result'*" 'success' $result
+        Test-Parts "a build that ended as '$result' fails" @($one, $two) "*build*'$result'*" $result
+    }
+
+    # The part files, as the download lays them out.
+    $partsDir = Join-Path $temp 'parts'
+    Save-SuitePart (Join-Path $partsDir 'ui-smoke-2') (New-SamplePart 2 3 @(New-SampleRow 'settings'))
+    Save-SuitePart (Join-Path $partsDir 'ui-smoke-1') (New-SamplePart 1 3 @((New-SampleRow 'tabs'), (New-SampleRow 'edges')))
+    Save-SuitePart (Join-Path $partsDir 'ui-smoke-3') (New-SamplePart 3 3 @())
+    $read = @(Read-SuiteParts $partsDir)
+    $got = ($read | ForEach-Object { "$($_.Shard):$(@($_.Rows).Count)" }) -join ' '
+    Test-Case 'part files are read in part order, with their rows' ($got -eq '1:2 2:1 3:0') $got
+    Test-Case 'a part knows its own folder' ($read[1].Dir -eq (Join-Path $partsDir 'ui-smoke-2')) $read[1].Dir
+    Test-Case 'a row is read back whole' ($read[1].Rows[0].Job -eq 'settings' -and $read[1].Rows[0].Verdict -eq 'PASS' -and $read[1].Finished -eq $true)
+    # The download action puts a single artifact straight into its folder, with no folder of its own.
+    $lone = Join-Path $temp 'lone'
+    Save-SuitePart $lone (New-SamplePart 2 3 @(New-SampleRow 'settings'))
+    $read = @(Read-SuiteParts $lone)
+    Test-Case 'a lone part that lands flat is found' ($read.Count -eq 1 -and $read[0].Shard -eq 2)
+    Test-Case 'a download that found nothing gives no part' (@(Read-SuiteParts (Join-Path $temp 'nothing')).Count -eq 0)
+    Set-Content (Join-Path $partsDir 'ui-smoke-3\part.json') '{ "Shard": 3, "Ro'
+    $read = @(Read-SuiteParts $partsDir 3>$null)
+    Test-Case 'a part file that was cut short is left out, so its part reads as missing' (($read.Shard -join ',') -eq '1,2') ($read.Shard -join ',')
+
+    # The summary of one run and the joined summary share these lines.
+    $exe = Join-Path $temp 'PowerPane.exe'
+    Set-Content $exe 'not a program'
+    $table = @(Format-SuiteTable @(New-SampleRow 'tabs'))
+    $md = @(Format-SuiteSummary 'Sample title' $exe '' 1.5 'PASS (1 jobs)' @(New-SampleRow 'tabs'))
+    Test-Case 'a run summary names its build' ($md -contains "- Build: $(Get-BuildNote $exe).") ($md -join ' / ')
+    Test-Case 'a run summary ends with the table of rows' (($md[-$table.Count..-1] -join "`n") -eq ($table -join "`n")) ($md -join ' / ')
+    Test-Case 'the table holds a header, a rule and one line per row' ($table.Count -eq 3 -and $table[2] -like '| tabs | PASS | 1 |*')
+
+    # The script of the ui-smoke job, from the part files to its exit code.
+    $merge = Join-Path $ui 'ci\merge-shards.ps1'
+    $joined = Join-Path $temp 'joined'
+    foreach ($c in @(@(1, 'tabs', '01-tabs'), @(2, 'settings', '02-settings'))) {
+        $folder = Join-Path $joined "ui-smoke-$($c[0])"
+        $row = New-SampleRow $c[1]; $row.Tag = $c[2]
+        Save-SuitePart $folder (New-SamplePart $c[0] 2 @($row))
+        New-Item -ItemType Directory -Force (Join-Path $folder "app-logs\$($c[2])") | Out-Null
+        Set-Content (Join-Path $folder "app-logs\$($c[2])\debug.log") '2026-01-01 10:00:00.000 [INFO ] {AAAAAAAA} PowerPane starting.'
+    }
+    function Invoke-SampleMerge([string]$Name, [string]$Shards) {
+        $out = Join-Path $temp $Name
+        $stepFile = Join-Path $temp "$Name-step.md"
+        $said = @(& $merge -PartsDir $joined -OutDir $out -List $sampleCi -BuildResult 'success' -ShardResult $Shards -StepSummary $stepFile)
+        $code = $LASTEXITCODE
+        [pscustomobject]@{ Code = $code; Said = ($said -join "`n")
+            Summary = [string](Get-Content (Join-Path $out 'summary.md') -Raw); Step = [string](Get-Content $stepFile -Raw) }
+    }
+    $m = Invoke-SampleMerge 'merge-good' 'success'
+    Test-Case 'two good parts pass' ($m.Code -eq 0 -and $m.Said -like '*SUITE: PASS (2 jobs)*') "exit $($m.Code): $($m.Said)"
+    Test-Case 'the joined summary holds the rows of every part' ($m.Summary -like '*| tabs | PASS |*| settings | PASS |*') $m.Summary
+    # The counts are part of the pattern: a log that was not found still gets a row, 'no log collected'.
+    $logRows = '| 01-tabs | 0 | n/a | 0 | 0 | 0 | 0 | 0 |*| 02-settings | 0 | n/a | 0 | 0 | 0 | 0 | 0 |'
+    Test-Case 'the joined summary holds the app-log table of every part' ($m.Summary -like "*## What the app logged*$logRows*") $m.Summary
+    Test-Case 'the workflow summary gets the same' ($m.Step -like "*| tabs | PASS |*| settings | PASS |*$logRows*") $m.Step
+    $m = Invoke-SampleMerge 'merge-cancelled' 'cancelled'
+    Test-Case 'a cancelled part gives exit code 1' ($m.Code -eq 1 -and $m.Said -like '*SUITE: FAIL*' -and $m.Summary -like '*cancelled*') "exit $($m.Code): $($m.Said)"
+    Remove-Item (Join-Path $joined 'ui-smoke-2') -Recurse -Force
+    $m = Invoke-SampleMerge 'merge-missing' 'success'
+    Test-Case 'a missing part gives exit code 1 and is named' ($m.Code -eq 1 -and $m.Summary -like '*part 2 of 2*' -and $m.Summary -like '*settings has no row*') "exit $($m.Code): $($m.Said)"
 }
 finally {
     if (Test-Path $temp) { Remove-Item $temp -Recurse -Force -ErrorAction SilentlyContinue }
