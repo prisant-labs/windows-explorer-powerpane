@@ -2158,8 +2158,10 @@ namespace PowerPane.Tests
         [TestCase("a temporary name is waiting")]
         [TestCase("the scan's print failed")]
         [TestCase("the new print failed")]
+        [TestCase("both prints failed")]
         [TestCase("the scan left out the styles")]
         [TestCase("the profile changed")]
+        [TestCase("the profile changed and both look the same")]
         [TestCase("the profile changed and changed back")]
         public void RescanIfChanged_NothingToCompare_Scans(string why)
         {
@@ -2209,6 +2211,18 @@ namespace PowerPane.Tests
                     f.Store.ScanOnce();
                     f.Store.TakePrint = GroupStore.ReadPrint;
                 }
+                else if (why == "both prints failed")
+                {
+                    // Two folders that could not be read are not two folders that are equal.
+                    f.Store.TakePrint = root => null;
+                    f.Store.ScanOnce();
+                }
+                else if (why == "the profile changed and both look the same")
+                {
+                    // As when a new profile starts as a copy of this one.
+                    f.Store.TakePrint = root => "same";
+                    f.Store.ScanOnce();
+                }
                 else if (why == "the scan left out the styles") f.Store.ScanOnce(false);
                 else if (why != "no scan yet") f.Store.ScanOnce();
 
@@ -2225,7 +2239,7 @@ namespace PowerPane.Tests
 
                 Assert.That(f.Store.ScanCount, Is.EqualTo(scans + 1));
                 Assert.That(errors.Count, Is.EqualTo(expectedErrors), string.Join("; ", errors));
-                if (why == "the profile changed") Assert.That(Shown(f.Store), Does.StartWith("Beta: "));
+                if (why == "the profile changed" || why == "the profile changed and both look the same") Assert.That(Shown(f.Store), Does.StartWith("Beta: "));
                 else if (why == "a loose shortcut could not be moved") Assert.That(Directory.GetFiles(f.GroupA), Is.Empty);
                 else Assert.That(Shown(f.Store), Does.Contain("Main Name plain (Apollo>01_Alpha)"));
                 Assert.That(File.Exists(pin) || why == "a loose shortcut could not be moved", Is.True);
@@ -2521,6 +2535,24 @@ namespace PowerPane.Tests
 
                     Assert.That(GroupStore.ReadPrint(f.RootA), Is.Not.EqualTo(before), "same name and length, new write time");
                 }
+            }
+        }
+
+        [Test]
+        public void ReadPrint_SeesANewCreationTime()
+        {
+            // A tab sorted by Recently added orders its pins by creation time, which a copy put in a pin's place
+            // changes even when it keeps the name, the length and the write time.
+            using (var f = Edited())
+            {
+                var link = Path.Combine(MainDir(f), "001_Apollo.lnk");
+                var written = File.GetLastWriteTimeUtc(link);
+                var before = GroupStore.ReadPrint(f.RootA);
+
+                File.SetCreationTimeUtc(link, new System.DateTime(2026, 1, 2, 3, 4, 5, System.DateTimeKind.Utc));
+
+                Assert.That(File.GetLastWriteTimeUtc(link), Is.EqualTo(written));
+                Assert.That(GroupStore.ReadPrint(f.RootA), Is.Not.EqualTo(before));
             }
         }
 
