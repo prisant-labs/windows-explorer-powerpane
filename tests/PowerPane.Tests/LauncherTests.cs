@@ -143,7 +143,8 @@ namespace PowerPane.Tests
             Assert.That(_errors[0].Item2, Is.SameAs(failure));
         }
 
-        // The public methods pass these two posts, so this is what keeps a start off the UI thread.
+        // This covers the two default posts only. No test calls the public Open or StartProgram, so
+        // rule 13 in scripts/check-rules.ps1 checks in the source that each passes its post.
         [Test]
         public void DefaultPost_RunsOnTheLaunchLane()
         {

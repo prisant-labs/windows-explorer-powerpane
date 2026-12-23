@@ -386,6 +386,24 @@ foreach ($f in Get-SourceFiles 'PowerPane/UI' @('*.cs')) {
     }
 }
 
+# 13. Launcher's public methods are what keep those starts off the UI thread, and no test calls them,
+#     because they would start a program. So each one must be a single call that passes its default
+#     post: a method handed its own post runs the start on the thread that clicked, and every test
+#     still passes.
+$launcherCode = (Get-Content (Join-Path $root 'PowerPane/Services/Launcher.cs') |
+    ForEach-Object { ($_ -split '//', 2)[0] }) -join "`n"
+$launcherPosts = [ordered]@{
+    'Open(string target)'                              = 'DefaultOpenPost'
+    'StartProgram(string exePath, string arguments)' = 'DefaultStartPost'
+}
+foreach ($signature in $launcherPosts.Keys) {
+    $post = $launcherPosts[$signature]
+    $pattern = 'public static void ' + [regex]::Escape($signature) + '\s*\{\s*\w+\([^;{}]*\b' + $post + '\b[^;{}]*\);\s*\}'
+    if ($launcherCode -cnotmatch $pattern) {
+        $failures.Add("PowerPane/Services/Launcher.cs: the public $signature must be one call that passes $post, so the start runs on the launch lane.")
+    }
+}
+
 if ($failures.Count -gt 0) {
     Write-Host "check-rules: $($failures.Count) violation(s) of the rules in AGENTS.md"
     $failures | ForEach-Object { Write-Host "  $_" }
