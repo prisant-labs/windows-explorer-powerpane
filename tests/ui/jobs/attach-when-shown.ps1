@@ -185,15 +185,7 @@ try {
     $from = (Read-Log).Count
     $hidden = [IntPtr]::Zero
     try {
-        # Explorer can refuse the first request with E_FAIL, as it did once on a GitHub-hosted runner.
-        for ($try = 1; $hidden -eq [IntPtr]::Zero; $try++) {
-            try { $hidden = [IntPtr]([AttachShown]::CreateHidden()) }
-            catch {
-                if ($try -ge 5) { throw }
-                Write-Host "NOTE  making the hidden window failed, try ${try}: $($_.Exception.Message)"
-                Start-Sleep -Seconds 1
-            }
-        }
+        $hidden = [IntPtr]([AttachShown]::CreateHidden())
         [void]$made.Add($hidden.ToInt64())
         [AttachShown]::Navigate('C:\Demo\Reference')
         [void](Wait-Until { [AttachShown]::Tab($hidden) -ne [IntPtr]::Zero -and -not [AttachShown]::Busy() } 10000)
