@@ -32,6 +32,7 @@ dialog-resize     | jobs\dialog-resize.ps1      | 300
 dialog-early-drag | jobs\dialog-early-drag.ps1  | 180
 dialog-narrow-311 | jobs\dialog-narrow-311.ps1  | 150
 tabs              | jobs\tabs.ps1               | 150
+attach-when-shown | jobs\attach-when-shown.ps1  | 300
 settings          | jobs\settings.ps1           | 360
 pin-menus         | jobs\pin-menus.ps1          | 300
 pin-to-top        | jobs\pin-to-top.ps1         | 600
