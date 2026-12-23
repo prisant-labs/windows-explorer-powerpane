@@ -9,10 +9,9 @@
 #      beside at once, by the position test.
 #   3. After a border drag, the job moves two buttons back and nudges the dialog, waits until PowerPane
 #      puts them back, and does it again, until the dialog goes beside or the settling period ends.
-# Cases 2 and 3 play a hostile app. On a build before the fix, three checks should fail: the early drag,
-# and the two checks of the hand-off line, which that build does not write. Both "goes beside" checks
-# should pass there. That is the expectation the job was written to, not a result: the job had not run
-# on such a build when this was written. The clock defect (a tick count that is negative) cannot be
+# Cases 2 and 3 play a hostile app. On a build before the fix, three checks fail: the early drag, and the
+# two checks of the hand-off line, which that build does not write. Both "goes beside" checks pass there
+# (runner, run 51247223720). The clock defect (a tick count that is negative) cannot be
 # shown here, because a Sandbox starts near zero; the unit tests cover it.
 #   pwsh -File tests\ui\sandbox\job.ps1 -Name dialog-early-drag -File tests\ui\jobs\dialog-early-drag.ps1 -TimeoutSec 180
 . C:\PowerPaneKit\suite-lib.ps1
