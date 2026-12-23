@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Reflection;
+using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using PowerPane.Services;
 using NM = PowerPane.Interop.NativeMethods;
@@ -9,6 +11,28 @@ namespace PowerPane.Interop
 {
     /// <summary>How reading an Explorer selection went. Ok with no paths means nothing is selected.</summary>
     internal enum SelectionReadStatus { Ok, TooMany, Failed }
+
+    /// <summary>How sending an Explorer window to a folder ended (#373). Missing means that the window is
+    /// open and Explorer's own list does not contain it, which only two complete reads can show. Closed
+    /// means that the window has gone, Refused that Explorer turned the navigation down, and Incomplete
+    /// that the list could not be read well enough to say.</summary>
+    internal enum NavigateOutcome { Done, Missing, Closed, Refused, Incomplete }
+
+    /// <summary>Whether one entry of the list of Explorer windows settled which window it is.</summary>
+    internal enum EntryVerdict { Read, Unreadable }
+
+    /// <summary>One read of the list of Explorer windows (#373).</summary>
+    internal struct ListRead
+    {
+        /// <summary>True when every entry was read and none was the target, so the target is not in the list.</summary>
+        public bool Complete;
+        public int Entries;
+        public int Unreadable;
+        /// <summary>Entries that gave no answer in time. Always 0 while the entries are read one after another.</summary>
+        public int Unanswered;
+        /// <summary>Why the number of entries could not be read, or null.</summary>
+        public Exception CountError;
+    }
 
     /// <summary>
     /// Drives a specific Explorer window from outside its process. It uses the Shell.Application
@@ -28,30 +52,41 @@ namespace PowerPane.Interop
     {
         /// <summary>Navigate on the navigation lane. Enumerating shell windows is cross-process COM
         /// that blocks for as long as Explorer is busy, and the UI thread shares Explorer's input queue
-        /// in Inside mode, so this must never run there.</summary>
+        /// in Inside mode, so this must never run there. When Explorer does not list the window, the
+        /// folder opens in a new one (#373).</summary>
         public static void NavigateAsync(IntPtr topLevelHwnd, string path)
         {
-            WorkQueue.PostNavigation("navigate-explorer", () => Navigate(topLevelHwnd, path));
+            long clickedMs = NowMs();
+            WorkQueue.PostNavigation("navigate-explorer", () => Fallback.After(Navigate(topLevelHwnd, path), topLevelHwnd, path, clickedMs));
         }
+
+        private static readonly NewWindowFallback Fallback =
+            new NewWindowFallback(OpenNewWindow, NowMs, line => Log.Event("navigate", line));
+
+        /// <summary>Not Environment.TickCount, which turns negative after 24.9 days.</summary>
+        private static long NowMs() { return Stopwatch.GetTimestamp() / (Stopwatch.Frequency / 1000); }
 
         // 0x800700AA is ERROR_BUSY surfaced through COM: the window is mid-operation rather than wrong
         // or gone, so the call is worth making again once the shell has had a moment.
         private const int HResultResourceInUse = unchecked((int)0x800700AA);
 
+        // How long a busy window, or a list without the window, gets before the next try.
+        private const int RetryDelayMs = 250;
+
         /// <summary>Drive Navigate2, retrying once when the shell reports the window busy. Giving up on
         /// a busy window left the click doing nothing at all.</summary>
-        private static bool Navigate2WithRetry(object w, string path)
+        private static void Navigate2WithRetry(object w, string path)
         {
             for (int attempt = 0; ; attempt++)
             {
                 try
                 {
                     Call(w, "Navigate2", path);
-                    return true;
+                    return;
                 }
                 catch (Exception ex) when (attempt == 0 && IsBusy(ex))
                 {
-                    System.Threading.Thread.Sleep(250);
+                    System.Threading.Thread.Sleep(RetryDelayMs);
                 }
             }
         }
@@ -65,62 +100,141 @@ namespace PowerPane.Interop
         }
 
         /// <summary>Navigate the Explorer window identified by topLevelHwnd to path, in place.</summary>
-        public static bool Navigate(IntPtr topLevelHwnd, string path)
+        public static NavigateOutcome Navigate(IntPtr topLevelHwnd, string path)
         {
             long traced = PerfTrace.ShellCallBegin("ExplorerNavigate");
-            bool ok = false;
-            try { ok = NavigateCore(topLevelHwnd, path); return ok; }
-            finally { PerfTrace.ShellCallEnd("ExplorerNavigate", traced, ok); }
+            var outcome = NavigateOutcome.Incomplete;
+            try { outcome = NavigateCore(topLevelHwnd, path); return outcome; }
+            finally { PerfTrace.ShellCallEnd("ExplorerNavigate", traced, outcome == NavigateOutcome.Done); }
         }
 
-        private static bool NavigateCore(IntPtr topLevelHwnd, string path)
+        private static NavigateOutcome NavigateCore(IntPtr topLevelHwnd, string path)
         {
-            if (string.IsNullOrEmpty(path)) return false;
+            if (string.IsNullOrEmpty(path)) return NavigateOutcome.Refused;
             Log.Activity("explorer navigate to " + path);
+            if (!CanNavigate(topLevelHwnd))
+            {
+                Log.Event("navigate", ClosedLine(topLevelHwnd, path));
+                return NavigateOutcome.Closed;
+            }
 
-            object shell = null, windows = null;
+            object shell = null, windows = null, w = null;
             try
             {
                 var shellType = Type.GetTypeFromProgID("Shell.Application");
                 if (shellType == null)
                 {
                     Log.Event("navigate", "Shell.Application is not registered, so in-place navigation is unavailable.");
-                    return false;
+                    return NavigateOutcome.Incomplete;
                 }
                 shell = Activator.CreateInstance(shellType);
                 windows = Call(shell, "Windows");
-                if (windows == null) return false;
+                var last = new ListRead();
+                if (windows == null)
+                {
+                    LogIncomplete(last, path);
+                    return NavigateOutcome.Incomplete;
+                }
 
-                object w = null;
+                // A failed lookup throws past this to the outer catch, so it never reads as a refusal.
+                var found = FindWithRetry(
+                    () => { w = FindActiveTab(windows, topLevelHwnd, out last); return last; },
+                    () => w != null,
+                    () => System.Threading.Thread.Sleep(RetryDelayMs),
+                    () => CanNavigate(topLevelHwnd));
+                switch (found)
+                {
+                    case NavigateOutcome.Missing:
+                        Log.Event("navigate", "no Explorer window matched hwnd " + topLevelHwnd.ToString("X") +
+                            " in two complete reads (" + last.Entries + " entries).");
+                        return found;
+                    case NavigateOutcome.Closed:
+                        Log.Event("navigate", ClosedLine(topLevelHwnd, path));
+                        return found;
+                    case NavigateOutcome.Incomplete:
+                        LogIncomplete(last, path);
+                        return found;
+                }
+
                 try
                 {
-                    w = FindActiveTab(windows, topLevelHwnd);
-                    if (w == null)
-                    {
-                        Log.Event("navigate", "no Explorer window matched hwnd " + topLevelHwnd.ToString("X") +
-                            ", so '" + path + "' was not opened in place.");
-                        return false;
-                    }
-                    return Navigate2WithRetry(w, path);
+                    Navigate2WithRetry(w, path);
+                    return NavigateOutcome.Done;
                 }
                 catch (Exception ex)
                 {
+                    if (!CanNavigate(topLevelHwnd))
+                    {
+                        Log.Event("navigate", ClosedLine(topLevelHwnd, path), ex);
+                        return NavigateOutcome.Closed;
+                    }
                     Log.Event("navigate", "Navigate2 failed for '" + path + "'", ex);
-                    return false;
+                    return NavigateOutcome.Refused;
                 }
-                finally { Release(w); }
             }
             catch (Exception ex)
             {
                 Log.Event("navigate", "in-place navigation failed for '" + path + "'", ex);
-                return false;
+                return NavigateOutcome.Incomplete;
             }
             finally
             {
+                Release(w);
                 Release(windows);
                 Release(shell);
             }
         }
+
+        private static string ClosedLine(IntPtr topLevelHwnd, string path)
+        {
+            return "window " + topLevelHwnd.ToString("X") + " closed before '" + path + "' could open in it.";
+        }
+
+        private static void LogIncomplete(ListRead read, string path)
+        {
+            string line = "the list of Explorer windows could not be read (" + (read.Unreadable + read.Unanswered) +
+                " of " + read.Entries + " entries), so '" + path + "' was not opened in place.";
+            if (read.CountError == null) Log.Event("navigate", line);
+            else Log.Event("navigate", line, read.CountError);
+        }
+
+        private static bool CanNavigate(IntPtr topLevelHwnd)
+        {
+            bool isWindow = NM.IsWindow(topLevelHwnd);
+            return CanNavigate(isWindow, isWindow ? NM.ClassOf(topLevelHwnd) : null);
+        }
+
+        /// <summary>True while the handle is still an Explorer window. The class matters because Windows
+        /// gives the handle of a closed window to a new one, which may belong to any program.</summary>
+        internal static bool CanNavigate(bool isWindow, string className)
+        {
+            return isWindow && (className == "CabinetWClass" || className == "ExploreWClass");
+        }
+
+        /// <summary>The most reads of the list for one click.</summary>
+        private const int MaxListReads = 3;
+
+        /// <summary>
+        /// Reads the list of Explorer windows until the target is found or is proven missing. Done means
+        /// found, not yet navigated. One read is not enough to call an open window missing, because a new
+        /// window's pane can appear before Explorer lists the window. The last look at the handle is there
+        /// because a closing window can leave the list first (#373).
+        /// </summary>
+        internal static NavigateOutcome FindWithRetry(Func<ListRead> read, Func<bool> matched, Action wait, Func<bool> canNavigate)
+        {
+            int completeReads = 0;
+            for (int i = 0; i < MaxListReads; i++)
+            {
+                if (i > 0) wait();
+                bool complete = read().Complete;
+                if (matched()) return NavigateOutcome.Done;
+                if (complete) completeReads++;
+                if (IsProvenMissing(completeReads)) return canNavigate() ? NavigateOutcome.Missing : NavigateOutcome.Closed;
+            }
+            return NavigateOutcome.Incomplete;
+        }
+
+        internal static bool IsProvenMissing(int completeReadsWithoutTarget) { return completeReadsWithoutTarget >= 2; }
 
         /// <summary>The folder currently shown in the Explorer window with this top-level HWND, or null.</summary>
         public static string GetCurrentPath(IntPtr topLevelHwnd)
@@ -258,6 +372,17 @@ namespace PowerPane.Interop
         /// </summary>
         private static object FindActiveTab(object windows, IntPtr topLevelHwnd)
         {
+            ListRead read;
+            object w = FindActiveTab(windows, topLevelHwnd, out read);
+            // The callers of this overload log a list that cannot be counted, and they still do.
+            if (read.CountError != null) ExceptionDispatchInfo.Capture(read.CountError).Throw();
+            return w;
+        }
+
+        /// <summary>The same, and says how well the list was read, for the caller that must tell a window
+        /// Explorer does not list from a list it could not read (#373).</summary>
+        private static object FindActiveTab(object windows, IntPtr topLevelHwnd, out ListRead read)
+        {
             long target = topLevelHwnd.ToInt64();
             var matches = new List<object>();
             try
@@ -266,20 +391,7 @@ namespace PowerPane.Interop
                 long secondTab = firstTab == IntPtr.Zero ? 0
                     : NM.FindWindowEx(topLevelHwnd, firstTab, "ShellTabWindowClass", null).ToInt64();
                 bool firstMatchWins = HasAtMostOneTab(secondTab);
-                int count = ToInt(Get(windows, "Count"));
-                for (int i = 0; i < count; i++)
-                {
-                    object w = null;
-                    try { w = Call(windows, "Item", i); }
-                    catch { }
-                    if (w == null) continue;
-                    if (HwndOf(w) == target)
-                    {
-                        matches.Add(w);
-                        if (firstMatchWins) break;
-                    }
-                    else Release(w);
-                }
+                read = ReadMatches(windows, target, firstMatchWins, matches);
                 if (matches.Count == 0) return null;
 
                 int pick = 0;
@@ -298,6 +410,97 @@ namespace PowerPane.Interop
             {
                 foreach (var m in matches) Release(m);
             }
+        }
+
+        /// <summary>
+        /// Reads the list one entry after another and adds every entry of the target window to
+        /// <paramref name="matches"/>. The caller releases those; all others are released here.
+        ///
+        /// Complete is what lets a caller say that a window is not in the list, so anything that could have
+        /// hidden it clears the flag: a count or an entry that could not be read, or a count that changed
+        /// meanwhile, because a window closing mid-read shifts the list and an entry is then skipped without
+        /// any error. A read that found the target leaves Complete false and does not count again, since
+        /// nobody asks then (#373).
+        /// </summary>
+        internal static ListRead ReadMatches(object windows, long target, bool firstMatchWins, List<object> matches)
+        {
+            var read = new ListRead();
+            int count, countAfter;
+            if (!TryCount(windows, out count, out read.CountError)) return read;
+            read.Entries = count;
+            for (int i = 0; i < count; i++)
+            {
+                object w;
+                long hwnd;
+                if (ReadEntry(windows, i, out w, out hwnd) == EntryVerdict.Unreadable) read.Unreadable++;
+                if (hwnd != 0 && hwnd == target)
+                {
+                    matches.Add(w);
+                    if (firstMatchWins) return read;
+                }
+                else Release(w);
+            }
+            Exception ignored;
+            read.Complete = matches.Count == 0 && read.Unreadable == 0 &&
+                TryCount(windows, out countAfter, out ignored) && countAfter == count;
+            return read;
+        }
+
+        /// <summary>False when the list does not give its number of entries, which is not the same as an
+        /// empty list.</summary>
+        private static bool TryCount(object windows, out int count, out Exception error)
+        {
+            count = 0;
+            error = null;
+            try
+            {
+                object value = Get(windows, "Count");
+                if (value == null) return false;
+                count = Convert.ToInt32(value);
+                return true;
+            }
+            catch (Exception ex) { error = ex; return false; }
+        }
+
+        /// <summary>Reads one entry: its shell window, which the caller releases whatever the verdict, and
+        /// its window handle, or 0. Handle 0 is unreadable because Explorer lists a window before it has
+        /// set the handle.</summary>
+        internal static EntryVerdict ReadEntry(object windows, int index, out object window, out long hwnd)
+        {
+            window = null;
+            hwnd = 0;
+            try { window = Call(windows, "Item", index); }
+            catch { return EntryVerdict.Unreadable; }
+            if (window == null) return EntryVerdict.Unreadable;
+            try { hwnd = Convert.ToInt64(Get(window, "HWND")); }
+            catch (Exception ex) { return SettlesEntry(ex) ? EntryVerdict.Read : EntryVerdict.Unreadable; }
+            return hwnd != 0 ? EntryVerdict.Read : EntryVerdict.Unreadable;
+        }
+
+        // Errors from reading HWND that still say the entry is not the target. The first two mean that it
+        // has no such member, as an Internet Explorer frame does not. The others mean that its program is
+        // gone, and the target window is alive.
+        private static readonly int[] SettlingErrors =
+        {
+            unchecked((int)0x80020003),   // DISP_E_MEMBERNOTFOUND
+            unchecked((int)0x80020006),   // DISP_E_UNKNOWNNAME
+            unchecked((int)0x800706BA),   // RPC_S_SERVER_UNAVAILABLE
+            unchecked((int)0x80010108),   // RPC_E_DISCONNECTED
+            unchecked((int)0x80010007),   // RPC_E_SERVER_DIED
+            unchecked((int)0x80010012),   // RPC_E_SERVER_DIED_DNE
+            unchecked((int)0x800401FD),   // CO_E_OBJNOTCONNECTED
+        };
+
+        /// <summary>True when this error from an entry's HWND settles that the entry is not the target.
+        /// Without it, one permanently odd entry would keep every read incomplete. It is for HWND only:
+        /// from Item or Count the same errors mean that the list itself has gone. Walks the inner
+        /// exceptions, because a late-bound call wraps the COM error.</summary>
+        internal static bool SettlesEntry(Exception hwndError)
+        {
+            for (var e = hwndError; e != null; e = e.InnerException)
+                if (e is MissingMemberException || Array.IndexOf(SettlingErrors, e.HResult) >= 0)
+                    return true;
+            return false;
         }
 
         /// <summary>More tab windows than this are not read. It only bounds the walk; no real window
@@ -487,21 +690,24 @@ namespace PowerPane.Interop
             return null;
         }
 
-        /// <summary>Open a folder in a brand new Explorer window (used by "Open in new window").</summary>
-        public static void OpenNewWindow(string path)
+        /// <summary>Open a folder in a brand new Explorer window (used by "Open in new window"). False when
+        /// explorer.exe could not be started.</summary>
+        public static bool OpenNewWindow(string path)
         {
             try
             {
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                Process.Start(new ProcessStartInfo
                 {
                     FileName = "explorer.exe",
                     Arguments = "\"" + path + "\"",
                     UseShellExecute = true
                 });
+                return true;
             }
             catch (Exception ex)
             {
                 Log.Event("navigate", "opening '" + path + "' in a new window failed", ex);
+                return false;
             }
         }
 
@@ -527,14 +733,6 @@ namespace PowerPane.Interop
         {
             if (target == null) return null;
             return target.GetType().InvokeMember(member, GetFlags, null, target, null);
-        }
-
-        /// <summary>The window handle of a shell window. Items that are not Explorer windows, such as an
-        /// Internet Explorer frame, throw here rather than returning a handle.</summary>
-        private static long HwndOf(object w)
-        {
-            try { return Convert.ToInt64(Get(w, "HWND")); }
-            catch { return 0; }
         }
 
         private static int ToInt(object v)
