@@ -116,16 +116,13 @@ namespace PowerPane.Explorer
             long tab = NM.FindWindowEx(hwnd, IntPtr.Zero, "ShellTabWindowClass", null).ToInt64();
             string title = NM.TextOf(hwnd);
             int now = Environment.TickCount;
-            if (fromPoll && !_askAgain && !ShouldQuery(hwnd == _queriedHwnd, tab == _queriedTab,
+            if (fromPoll && !PollDue(hwnd == _queriedHwnd, tab == _queriedTab,
                     string.Equals(title, _queriedTitle, StringComparison.Ordinal), unchecked(now - _queriedTick)))
                 return;
             _queriedHwnd = hwnd;
             _queriedTab = tab;
             _queriedTitle = title;
             _queriedTick = now;
-
-            // Cleared before the query goes out, so only that query's own answer can set it again.
-            _askAgain = false;
             BeginQuery(hwnd);
         }
 
@@ -136,6 +133,8 @@ namespace PowerPane.Explorer
             // Taken before the job waits for Explorer, so a move reported while it waits shows.
             object token = WindowFolderHistory.Token(hwnd);
             _busy = true;
+            // Cleared before the query goes out, so only this query's own answer can set it again.
+            _askAgain = false;
             _post(() =>
             {
                 try
@@ -162,10 +161,18 @@ namespace PowerPane.Explorer
             });
         }
 
-        /// <summary>Whether a poll tick should run the COM query. Any change to the window, its front tab,
-        /// or its title queries at once. Otherwise the query still runs every RefreshMs, which catches a
-        /// move between two folders with the same name, since the title shows only the folder's name.
-        /// Activation events never ask: they always query.</summary>
+        /// <summary>Whether this poll tick queries. A dropped answer asks again even when nothing visible
+        /// has changed (#374), and otherwise ShouldQuery decides. Not static, so a test sees it read the
+        /// flag that the query job sets.</summary>
+        internal bool PollDue(bool sameWindow, bool sameTab, bool sameTitle, int msSinceLastQuery)
+        {
+            return _askAgain || ShouldQuery(sameWindow, sameTab, sameTitle, msSinceLastQuery);
+        }
+
+        /// <summary>Whether what a poll tick sees calls for the COM query. Any change to the window, its
+        /// front tab, or its title queries at once. Otherwise the query still runs every RefreshMs, which
+        /// catches a move between two folders with the same name, since the title shows only the folder's
+        /// name. Activation events never ask: they always query.</summary>
         internal static bool ShouldQuery(bool sameWindow, bool sameTab, bool sameTitle, int msSinceLastQuery)
         {
             if (!sameWindow || !sameTab || !sameTitle) return true;

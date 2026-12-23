@@ -140,6 +140,29 @@ namespace PowerPane.Tests
         }
 
         [Test]
+        public void PollDue_AfterADroppedAnswer_AsksOnceMore()
+        {
+            var window = new IntPtr(0x7E5806);
+            WindowFolderHistory.Record(window, @"C:\Demo\Old");
+            var h = new Harness { Read = w => @"C:\Demo\Old" };
+            h.Tracker.BeginQuery(window);
+            WindowFolderHistory.Record(window, @"C:\Demo\New");
+            Assert.That(h.Tracker.PollDue(true, true, true, 2000), Is.False, "before an answer is dropped");
+
+            h.RunQuery();
+
+            Assert.That(h.Tracker.PollDue(true, true, true, 2000), Is.True,
+                "nothing visible changed, but the answer was dropped");
+
+            // The next query clears the request before it goes out. Left set, every tick would ask Explorer
+            // again for as long as PowerPane runs, which is the traffic #39 removed.
+            h.Tracker.BeginQuery(window);
+
+            Assert.That(h.Tracker.AskAgain, Is.False);
+            Assert.That(h.Tracker.PollDue(true, true, true, 2000), Is.False);
+        }
+
+        [Test]
         public void BeginQuery_CurrentAnswer_IsRecorded()
         {
             var window = new IntPtr(0x7E5804);
