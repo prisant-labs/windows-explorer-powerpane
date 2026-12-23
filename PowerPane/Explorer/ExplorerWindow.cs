@@ -227,8 +227,7 @@ namespace PowerPane.Explorer
             if (w <= width + 40 || h <= 0) return; // too small to split sanely
             // Counted here and not in ProbeStrip, which measures every 5 s and would miss a window
             // that was resized and put back in between (#375).
-            if (WidthChanged(_lastClientW, w)) _stripWidthChanges++;
-            _lastClientW = w;
+            CountWidthChange(client, ref _lastClientW, ref _stripWidthChanges);
 
             int top = MeasureContentTop(client, _passHosts);
 
@@ -408,6 +407,15 @@ namespace PowerPane.Explorer
         internal static bool WidthChanged(int lastWidth, int width)
         {
             return lastWidth > 0 && width != lastWidth;
+        }
+
+        /// <summary>Counts a layout pass that found a new width, and keeps the width for the next pass. It
+        /// takes the whole rectangle, so a test can show that a new height alone counts nothing.</summary>
+        internal static void CountWidthChange(NM.RECT client, ref int lastWidth, ref int changes)
+        {
+            int width = client.Width;
+            if (WidthChanged(lastWidth, width)) changes++;
+            lastWidth = width;
         }
 
         /// <summary>Whether a reported strip has outlived a width change. True once, on the second strip

@@ -263,8 +263,21 @@ namespace PowerPane.Tests
         [Test]
         public void WidthChanged_HeightOnly_IsFalse()
         {
-            // Only the width is passed, so a pass that found a new height compares equal widths.
             Assert.That(ExplorerWindow.WidthChanged(1280, 1280), Is.False);
+            int last = 0, changes = 0;
+            ExplorerWindow.CountWidthChange(new NativeMethods.RECT { Right = 1280, Bottom = 720 }, ref last, ref changes);
+            ExplorerWindow.CountWidthChange(new NativeMethods.RECT { Right = 1280, Bottom = 900 }, ref last, ref changes);
+            Assert.That(changes, Is.EqualTo(0));
+        }
+
+        [Test]
+        public void CountWidthChange_CountsEachNewWidthOnce()
+        {
+            int last = 0, changes = 0;
+            foreach (int width in new[] { 1280, 900, 900, 1280 })
+                ExplorerWindow.CountWidthChange(new NativeMethods.RECT { Right = width, Bottom = 720 }, ref last, ref changes);
+            Assert.That(changes, Is.EqualTo(2), "a window that was resized and put back changed twice");
+            Assert.That(last, Is.EqualTo(1280));
         }
 
         [Test]
