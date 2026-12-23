@@ -14,6 +14,38 @@ namespace PowerPane.Tests
     [TestFixture]
     public class ExplorerWatcherTests
     {
+        // ---- the "pane shown" and "attach pass" lines (#378) ------------------
+
+        [Test]
+        public void FormatPaneShown_HoldsNumbersOnly()
+        {
+            // The whole line is fixed words, a handle and numbers, so no title or path can ride along.
+            Assert.That(ExplorerWindow.FormatPaneShown(new IntPtr(0x1A2B), 84, 61),
+                Is.EqualTo("pane shown cabinet=1A2B shownToPane=84ms attachToPane=61ms"));
+        }
+
+        [Test]
+        public void FormatPaneShown_SaysUnknownWhenNoShowEventWasSeen()
+        {
+            Assert.That(ExplorerWindow.FormatPaneShown(new IntPtr(0x1A2B), -1, 61),
+                Is.EqualTo("pane shown cabinet=1A2B shownToPane=unknown attachToPane=61ms"));
+        }
+
+        [Test]
+        public void ElapsedMs_IsUnknownWithoutAStartStamp()
+        {
+            // Stopwatch stamps count at the machine's own rate, so the rate is part of the sum.
+            Assert.That(ExplorerWindow.ElapsedMs(5000, 7500, 10000), Is.EqualTo(250));
+            Assert.That(ExplorerWindow.ElapsedMs(0, 7500, 10000), Is.EqualTo(-1));
+        }
+
+        [Test]
+        public void FormatAttachPass_HoldsNumbersOnly()
+        {
+            Assert.That(ExplorerWatcher.FormatAttachPass(12, new IntPtr(0x1A2B), 5),
+                Is.EqualTo("attach pass=12 cabinet=1A2B queued=5"));
+        }
+
         [Test]
         public void DragYieldActive_WithinCap_IsTrue()
         {

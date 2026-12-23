@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Threading;
 using System.Windows.Interop;
 using System.Windows.Threading;
@@ -23,6 +24,12 @@ namespace PowerPane.Explorer
 
         private readonly Dictionary<IntPtr, ExplorerWindow> _windows = new Dictionary<IntPtr, ExplorerWindow>();
         private readonly Dictionary<IntPtr, int> _pending = new Dictionary<IntPtr, int>();
+        // When each folder window that has no pane yet was shown, as Stopwatch stamps, for the "pane shown"
+        // line (#378). Entries leave with the window's place in _pending, or when the window closes.
+        private readonly Dictionary<IntPtr, long> _shown = new Dictionary<IntPtr, long>();
+        // Numbers each run of OnRetryTick's loop. Static, so a watcher that a settings change replaces
+        // does not start the numbers again within one log session.
+        private static int _attachPass;
 
         private WinEventHook _lifecycleHook;   // CREATE / DESTROY / SHOW
         private WinEventHook _locationHook;     // LOCATIONCHANGE
@@ -191,6 +198,7 @@ namespace PowerPane.Explorer
                     Log.Info("Explorer window closed " + hwnd.ToString("X"));
                 }
                 _pending.Remove(hwnd);
+                _shown.Remove(hwnd);
                 return;
             }
 
@@ -207,8 +215,27 @@ namespace PowerPane.Explorer
             }
 
             if (!IsExplorerFolder(hwnd)) return;
+            // Before the held-window return, because a window that Windows preloads hidden is already held
+            // when it is shown. This only notes the time: the pane still appears when it did before (#378).
+            if (eventType == NM.EVENT_OBJECT_SHOW) NoteShown(hwnd);
             if (_windows.ContainsKey(hwnd)) return;
             QueueAttach(hwnd);
+        }
+
+        private void NoteShown(IntPtr hwnd)
+        {
+            long now = Stopwatch.GetTimestamp();
+            ExplorerWindow held;
+            if (_windows.TryGetValue(hwnd, out held)) held.NoteShown(now);
+            else _shown[hwnd] = now;
+        }
+
+        /// <summary>The line written after each attach (#378): the number of the pass that built the pane,
+        /// and how many windows were queued when that pass began. A handle and numbers only.</summary>
+        internal static string FormatAttachPass(int pass, IntPtr cabinet, int queued)
+        {
+            var c = System.Globalization.CultureInfo.InvariantCulture;
+            return "attach pass=" + pass.ToString(c) + " cabinet=" + cabinet.ToString("X") + " queued=" + queued.ToString(c);
         }
 
         private void OnLocationEvent(uint eventType, IntPtr hwnd, int idObject, int idChild, uint thread)
@@ -303,6 +330,8 @@ namespace PowerPane.Explorer
         {
             if (_pending.Count == 0) { _retryTimer.Stop(); return; }
 
+            int pass = ++_attachPass;
+            int queued = _pending.Count;
             var done = new List<IntPtr>();
             // Copy keys so we can mutate the dictionary while iterating.
             foreach (var hwnd in new List<IntPtr>(_pending.Keys))
@@ -312,6 +341,8 @@ namespace PowerPane.Explorer
 
                 var win = new ExplorerWindow(hwnd);
                 win.OnFirstShown = () => Burst(); // hold the split briefly the moment the strip first appears
+                long shownAt;
+                if (_shown.TryGetValue(hwnd, out shownAt)) win.NoteShown(shownAt); // before TryAttach can show the pane
                 bool attached;
                 string step = UiStep.Enter("pane-attach");
                 try { attached = win.TryAttach(); }
@@ -320,8 +351,11 @@ namespace PowerPane.Explorer
                 {
                     _windows[hwnd] = win;
                     TrackAttached(win, true);
+                    // A show event can arrive while the pane is being built, before the window is held.
+                    if (_shown.TryGetValue(hwnd, out shownAt)) win.NoteShown(shownAt);
                     Burst();
                     done.Add(hwnd);
+                    Log.Info(FormatAttachPass(pass, hwnd, queued));
                 }
                 else
                 {
@@ -337,7 +371,7 @@ namespace PowerPane.Explorer
                 }
             }
 
-            foreach (var h in done) _pending.Remove(h);
+            foreach (var h in done) { _pending.Remove(h); _shown.Remove(h); }
             if (_pending.Count == 0) _retryTimer.Stop();
         }
 
@@ -458,6 +492,7 @@ namespace PowerPane.Explorer
             }
             _windows.Clear();
             _pending.Clear();
+            _shown.Clear();
 
             try { _lifecycleHook?.Dispose(); } catch { }
             try { _locationHook?.Dispose(); } catch { }
