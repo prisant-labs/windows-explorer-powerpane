@@ -73,6 +73,11 @@ jobs:
       # The runner script refuses to run anywhere but a GitHub-hosted runner, because the kit deletes
       # PowerPane's data and drives the desktop. The jobs themselves run under Windows PowerShell 5.1.
       # The number of parts comes from the matrix, so the two cannot disagree.
+      - name: Throwaway, break part 2 on purpose
+        if: matrix.shard == 2
+        shell: pwsh
+        run: exit 1
+
       - name: Run one part of the UI suite
         shell: pwsh
         run: ./tests/ui/ci/run-on-runner.ps1 -Exe "$env:RUNNER_TEMP\app\PowerPane.exe" -OutDir "$env:RUNNER_TEMP\ui-smoke" -Shard ${{ matrix.shard }} -Of ${{ strategy.job-total }}
