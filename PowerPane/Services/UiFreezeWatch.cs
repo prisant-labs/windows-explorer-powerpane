@@ -50,8 +50,8 @@ namespace PowerPane.Services
     /// sleep, so the ping that was out says nothing about the UI thread. It is void: counted, not judged.
     /// No new ping goes out until a void one has run, so a hang that starts in that moment is not seen.
     /// Menus, drags and message boxes run loops that keep handling posted messages, so they are no freeze.
-    /// One case is an exception: a drag held still after its first mouse move handles none until the next
-    /// move. It is logged, and its step says "drag".
+    /// One case is an exception: a drag held still right after the mouse move that starts it handles none
+    /// until the next move. It is logged, and its step says "drag".
     /// </summary>
     internal sealed class UiFreezeWatch
     {

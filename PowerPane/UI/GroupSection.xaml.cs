@@ -944,9 +944,9 @@ namespace PowerPane.UI
 
         private void EndMaybeDrag() { _maybeDrag = false; _pressedSource = null; }
 
-        // Every drag of the pane goes through here, so a freeze line written during one says "step drag" (#375).
-        // The drag's own loop runs no posted work until the mouse moves a second time. A drag held still after
-        // its first move therefore reads as a freeze, though the pane and Explorer still answer messages.
+        // Every drag the pane starts goes through here, so a freeze line written during one says "step drag"
+        // (#375). Posted work was seen not to run between the move that starts the drag and the next move. A
+        // drag held still there reads as a freeze, though the pane and Explorer still answer sent messages.
         private static void RunDrag(DependencyObject source, DataObject data)
         {
             string step = UiStep.Enter("drag");
