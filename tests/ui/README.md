@@ -12,7 +12,7 @@ Before this suite, the UI checks were separate scripts that someone ran by hand,
 
 ## What the suite checks
 
-The suite is a list of jobs. The runner runs most of them; `header-double-click` and `tab-style`, the newest, join it after their first pass there. Each job covers one area and makes many separate checks.
+The suite is a list of jobs. The runner runs most of them; `header-double-click`, `tab-style` and `ui-freeze`, the newest, join it once they have passed there. Each job covers one area and makes many separate checks.
 
 | Area | What a person would notice if it broke |
 |---|---|
@@ -24,6 +24,7 @@ The suite is a list of jobs. The runner runs most of them; `header-double-click`
 | Profiles | Duplicating a profile, or hiding one from the profile row, goes wrong. |
 | Clicks and quick actions | A click, middle-click or Ctrl+click on a pinned folder does the wrong thing, or a quick action or custom command fails. |
 | Themes | The pane's colour does not follow dark mode or high contrast. |
+| Freezes | PowerPane stops answering for a moment and its log does not say so, or the log reports a freeze that nobody had. |
 | The beside pane | The pane that sits beside a window falls behind while the window is dragged. |
 
 ## Where it runs

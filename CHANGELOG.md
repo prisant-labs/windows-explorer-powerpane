@@ -9,6 +9,8 @@
 ### Changed
 - A double-click on a tab or a group's name now expands or collapses the group by default, instead of renaming it. Rename is still in each tab's and group's menu, and choosing **Rename** in the new setting brings the old gesture back ([#368](https://github.com/prisant-labs/windows-explorer-powerpane/issues/368)).
 - The log now says which background job was slow or failed. The check for a job still running after five seconds now runs every second instead of every five, so a job of about six seconds is no longer missed while it runs ([#375](https://github.com/prisant-labs/windows-explorer-powerpane/issues/375)).
+- The log now says when PowerPane itself stopped answering for half a second or more, for how long, and which known slow step it was in. The lines hold numbers and fixed words only, never a folder name ([#375](https://github.com/prisant-labs/windows-explorer-powerpane/issues/375)).
+- The log now says when the blank strip beside the file list was still there after a window's width changed. Before, such a strip logged nothing until it went away ([#375](https://github.com/prisant-labs/windows-explorer-powerpane/issues/375)).
 
 ### Fixed
 - A double-click on the arrow of a group with several tabs toggles the group once. Before, it closed the group and opened it again ([#368](https://github.com/prisant-labs/windows-explorer-powerpane/issues/368)).

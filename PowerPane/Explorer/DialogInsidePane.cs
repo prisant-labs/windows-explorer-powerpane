@@ -126,6 +126,7 @@ namespace PowerPane.Explorer
             AttachErrorStage = null;
             AttachErrorCode = 0;
             string stage = "placing the dialog";
+            string step = UiStep.Enter("dialog-attach");
             try
             {
                 int newW;
@@ -238,6 +239,7 @@ namespace PowerPane.Explorer
                 Restore();
                 return false;
             }
+            finally { UiStep.Leave(step); }
         }
 
         /// <summary>The Win32 error code carried by an exception or any exception inside it, or 0.
@@ -554,8 +556,9 @@ namespace PowerPane.Explorer
 
             int moved;
             _applying = true;
+            string step = UiStep.Enter("dialog-layout");
             try { CaptureNewChildren(); moved = ShiftChildren(); }
-            finally { _applying = false; }
+            finally { UiStep.Leave(step); _applying = false; }
 
             bool hostResized = false;
             NM.RECT client, host;

@@ -225,6 +225,9 @@ namespace PowerPane.Explorer
             int h = client.Height;
             int width = EffWidth();
             if (w <= width + 40 || h <= 0) return; // too small to split sanely
+            // Counted here and not in ProbeStrip, which measures every 5 s and would miss a window
+            // that was resized and put back in between (#375).
+            CountWidthChange(client, ref _lastClientW, ref _stripWidthChanges);
 
             int top = MeasureContentTop(client, _passHosts);
 
@@ -285,6 +288,7 @@ namespace PowerPane.Explorer
             }
 
             _applying = true;
+            string step = UiStep.Enter("layout");
             try
             {
                 // Independent SetWindowPos calls, NOT a DeferWindowPos batch. DeferWindowPos cannot
@@ -307,6 +311,7 @@ namespace PowerPane.Explorer
             }
             finally
             {
+                UiStep.Leave(step);
                 _applying = false;
             }
 
@@ -342,6 +347,10 @@ namespace PowerPane.Explorer
         private bool _stripReported;            // "appeared" was logged and "gone" has not been
         private int _stripClientW, _stripClientH; // client size when "appeared" was logged
         private IntPtr _stripStepView;          // the DefView the run and reported state describe (#346)
+        private int _lastClientW;               // client width at the last layout pass, 0 before the first
+        private int _stripWidthChanges;         // width changes since "appeared" was logged (#375)
+        private int _stripSurvivedRun;          // consecutive strip measurements since the first of them
+        private bool _stripSurvivedLogged;
 
         /// <summary>The run and the reported state describe one DefView. When the view being measured is
         /// not the one they were built on (another tab came to the front, or a navigation made a new
@@ -393,6 +402,43 @@ namespace PowerPane.Explorer
             return StripEvent.Appeared;
         }
 
+        /// <summary>Whether the client width differs from the one before. The first measurement is no
+        /// change. A height change does not count, because the strip is a horizontal offset.</summary>
+        internal static bool WidthChanged(int lastWidth, int width)
+        {
+            return lastWidth > 0 && width != lastWidth;
+        }
+
+        /// <summary>Counts a layout pass that found a new width, and keeps the width for the next pass. It
+        /// takes the whole rectangle, so a test can show that a new height alone counts nothing.</summary>
+        internal static void CountWidthChange(NM.RECT client, ref int lastWidth, ref int changes)
+        {
+            int width = client.Width;
+            if (WidthChanged(lastWidth, width)) changes++;
+            lastWidth = width;
+        }
+
+        /// <summary>Whether a reported strip has outlived a width change. True once, on the second strip
+        /// measurement in a row after one, because the first can come before Explorer has laid the window
+        /// out again. Until this, a strip that a resize did not heal logged nothing (#375).</summary>
+        internal static bool StripSurvived(int offset, int paneWidth, int widthChangesSinceAppear, ref int run, ref bool logged)
+        {
+            if (logged || widthChangesSinceAppear <= 0 || !IsStripOffset(offset, paneWidth)) { run = 0; return false; }
+            run++;
+            if (run < 2) return false;
+            logged = true;
+            return true;
+        }
+
+        /// <summary>Forgets the width changes and the survived state, for a strip that just appeared or
+        /// ended, and for a view that was not the one measured last.</summary>
+        internal static void StripSurvivedReset(ref int run, ref bool logged, ref int changes)
+        {
+            run = 0;
+            logged = false;
+            changes = 0;
+        }
+
         /// <summary>Called from the watcher's sweep. Does nothing for a window that is not ready,
         /// hidden, minimized or being dragged, and measures each other window at most every 5 s.</summary>
         public void ProbeStrip()
@@ -415,6 +461,9 @@ namespace PowerPane.Explorer
 
             int pane = EffWidth();
             int offset = view.Left - box.Left;
+            // Asked of the view itself: StripResetForView is true only when a strip had been reported.
+            if (_stripStepView != _stripView)
+                StripSurvivedReset(ref _stripSurvivedRun, ref _stripSurvivedLogged, ref _stripWidthChanges);
             bool viewLost = StripResetForView(_stripStepView, _stripView, ref _stripRun, ref _stripReported);
             _stripStepView = _stripView;
             var ev = viewLost ? StripEvent.None : StripStep(offset, pane, ref _stripRun, ref _stripReported);
@@ -425,13 +474,21 @@ namespace PowerPane.Explorer
                     " offsetNow=" + offset + " pane=" + pane);
                 return;
             }
-            if (ev == StripEvent.None) return;
+            bool survived = ev == StripEvent.None && _stripReported &&
+                StripSurvived(offset, pane, _stripWidthChanges, ref _stripSurvivedRun, ref _stripSurvivedLogged);
+            if (ev == StripEvent.None && !survived) return;
 
             int sinceAttach = unchecked(now - _attachTick) / 1000;
             int sinceShown = unchecked(now - _firstVisibleTick) / 1000;
             string common = "cabinet=" + _cabinet.ToString("X") + " offset=" + offset + " pane=" + pane +
                 " view=" + _stripView.ToString("X") + " container=" + box.Width + " client=" + client.Width + "x" + client.Height +
                 " sinceAttach=" + sinceAttach + "s sinceShown=" + sinceShown + "s";
+            if (survived)
+            {
+                Log.Event("strip", "survived " + common + " clientAtAppear=" + _stripClientW + "x" + _stripClientH +
+                    " widthChanges=" + _stripWidthChanges);
+                return;
+            }
             if (ev == StripEvent.Appeared)
             {
                 _stripClientW = client.Width;
@@ -442,8 +499,9 @@ namespace PowerPane.Explorer
             {
                 bool changed = client.Width != _stripClientW || client.Height != _stripClientH;
                 Log.Event("strip", "gone " + common + " clientAtAppear=" + _stripClientW + "x" + _stripClientH +
-                    " clientChanged=" + changed + " viewChanged=False");
+                    " clientChanged=" + changed + " viewChanged=False widthChanges=" + _stripWidthChanges);
             }
+            StripSurvivedReset(ref _stripSurvivedRun, ref _stripSurvivedLogged, ref _stripWidthChanges);
         }
 
         private bool StripCacheValid(IntPtr tab)
@@ -739,6 +797,7 @@ namespace PowerPane.Explorer
             StaleSourceGuard.ReleaseContent(_host, "release pane content");
 
             // Restore Explorer's content hosts to full width so the window looks normal afterwards.
+            string step = UiStep.Enter("pane-restore");
             try
             {
                 if (_ready && NM.IsWindow(_cabinet))
@@ -759,6 +818,7 @@ namespace PowerPane.Explorer
             {
                 Log.Error("restore content host failed", ex);
             }
+            finally { UiStep.Leave(step); }
 
             SafeTeardownHost();
         }

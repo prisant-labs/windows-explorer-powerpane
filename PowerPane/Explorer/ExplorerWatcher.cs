@@ -312,7 +312,11 @@ namespace PowerPane.Explorer
 
                 var win = new ExplorerWindow(hwnd);
                 win.OnFirstShown = () => Burst(); // hold the split briefly the moment the strip first appears
-                if (win.TryAttach())
+                bool attached;
+                string step = UiStep.Enter("pane-attach");
+                try { attached = win.TryAttach(); }
+                finally { UiStep.Leave(step); }
+                if (attached)
                 {
                     _windows[hwnd] = win;
                     TrackAttached(win, true);

@@ -334,6 +334,17 @@ namespace PowerPane.Interop
         [DllImport("user32.dll")]
         public static extern uint GetGuiResources(IntPtr hProcess, uint uiFlags);
 
+        [StructLayout(LayoutKind.Sequential)]
+        public struct LASTINPUTINFO
+        {
+            public uint cbSize;
+            public uint dwTime;
+        }
+
+        // When the session last had keyboard or mouse input, for the freeze watch (#375).
+        [DllImport("user32.dll")]
+        public static extern bool GetLastInputInfo(ref LASTINPUTINFO plii);
+
         [DllImport("user32.dll")]
         public static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
 
