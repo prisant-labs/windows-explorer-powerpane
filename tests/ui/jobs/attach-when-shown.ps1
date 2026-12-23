@@ -212,10 +212,14 @@ function Test-Restart {
         $front = [IntPtr]$windows[0]
         [void](Set-Foreground $front)   # first: the topmost window could take this one's title-bar click
         # HWND_TOPMOST, with no move, size or activation
-        [void][AttachShown]::SetWindowPos([IntPtr]$windows[1], [IntPtr](-1), 0, 0, 0, 0, 0x13)
+        $moved = [AttachShown]::SetWindowPos([IntPtr]$windows[1], [IntPtr](-1), 0, 0, 0, 0, 0x13)
         Start-Sleep -Milliseconds 500
         $order = @(Get-VisibleCabinets)
-        $arranged = [QpIn]::GetForegroundWindow() -eq $front -and $order.Count -eq 6 -and $order[0] -eq $windows[1]
+        $now = [QpIn]::GetForegroundWindow()
+        $arranged = $now -eq $front -and $order.Count -eq 6 -and $order[0] -eq $windows[1]
+        $hex = { param($h) '{0:X}' -f ([IntPtr]$h).ToInt64() }
+        Write-Host ("NOTE  restart: made $(& $hex $windows[1]) topmost: $moved; in front $(& $hex $now), wanted $(& $hex $front); " +
+            "listed $(@($order | ForEach-Object { & $hex $_ }) -join ' ')")
     }
 
     $old = @(Get-StartedSessions)
