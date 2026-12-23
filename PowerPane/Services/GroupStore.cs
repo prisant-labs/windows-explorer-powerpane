@@ -48,8 +48,8 @@ namespace PowerPane.Services
         /// <summary>The clock RecoverTemps reads. Tests replace it to step past TempGrace (#338).</summary>
         internal Func<DateTime> Clock = () => DateTime.UtcNow;
 
-        /// <summary>How SetPinTarget reads a shortcut's own target. Tests replace it to stand in for a
-        /// shortcut that cannot be read, which would otherwise write to the log (#379).</summary>
+        /// <summary>How a scan and SetPinTarget read a shortcut's own target. Tests replace it to stand
+        /// in for a shortcut that cannot be read, which would otherwise write to the log (#379).</summary>
         internal Func<string, string> ReadTarget = ShellLink.ResolveTarget;
 
         /// <summary>Asks for one more scan after the delay, when a scan left a temporary name waiting.
@@ -516,13 +516,13 @@ namespace PowerPane.Services
             return pins;
         }
 
-        private static void LoadPins(string tabDir, PinnedTab tab, bool readStyles)
+        private void LoadPins(string tabDir, PinnedTab tab, bool readStyles)
         {
             PinSortMode mode;
             TabStyle style;
             foreach (var pin in ReadPinFiles(tabDir, readStyles, out mode, out style))
             {
-                var target = ShellLink.ResolveTarget(pin.LinkPath) ?? string.Empty;
+                var target = ReadTarget(pin.LinkPath) ?? string.Empty;
                 // Existence and file-vs-folder come from the background probe cache, never from a
                 // direct disk hit here: scans run on the UI thread after mutations, and probing a
                 // dead network target inline froze the input queue shared with Explorer.
@@ -1287,6 +1287,11 @@ namespace PowerPane.Services
             // wrong folder and would leave the key behind (#379).
             var old = ReadTarget(folder.LinkPath);
             if (string.Equals(target, old, StringComparison.OrdinalIgnoreCase)) return false;
+            // Whether the key stays is asked of the list before this edit's scan and of the list after it.
+            // Either scan can meet a shortcut or a folder it cannot read for a moment, and it then
+            // publishes a list that lacks a pin which is still there. A key that stays by mistake can be
+            // given to another pin, but one that leaves by mistake stops working for the pin that has it.
+            bool stillPinned = OtherPinOn(old, folder);
             try { ShellLink.Create(folder.LinkPath, target); }
             catch (Exception ex)
             {
@@ -1295,14 +1300,21 @@ namespace PowerPane.Services
             }
             // No Reload: that would also rebuild the file watcher for nothing.
             ScanOnce(); RaiseChanged();
-            // Asked here, between this edit's scan and the next edit, so each edit counts the pins as it
-            // left them, however late the UI thread moves the key. This pin is left out by its file, in
-            // case the scan failed and the list still shows its old target.
-            bool stillPinned = _groups.SelectMany(g => g.Tabs).SelectMany(t => t.Items).Any(p => !p.IsFile
-                && !string.Equals(p.LinkPath, folder.LinkPath, StringComparison.OrdinalIgnoreCase)
-                && PinHotkeyModel.Same(p.TargetPath, old));
+            // Asked here and not on the UI thread, so each edit counts the pins as it left them, however
+            // late the key moves.
+            stillPinned = stillPinned || OtherPinOn(old, folder);
             if (!stillPinned && !string.IsNullOrEmpty(old)) leftTarget = old;
             return true;
+        }
+
+        // Whether a folder pin other than this one points at target in the list as it is published now.
+        // This pin is left out by its file, because until its edit's scan is published the list still
+        // shows its old target.
+        private bool OtherPinOn(string target, PinnedFolder except)
+        {
+            return _groups.SelectMany(g => g.Tabs).SelectMany(t => t.Items).Any(p => !p.IsFile
+                && !string.Equals(p.LinkPath, except.LinkPath, StringComparison.OrdinalIgnoreCase)
+                && PinHotkeyModel.Same(p.TargetPath, target));
         }
 
         /// <summary>Pin a pin to the top of its tab, or unpin it (#301). Only the flag in the file name

@@ -1122,6 +1122,45 @@ namespace PowerPane.Tests
             }
         }
 
+        // A sync or antivirus program can hold a shortcut open for a moment, and the scan then lists that
+        // pin with no target. One such scan must not make the key leave a folder that is still pinned.
+        [Test]
+        public void SetPinTarget_OtherPinUnreadableDuringTheScan_LeavesTheKey()
+        {
+            using (var f = new TwoProfiles())
+            {
+                string a = Folder(f, "Apollo"), b = Folder(f, "Borealis");
+                var first = Pin(f, "001_First.lnk", a);
+                var second = Pin(f, "002_Second.lnk", a);
+                f.Store.ReadTarget = link => link == second.LinkPath ? null : ShellLink.ResolveTarget(link);
+
+                string left;
+                Assert.That(f.Store.SetPinTarget(first, b, out left), Is.True);
+
+                Assert.That(MainTab(f).Items.Single(p => p.LinkPath == second.LinkPath).TargetPath, Is.Empty, "the scan could not read it");
+                Assert.That(left, Is.Null, "the other pin is still on a");
+            }
+        }
+
+        [Test]
+        public void SetPinTarget_OtherPinUnreadableInTheScanBefore_LeavesTheKey()
+        {
+            using (var f = new TwoProfiles())
+            {
+                string a = Folder(f, "Apollo"), b = Folder(f, "Borealis");
+                var first = Pin(f, "001_First.lnk", a);
+                var second = Pin(f, "002_Second.lnk", a);
+                f.Store.ReadTarget = link => link == second.LinkPath ? null : ShellLink.ResolveTarget(link);
+                f.Store.ScanOnce();
+                f.Store.ReadTarget = ShellLink.ResolveTarget;
+
+                string left;
+                Assert.That(f.Store.SetPinTarget(first, b, out left), Is.True);
+
+                Assert.That(left, Is.Null, "the edit's own scan read the other pin on a");
+            }
+        }
+
         [TestCase(null)]
         [TestCase("")]
         public void SetPinTarget_OldTargetUnreadable_StillWritesAndMovesNoKey(string read)
