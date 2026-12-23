@@ -136,14 +136,18 @@ namespace PowerPane.Services
                     WorkQueue.Snapshot(_stallLanes);
                     var stalled = StalledLanes(_stallLanes, _stallReported, StallAfterMs);
                     for (int n = 0; n < stalled.Count; n++)
-                    {
-                        var lane = _stallLanes[stalled[n]];
-                        Log.Event("lane", lane.Name + " lane job has run " + lane.RunningMs
-                            + " ms, " + lane.Depth + " waiting, job " + lane.RunningJob);
-                    }
+                        Log.Event("lane", FormatStallLine(_stallLanes[stalled[n]]));
                 }
             }
             catch { }
+        }
+
+        /// <summary>The event text for a job that is still running past the limit. The name comes last,
+        /// so whatever matched the line before it named the job still does (#375).</summary>
+        internal static string FormatStallLine(LaneCounters lane)
+        {
+            return lane.Name + " lane job has run " + lane.RunningMs + " ms, " + lane.Depth + " waiting, job "
+                + lane.RunningJob;
         }
 
         /// <summary>The indexes of lanes whose running job passed the limit and has not been reported yet.

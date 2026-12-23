@@ -156,6 +156,16 @@ namespace PowerPane.Tests
         }
 
         [Test]
+        public void StallLine_EndsWithTheJobName()
+        {
+            // The old text comes first, so whatever matched the line before still matches it (#375).
+            var lane = Lane("general", 0, 0, 5615);
+            lane.RunningJob = "recent-query";
+            Assert.That(ResourceLog.FormatStallLine(lane),
+                Is.EqualTo("general lane job has run 5615 ms, 0 waiting, job recent-query"));
+        }
+
+        [Test]
         public void StallCheck_CatchesASixSecondJobAtEveryPhase()
         {
             // The bug: the check ran every 5 seconds for jobs already past 5 seconds, so a job of D
