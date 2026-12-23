@@ -66,6 +66,38 @@ namespace PowerPane.Tests
         }
 
         [Test]
+        public void Current_InTheWindow_TotalsIt()
+        {
+            var fight = new DialogFightWindow();
+            fight.Note(10000, 0, false, 1024, 700);
+            fight.Note(10100, 2, true, 1024, 724);
+            fight.Note(10200, 4, true, 1000, 700);
+
+            var seen = fight.Current(10300);
+            Assert.That(seen.Passes, Is.EqualTo(2), "passes that put a control back");
+            Assert.That(seen.PutBack, Is.EqualTo(6));
+            Assert.That(seen.Most, Is.EqualTo(4));
+            Assert.That(seen.Sized, Is.EqualTo(2));
+            Assert.That(seen.SpanMs, Is.EqualTo(300));
+            Assert.That(new[] { seen.MinWidth, seen.MinHeight, seen.MaxWidth, seen.MaxHeight },
+                Is.EqualTo(new[] { 1000, 700, 1024, 724 }));
+        }
+
+        // The position test hands a dialog over before the pass is counted, so it reads what the count
+        // last saw. An old window says nothing about that moment.
+        [TestCase(1000, TestName = "Current_AfterTheWindow_ReturnsZeros: positive ticks")]
+        [TestCase(int.MinValue + 1000, TestName = "Current_AfterTheWindow_ReturnsZeros: negative ticks")]
+        public void Current_AfterTheWindow_ReturnsZeros(int start)
+        {
+            var fight = new DialogFightWindow();
+            Assert.That(fight.Current(start), Is.EqualTo(new DialogFightTotals()), "before any pass");
+
+            fight.Note(start, 2, true, 1024, 700);
+            Assert.That(fight.Current(start + DialogFightWindow.WindowMs).PutBack, Is.EqualTo(2), "still running");
+            Assert.That(fight.Current(start + DialogFightWindow.WindowMs + 1), Is.EqualTo(new DialogFightTotals()));
+        }
+
+        [Test]
         public void Note_ThirteenPutBacksInTheWindow_HandOver()
         {
             var fight = new DialogFightWindow();

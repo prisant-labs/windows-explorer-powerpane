@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Windows.Interop;
 using System.Windows.Media;
 using PowerPane.Interop;
@@ -34,6 +35,7 @@ namespace PowerPane.Explorer
         private readonly DialogFightWindow _fight = new DialogFightWindow();
         private int _lastW, _lastH;      // dialog outer size at the previous relayout pass
         private int _attachTick;         // settle window for controls that are built lazily
+        private int _firstAttachTick;    // the attach itself: a later resize restarts _attachTick
         private int _lastFullPass;       // throttles full passes triggered by pure moves/sweeps
 
         /// <summary>Set when the dialog fought the inside shift (reset its own size), so the watcher can
@@ -49,6 +51,11 @@ namespace PowerPane.Explorer
         /// <summary>What the app was doing when the fight was seen, read before Restore resets the
         /// breadcrumb, so the watcher's glitch line can say what came just before it.</summary>
         public string FightContext { get; private set; }
+
+        /// <summary>Set with Failed: the route that gave the dialog up, with its counts, sizes and times,
+        /// for the watcher's glitch line. Numbers and fixed words only, never a title or a path (#376).
+        /// </summary>
+        public string HandOffDetail { get; private set; }
 
         private int _ownResizeRefits;    // times the pane was refitted after the dialog resized itself
         private const int MaxOwnResizeRefits = 3;
@@ -217,6 +224,7 @@ namespace PowerPane.Explorer
                 _attached = true;
                 _shiftedOnce = true;
                 _attachTick = Environment.TickCount;
+                _firstAttachTick = _attachTick;
                 // From zero, the throttle in Relayout would read as "just ran" while the tick count
                 // is negative (#376).
                 _lastFullPass = _attachTick;
@@ -456,7 +464,10 @@ namespace PowerPane.Explorer
         /// reset their own size, which oscillated many times a second.</summary>
         public void Relayout()
         {
-            if (!_attached || _disposed || _applying || _host == null || !NM.IsWindow(_dlg)) return;
+            // Failed: the watcher is about to drop this pane. Restore moves foreign windows, which can
+            // let a location event back in here before the host is gone, and that pass would judge the
+            // half-restored dialog and describe the hand-off a second time.
+            if (!_attached || _disposed || Failed || _applying || _host == null || !NM.IsWindow(_dlg)) return;
             if (_userSizing)
             {
                 // The dialog lays itself out while its border is dragged; EndUserResize fits the pane
@@ -544,6 +555,10 @@ namespace PowerPane.Explorer
                     Failed = true;
                     AppFightsLayout = controlsBack && !widthOff;
                     FightContext = Log.ActivitySnapshot();
+                    var seen = _fight.Current(now); // this pass has not reached the count
+                    seen.Most = off;
+                    seen.SetSize(wr.Width, wr.Height);
+                    HandOffDetail = DescribeHandOff("position", seen, total);
                     Restore();
                     return;
                 }
@@ -570,10 +585,8 @@ namespace PowerPane.Explorer
                 Failed = true;
                 AppFightsLayout = true;
                 FightContext = Log.ActivitySnapshot();
+                HandOffDetail = DescribeHandOff("count", _fight.Current(now), _orig.Count);
                 Restore();
-                Log.Event("glitch", "the " + PowerPane.Interop.DialogNavigator.Owner(_dlg) + " dialog " +
-                    _dlg.ToString("X") + " moved its controls back " + _fight.Passes +
-                    " times in under 1.5 s, so it was handed to the beside follower.");
                 return;
             }
 
@@ -793,6 +806,7 @@ namespace PowerPane.Explorer
             // The dialog laid itself out at this size during the drag, so nothing captured before it
             // describes where its controls belong any longer. If the pane cannot fit, teardown leaves the
             // dialog where the user put it rather than at the size from before the drag.
+            int known = _orig.Count; // for the hand-off line, before the list is emptied
             _orig.Clear();
             _fight.ForgetPlaced();
             _origWinW = wr.Width; _origWinH = wr.Height; _origWinX = wr.Left; _origWinY = wr.Top;
@@ -800,10 +814,31 @@ namespace PowerPane.Explorer
             if (!FitInside(wr))
             {
                 Failed = true; // too narrow to share with the pane; AppFightsLayout stays false
+                var seen = new DialogFightTotals();
+                seen.SetSize(wr.Width, wr.Height);
+                HandOffDetail = DescribeHandOff("narrow", seen, known);
                 return;
             }
             _attachTick = Environment.TickCount; // controls placed late settle as they do after attach
             NM.ShowWindow(_host.Handle, NM.SW_SHOWNA);
+        }
+
+        private string DescribeHandOff(string route, DialogFightTotals seen, int known)
+        {
+            return FormatHandOff(route, seen, known, _width, _ownResizeRefits,
+                unchecked(Environment.TickCount - _firstAttachTick));
+        }
+
+        /// <summary>The numbers of one hand-off, as the watcher's glitch line ends. <c>most</c> is the
+        /// controls out of place at once, over the controls known.</summary>
+        internal static string FormatHandOff(string route, DialogFightTotals seen, int known, int paneWidth,
+            int refits, int sinceAttachMs)
+        {
+            return string.Format(CultureInfo.InvariantCulture,
+                "route={0} passes={1} putBack={2} most={3}/{4} sized={5} size={6}x{7}..{8}x{9} " +
+                "span={10}ms pane={11} refits={12} sinceAttach={13:0.0}s",
+                route, seen.Passes, seen.PutBack, seen.Most, known, seen.Sized, seen.MinWidth, seen.MinHeight,
+                seen.MaxWidth, seen.MaxHeight, seen.SpanMs, paneWidth, refits, sinceAttachMs / 1000.0);
         }
 
         // Put every control back, return the dialog to its original size, and remove the pane host. Used
