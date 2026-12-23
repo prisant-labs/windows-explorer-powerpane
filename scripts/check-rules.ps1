@@ -350,7 +350,7 @@ foreach ($line in Get-Content (Join-Path $root '.github/workflows/ci.yml')) {
 #     must be a fixed literal on the same line as the call, so no path and nothing a user typed can
 #     reach the log through it. PostUI is not a lane job. WorkQueue.cs declares the methods and passes
 #     the name through, so it is skipped. The match is case-sensitive, unlike -match.
-$postCall = [regex]'\b(?:WorkQueue\.Post(?!UI\b)\w*|\w*Lane\.Post)\s*\('
+$postCall = [regex]'\b(?:WorkQueue\.Post(?!UI\b)\w*|\w*[Ll]ane\.Post)\s*\('
 foreach ($f in Get-SourceFiles 'PowerPane' @('*.cs')) {
     $rel = Get-RelativePath $f
     if ($rel -eq 'PowerPane/Services/WorkQueue.cs') { continue }
