@@ -13,6 +13,7 @@
 - The log now says when the blank strip beside the file list was still there after a window's width changed. Before, such a strip logged nothing until it went away ([#375](https://github.com/prisant-labs/windows-explorer-powerpane/issues/375)).
 
 ### Fixed
+- A click on a folder in the pane now works while another File Explorer window is hung. Before, the click did nothing until the hung window recovered. A folder click that cannot reach its own window now gives up after about five and a half seconds, so later clicks no longer wait behind it for as long as the hang lasts ([#377](https://github.com/prisant-labs/windows-explorer-powerpane/issues/377)).
 - A click on a folder in the pane now opens it in a new window when File Explorer has lost track of the window you clicked in. This can happen after Explorer restarts while a folder window stays open. Before, every click in that window did nothing. A double-click opens one new window, not two. The log now also says when a click opened nothing because the window had closed or because Explorer's list of windows could not be read ([#373](https://github.com/prisant-labs/windows-explorer-powerpane/issues/373)).
 - A double-click on the arrow of a group with several tabs toggles the group once. Before, it closed the group and opened it again ([#368](https://github.com/prisant-labs/windows-explorer-powerpane/issues/368)).
 - Renaming a collapsed group with one tab keeps it collapsed. Before, the group opened again after the rename ([#368](https://github.com/prisant-labs/windows-explorer-powerpane/issues/368)).
