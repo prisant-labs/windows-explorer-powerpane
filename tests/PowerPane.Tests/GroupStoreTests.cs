@@ -2238,6 +2238,61 @@ namespace PowerPane.Tests
             return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
         }
 
+        // The selected tab is the one thing a scan takes from memory, so the print cannot show that it changed.
+        // A second scan used to put a click right, and an edit no longer has one.
+        [TestCase("while the edit scans")]
+        [TestCase("before the pane rebuilds")]
+        public void SetActiveTab_ClickNearAnEditsScan_IsKept(string when)
+        {
+            using (var f = Edited())
+            {
+                Touch(Path.Combine(f.RootA, "02_Gamma", "01_Main"), "001_Delta.lnk");
+                f.Store.ScanOnce();
+                // The pane keeps the objects it was built from until it rebuilds, so a click passes those.
+                var shown = f.Store.Groups[0];
+                bool clicked = false;
+                System.Action<string> click = at =>
+                {
+                    if (clicked || at != when) return;
+                    clicked = true;
+                    f.Store.SetActiveTab(shown, 1);
+                };
+                // Alpha is read before Gamma, so its tab has been chosen by the time this runs.
+                f.Store.ReadTarget = link =>
+                {
+                    if (link.Contains("02_Gamma")) click("while the edit scans");
+                    return ShellLink.ResolveTarget(link);
+                };
+                int scans = f.Store.ScanCount;
+
+                f.Store.PostEdit(s => s.AddPin(s.Groups[1].Tabs[0], f.RootB));
+                click("before the pane rebuilds");
+                f.Store.RescanIfChanged();
+
+                Assert.That(clicked, Is.True);
+                Assert.That(f.Store.ScanCount, Is.EqualTo(scans + 1), "nothing on disk asks for a second scan");
+                Assert.That(f.Store.Groups[0], Is.Not.SameAs(shown));
+                Assert.That(f.Store.Groups[0].ActiveTab, Is.EqualTo(1));
+                f.Store.ScanOnce();
+                Assert.That(f.Store.Groups[0].ActiveTab, Is.EqualTo(1));
+            }
+        }
+
+        [Test]
+        public void SetActiveTab_TheClickedTabWentWithTheEdit_ShowsATabThatExists()
+        {
+            using (var f = Edited())
+            {
+                var shown = f.Store.Groups[0];
+                Directory.Delete(SecondDir(f), true);
+                f.Store.ScanOnce();
+
+                f.Store.SetActiveTab(shown, 1);
+
+                Assert.That(f.Store.Groups[0].ActiveTab, Is.EqualTo(0));
+            }
+        }
+
         [Test]
         public void RescanIfChanged_AfterLooseFilesWereMoved_Scans()
         {

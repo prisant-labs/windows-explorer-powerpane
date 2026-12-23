@@ -365,20 +365,16 @@ namespace PowerPane.Services
                         }
                     }
 
-                    int active = -1;
+                    // The selected tab is set in Publish, so that a tab clicked during this scan is kept.
                     if (pending != null)
                     {
-                        active = PendingSelectionIndex(group.Tabs.Select(t => t.FolderPath).ToList(), pending);
+                        int active = PendingSelectionIndex(group.Tabs.Select(t => t.FolderPath).ToList(), pending);
                         if (active >= 0)
                         {
                             selections[dir] = active;
                             consumed.AddRange(group.Tabs.Select(t => t.FolderPath).Where(pending.ContainsKey));
                         }
                     }
-                    // _activeTabs is written on the UI thread (SetActiveTab) and read here on the
-                    // worker; both sides take _gate (#75).
-                    if (active < 0) lock (_gate) { _activeTabs.TryGetValue(dir, out active); }
-                    group.ActiveTab = Math.Max(0, Math.Min(active, group.Tabs.Count - 1));
                     result.Add(group);
                 }
 
@@ -401,7 +397,9 @@ namespace PowerPane.Services
 
         /// <summary>Publish, and on the same branch, under the same lock, record the tabs the scan
         /// selected for "Add tab" and drop the requests it answered (#253). A discarded scan commits
-        /// neither. print is the folder's print from before the scan, or null when the watcher's next
+        /// neither. Each group's selected tab is set here too, and not earlier in the scan: the user can
+        /// click a tab while the scan runs, no print shows that, and since #381 no second scan follows an
+        /// edit to put it right. print is the folder's print from before the scan, or null when the watcher's next
         /// request must scan whatever it finds (#381).</summary>
         internal bool Publish(string scannedRoot, List<PinnedGroup> groups,
             IDictionary<string, int> selections, ICollection<string> consumed, string print = null)
@@ -409,10 +407,11 @@ namespace PowerPane.Services
             lock (_gate)
             {
                 if (scannedRoot == null || !SameRoot(scannedRoot, Root)) return false;
+                if (selections != null) foreach (var s in selections) _activeTabs[s.Key] = s.Value;
+                foreach (var g in groups) ApplyActiveTab(g);
                 _groups = groups;
                 _publishedRoot = scannedRoot;
                 _publishedPrint = print;
-                if (selections != null) foreach (var s in selections) _activeTabs[s.Key] = s.Value;
                 if (consumed != null) foreach (var path in consumed) _pendingSelect.Remove(path);
                 return true;
             }
@@ -825,8 +824,23 @@ namespace PowerPane.Services
             if (index >= group.Tabs.Count) index = group.Tabs.Count - 1;
             group.ActiveTab = index;
             // Memory-only, so this stays on the UI thread; _gate still guards the dictionary
-            // because ScanCore reads it on the worker (#75).
-            lock (_gate) { _activeTabs[group.FolderPath] = index; }
+            // because Publish reads it on the worker (#75).
+            lock (_gate)
+            {
+                _activeTabs[group.FolderPath] = index;
+                // A scan may have published new groups since the pane built the one that was clicked. The
+                // pane's next rebuild reads those, so they must show the click too (#381).
+                foreach (var g in _groups)
+                    if (string.Equals(g.FolderPath, group.FolderPath, StringComparison.OrdinalIgnoreCase)) ApplyActiveTab(g);
+            }
+        }
+
+        // Shows the tab chosen last, within the tabs the group has now. Call it under _gate.
+        private void ApplyActiveTab(PinnedGroup group)
+        {
+            int index;
+            if (_activeTabs.TryGetValue(group.FolderPath, out index))
+                group.ActiveTab = Math.Max(0, Math.Min(index, group.Tabs.Count - 1));
         }
 
         // ---- groups ----------------------------------------------------------
