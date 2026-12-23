@@ -146,6 +146,10 @@ Read them with these limits in mind:
 - **No ping goes out after 10 seconds without input**, so an unused PC shows few pings, and a freeze that starts then is not seen.
 - **It cannot see a stall of the input queue** that inside mode shares with Explorer, because a posted message does not wait for input.
 
+### Strip lines
+
+A `[strip]` event in both logs says that the file list sits about a pane width to the right inside its own container (#346). `appeared` starts one and `gone` ends it. `survived` comes at most once per strip, when the strip was still there on two measurements in a row after the window's width changed (#375). `widthChanges=N` ends the `survived` line and the `gone` line of a strip that healed. It counts the layout passes since `appeared` that found a new width, so one border drag can count many. Comparing the two lines shows whether a resize heals a strip.
+
 ## Code conventions
 
 - **C# 7.3 and .NET Framework 4.8 only.** That rules out switch expressions, `is not` patterns, nullable reference types, `using` declarations, ranges, records, and target-typed `new()`.

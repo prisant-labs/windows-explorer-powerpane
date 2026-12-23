@@ -215,6 +215,65 @@ namespace PowerPane.Tests
             Assert.That(ExplorerWindow.StripMeasureDue(true, unchecked(last + 6000), last), Is.True);
         }
 
+        // A strip that outlives a width change is logged once (#375).
+
+        [Test]
+        public void StripSurvived_LoggedOnce()
+        {
+            int run = 0; bool logged = false;
+            Assert.That(ExplorerWindow.StripSurvived(220, 220, 0, ref run, ref logged), Is.False, "no width change yet");
+            Assert.That(ExplorerWindow.StripSurvived(220, 220, 0, ref run, ref logged), Is.False, "no width change yet");
+            Assert.That(ExplorerWindow.StripSurvived(220, 220, 3, ref run, ref logged), Is.False, "one measurement is not enough");
+            Assert.That(ExplorerWindow.StripSurvived(220, 220, 3, ref run, ref logged), Is.True);
+            Assert.That(ExplorerWindow.StripSurvived(220, 220, 3, ref run, ref logged), Is.False);
+            Assert.That(ExplorerWindow.StripSurvived(220, 220, 9, ref run, ref logged), Is.False, "a later width change is no second line");
+        }
+
+        [Test]
+        public void StripSurvived_AnOffsetThatIsNoStripStartsTheRunAgain()
+        {
+            int run = 0; bool logged = false;
+            Assert.That(ExplorerWindow.StripSurvived(220, 220, 1, ref run, ref logged), Is.False);
+            Assert.That(ExplorerWindow.StripSurvived(60, 220, 1, ref run, ref logged), Is.False);
+            Assert.That(ExplorerWindow.StripSurvived(220, 220, 1, ref run, ref logged), Is.False);
+            Assert.That(ExplorerWindow.StripSurvived(220, 220, 1, ref run, ref logged), Is.True);
+        }
+
+        [Test]
+        public void StripSurvivedReset_NewView()
+        {
+            int run = 0, changes = 2; bool logged = false;
+            ExplorerWindow.StripSurvived(220, 220, changes, ref run, ref logged);
+            ExplorerWindow.StripSurvived(220, 220, changes, ref run, ref logged);
+            Assert.That(logged, Is.True);
+            ExplorerWindow.StripSurvivedReset(ref run, ref logged, ref changes);
+            Assert.That(run, Is.EqualTo(0));
+            Assert.That(logged, Is.False);
+            Assert.That(changes, Is.EqualTo(0));
+            Assert.That(ExplorerWindow.StripSurvived(220, 220, changes, ref run, ref logged), Is.False);
+            Assert.That(ExplorerWindow.StripSurvived(220, 220, changes, ref run, ref logged), Is.False, "the old view's width changes do not count");
+        }
+
+        [Test]
+        public void WidthChanged_FirstMeasurement_IsFalse()
+        {
+            Assert.That(ExplorerWindow.WidthChanged(0, 1280), Is.False);
+        }
+
+        [Test]
+        public void WidthChanged_HeightOnly_IsFalse()
+        {
+            // Only the width is passed, so a pass that found a new height compares equal widths.
+            Assert.That(ExplorerWindow.WidthChanged(1280, 1280), Is.False);
+        }
+
+        [Test]
+        public void WidthChanged_WiderAndNarrower_IsTrue()
+        {
+            Assert.That(ExplorerWindow.WidthChanged(1280, 1281), Is.True);
+            Assert.That(ExplorerWindow.WidthChanged(1280, 900), Is.True);
+        }
+
         // The "Mark a glitch" tray command writes one numbers-only line per window (#361).
 
         [Test]
