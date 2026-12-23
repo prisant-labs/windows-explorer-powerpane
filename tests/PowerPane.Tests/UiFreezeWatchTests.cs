@@ -209,6 +209,22 @@ namespace PowerPane.Tests
 
         // ---- a late tick ----------------------------------------------------------------------------
 
+        // The numbers are written out, so a change to the limit in the code fails here.
+        [TestCase(749, 1, 0, TestName = "LateTick_749MsAfterTheOneBefore_IsStillJudged")]
+        [TestCase(750, 0, 1, TestName = "LateTick_750MsAfterTheOneBefore_VoidsThePing")]
+        public void LateTick_AtTheLimit(int gap, int freezes, int voided)
+        {
+            var rig = Running();
+            rig.Stuck = true;
+            rig.Tick();                                 // the ping goes out
+            rig.Now += gap;
+            rig.Watch.Tick();
+            rig.Free();
+            rig.Tick();
+            Assert.That(rig.Freeze.Count, Is.EqualTo(freezes));
+            Assert.That(rig.Exit(), Does.Contain("freezes " + freezes + ", not written 0, voided " + voided));
+        }
+
         [Test]
         public void LateTick_VoidsThePing_BothOrders([Values] bool uiThreadWakesFirst)
         {
@@ -427,6 +443,18 @@ namespace PowerPane.Tests
             Assert.That(rig.Freeze.Last(), Is.EqualTo("the UI thread did not answer for 2350 ms, step none"));
             rig.Tick(10);
             Assert.That(rig.Freeze.Count, Is.EqualTo(2), "no tick runs after the exit line");
+        }
+
+        [Test]
+        public void Exit_AfterASleep_VoidsThePing()
+        {
+            var rig = Running();
+            rig.Stuck = true;
+            rig.Tick();                                 // the ping goes out
+            rig.Now += 60000;                           // the PC sleeps, and no tick runs before the exit
+            rig.Free();
+            Assert.That(rig.Exit(), Does.StartWith("at exit: worst answer 0 ms, freezes 0, not written 0, voided 1, pings "));
+            Assert.That(rig.Freeze, Is.Empty);
         }
 
         [Test]
