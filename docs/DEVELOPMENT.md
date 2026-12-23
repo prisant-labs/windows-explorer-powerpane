@@ -141,7 +141,7 @@ Read them with these limits in mind:
 
 - **The time can be up to 250 ms short**, because the ping can go out that long after the freeze begins. A freeze of 750 ms or more is always caught, and one of 500 to 750 ms often is.
 - **The step is the known slow work the UI thread was doing**, from `UiStep`: `settings-open`, `pane-attach`, `layout`, `pane-restore`, `dialog-attach` or `dialog-layout`. `step none` means that the work has no name yet. A step is always a fixed word. Never use `Log.Activity` for it, because that text holds folder paths.
-- **`voided` counts pings that say nothing.** When the watch's own tick comes 750 ms late, the whole process stood still, as in a sleep, so the ping that was out is not judged.
+- **`voided` counts pings that say nothing.** When the watch's own tick comes 750 ms or more after the one before it, the whole process stood still, as in a sleep, so the ping that was out is not judged.
 - **`not written` counts freezes left out of the log**, because at most six freeze lines are written in ten minutes. A freeze with a "so far" line always gets its end line.
 - **No ping goes out after 10 seconds without input**, so an unused PC shows few pings, and a freeze that starts then is not seen.
 - **It cannot see a stall of the input queue** that inside mode shares with Explorer, because a posted message does not wait for input.
