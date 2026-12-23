@@ -122,6 +122,22 @@ namespace PowerPane.Tests
             Assert.That(DialogInsidePane.ClampStart(start, length, areaStart, areaEnd), Is.EqualTo(expected));
         }
 
+        // The hand-off line (#376). A comma-decimal culture is set to show that the line does not follow
+        // it, and the whole line is compared, so nothing but numbers and fixed words can be in it.
+        [Test]
+        [SetCulture("de-DE")]
+        public void FormatHandOff_HoldsNumbersOnly()
+        {
+            var seen = new DialogFightTotals
+            {
+                Passes = 13, PutBack = 26, Most = 4, Sized = 13, SpanMs = 1402,
+                MinWidth = 1024, MinHeight = 700, MaxWidth = 1024, MaxHeight = 724,
+            };
+            Assert.That(DialogInsidePane.FormatHandOff("count", seen, 18, 257, 1, 19400),
+                Is.EqualTo("route=count passes=13 putBack=26 most=4/18 sized=13 size=1024x700..1024x724 " +
+                           "span=1402ms pane=257 refits=1 sinceAttach=19.4s"));
+        }
+
         [Test]
         public void PointParam_PacksXLowAndYHigh()
         {

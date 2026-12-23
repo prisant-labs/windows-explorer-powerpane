@@ -29,6 +29,7 @@ dialog-matrix     | jobs\dialog-matrix.ps1      | 420 | DRIFT|DIALOG CLOSED|stay
 dialog-creep      | jobs\dialog-creep.ps1       | 120
 select-folder     | jobs\select-folder.ps1      | 300
 dialog-resize     | jobs\dialog-resize.ps1      | 300
+dialog-early-drag | jobs\dialog-early-drag.ps1  | 180
 dialog-narrow-311 | jobs\dialog-narrow-311.ps1  | 150
 tabs              | jobs\tabs.ps1               | 150
 settings          | jobs\settings.ps1           | 360

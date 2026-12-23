@@ -78,6 +78,7 @@
     <Compile Include="Explorer\NavigationListener.cs" />
     <Compile Include="Explorer\DialogPaneWatcher.cs" />
     <Compile Include="Explorer\DialogInsidePane.cs" />
+    <Compile Include="Explorer\DialogFightWindow.cs" />
     <Compile Include="Interop\VirtualDesktop.cs" />
     <Compile Include="Interop\ResizeBorder.cs" />
     <Compile Include="Models\Models.cs" />
