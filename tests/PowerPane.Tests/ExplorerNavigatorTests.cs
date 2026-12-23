@@ -387,6 +387,205 @@ namespace PowerPane.Tests
             Assert.That(list.ItemCalls, Is.EqualTo(6), "three reads of two entries");
         }
 
+        // ---- one read for a click, while another window may be hung (#377) ----
+
+        public sealed class FakeTab
+        {
+            public long HWND { get; set; }
+            public long Tab;
+        }
+
+        /// <summary>What the lookup threads say, and what the navigation lane then sees. Each differs from
+        /// look to look, so a test can move the list between the two.</summary>
+        private sealed class Click
+        {
+            public int Looks;
+            public int Left = 5000;
+            public int Tabs = 1;
+            public Func<long> InFront = () => 0;
+            /// <summary>The thread's answer to an entry in look 1, 2 and so on.</summary>
+            public Func<int, int, EntryAnswer> Says;
+            public ListRead Last;
+            public object Window;
+
+            public ListRead Read(FakeList list)
+            {
+                var target = new ClickTarget
+                {
+                    Hwnd = Target,
+                    // Asked once for each look, before its threads start.
+                    CountTabs = () => { Looks++; return Tabs; },
+                    ActiveTab = () => InFront(),
+                    TabOf = w => ((FakeTab)w).Tab
+                };
+                var lookup = new WindowListLookup((i, hwnd, readTab) => Says(Looks, i), 8, line => { });
+                return Last = ExplorerNavigator.ReadForClick(list, target, lookup, () => Left, Last, out Window);
+            }
+        }
+
+        private static EntryAnswer Said(int index, long hwnd, long tab = 0)
+        {
+            return new EntryAnswer { Index = index, Hwnd = hwnd, Tab = tab };
+        }
+
+        private static Func<object> Tab(long hwnd, long tab) { return () => new FakeTab { HWND = hwnd, Tab = tab }; }
+
+        [Test]
+        public void ReadForClick_ReadsOnlyTheChosenEntryAgain()
+        {
+            // Entry 0 stands for a hung window here: a read of it on the lane would wait.
+            var list = new FakeList(() => { Assert.Fail("the lane read the other window"); return null; }, Tab(Target, 0x10));
+            var click = new Click { Says = (look, i) => Said(i, i == 1 ? Target : 0x100) };
+            var read = click.Read(list);
+            Assert.That(((FakeTab)click.Window).HWND, Is.EqualTo(Target));
+            Assert.That(read.Complete, Is.False, "a read that found the window says nothing about a missing one");
+            Assert.That(list.ItemCalls, Is.EqualTo(1));
+            Assert.That(click.Looks, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void ReadForClick_ListMoved_LooksOnceMore()
+        {
+            // The window was entry 1, and one before it closed, so entry 1 is another window now.
+            Func<object>[] entries = { Tab(Target, 0), Tab(0x100, 0) };
+            var click = new Click { Says = (look, i) => Said(i, i == (look == 1 ? 1 : 0) ? Target : 0x100) };
+            click.Read(new FakeList(entries));
+            Assert.That(((FakeTab)click.Window).HWND, Is.EqualTo(Target));
+            Assert.That(click.Looks, Is.EqualTo(2));
+
+            // The threads are wrong both times. The window was there, so it must not look missing.
+            click = new Click { Says = (look, i) => Said(i, i == 1 ? Target : 0x100) };
+            var read = click.Read(new FakeList(entries));
+            Assert.That(click.Window, Is.Null);
+            Assert.That(read.Complete, Is.False);
+            Assert.That(new[] { read.Entries, read.Unreadable, read.Unanswered }, Is.EqualTo(new[] { 2, 1, 0 }));
+            Assert.That(click.Looks, Is.EqualTo(2));
+
+            // No time for the second look.
+            click = new Click { Says = (look, i) => Said(i, i == 1 ? Target : 0x100) };
+            var slow = new FakeList(Tab(Target, 0), () => { click.Left = 0; return new FakeTab { HWND = 0x100 }; });
+            Assert.That(click.Read(slow).Complete, Is.False);
+            Assert.That(click.Window, Is.Null);
+            Assert.That(click.Looks, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void ReadForClick_CountChanged_ReadsNoEntryOfTheMovedList()
+        {
+            // After a change, the index can name a hung window, and the lane would wait for it.
+            var click = new Click { Says = (look, i) => Said(i, i == 1 ? Target : 0x100) };
+            var list = new FakeList(Tab(0x100, 0), Tab(Target, 0)).Counts(() => 2, () => 3, () => 2, () => 1);
+            var read = click.Read(list);
+            Assert.That(click.Window, Is.Null);
+            Assert.That(read.Complete, Is.False);
+            Assert.That(list.ItemCalls, Is.EqualTo(0));
+
+            // The same count again, and the entry is read.
+            click = new Click { Says = click.Says };
+            click.Read(new FakeList(Tab(0x100, 0), Tab(Target, 0)).Counts(() => 2, () => 3, () => 2, () => 2));
+            Assert.That(click.Window, Is.Not.Null);
+        }
+
+        [Test]
+        public void ReadForClick_SeveralTabs_ChecksTheTabToo()
+        {
+            var list = new FakeList(Tab(Target, 0x10), Tab(Target, 0x20));
+            Func<int, int, EntryAnswer> says = (look, i) => Said(i, Target, i == 0 ? 0x10 : 0x20);
+            var click = new Click { Tabs = 2, InFront = () => 0x20, Says = says };
+            click.Read(list);
+            Assert.That(((FakeTab)click.Window).Tab, Is.EqualTo(0x20));
+            Assert.That(click.Looks, Is.EqualTo(1));
+
+            // The tabs changed places, so the entry has the right window and the wrong tab.
+            click = new Click { Tabs = 2, InFront = () => 0x20, Says = (look, i) => look == 1 ? Said(i, Target, i == 0 ? 0x20 : 0x10) : says(look, i) };
+            click.Read(list);
+            Assert.That(((FakeTab)click.Window).Tab, Is.EqualTo(0x20));
+            Assert.That(click.Looks, Is.EqualTo(2));
+
+            // The user switches tabs after the choice, while the lane reads the chosen entry.
+            long inFront = 0x20;
+            click = new Click { Tabs = 2, InFront = () => System.Threading.Interlocked.Read(ref inFront), Says = says };
+            click.Read(new FakeList(Tab(Target, 0x10), () => { inFront = 0x10; return new FakeTab { HWND = Target, Tab = 0x20 }; }));
+            Assert.That(((FakeTab)click.Window).Tab, Is.EqualTo(0x10));
+            Assert.That(click.Looks, Is.EqualTo(2));
+
+            // No entry is the tab in front, so the first one stands in for it, and there is nothing to compare.
+            click = new Click { Tabs = 2, InFront = () => 0x99, Says = says };
+            click.Read(list);
+            Assert.That(((FakeTab)click.Window).Tab, Is.EqualTo(0x10));
+            Assert.That(click.Looks, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void ReadForClick_NoMatch_IsCompleteOnlyWhenTheCountStayed()
+        {
+            var ok = Window(0x100);
+            Func<FakeList, ListRead> read = list =>
+            {
+                var click = new Click { Says = (look, i) => Said(i, 0x100) };
+                var r = click.Read(list);
+                Assert.That(click.Window, Is.Null);
+                return r;
+            };
+            Assert.That(read(new FakeList(ok, ok)).Complete, Is.True);
+            Assert.That(read(new FakeList()).Complete, Is.True, "no windows is an answer");
+            Assert.That(read(new FakeList(ok).Counts(() => 1, () => 0)).Complete, Is.False, "a window closed during the read");
+            Assert.That(read(new FakeList(ok).Counts(() => 1, Throws(Com(ServerGone)))).Complete, Is.False, "the second Count failed");
+            var failed = read(new FakeList(ok).Counts(Throws(Com(ServerGone)), () => 0));
+            Assert.That(failed.Complete, Is.False, "Count failed");
+            Assert.That(failed.CountError, Is.Not.Null);
+
+            var unreadable = new Click { Says = (look, i) => new EntryAnswer { Index = i, Verdict = EntryVerdict.Unreadable } };
+            Assert.That(unreadable.Read(new FakeList(ok)).Complete, Is.False);
+        }
+
+        [Test]
+        public void ReadForClick_HungEntryUsesUpTheTime_EndsIncompleteAndKeepsItsCounts()
+        {
+            // The clicked window's own entry gives no answer. The whole click: one read asks, and the two
+            // that the retry loop still makes ask nobody.
+            using (var resume = new System.Threading.ManualResetEvent(false))
+            {
+                int asked = 0;
+                // The 1.5 s are for a busy PC, where the other two entries must still answer in time.
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                var lookup = new WindowListLookup((i, hwnd, readTab) =>
+                {
+                    System.Threading.Interlocked.Increment(ref asked);
+                    if (i == 1) resume.WaitOne(20000);
+                    return Said(i, i == 1 ? Target : 0x100);
+                }, 8, line => { });
+                var target = new ClickTarget { Hwnd = Target, CountTabs = () => 1, ActiveTab = () => 0, TabOf = w => 0 };
+                var list = new FakeList(Window(0x100), Window(Target), Window(0x200));
+                var last = new ListRead();
+                object window = null;
+                int reads = 0;
+                var outcome = ExplorerNavigator.FindWithRetry(
+                    () => { reads++; return last = ExplorerNavigator.ReadForClick(list, target, lookup, () => 1500 - (int)clock.ElapsedMilliseconds, last, out window); },
+                    () => window != null, () => { }, () => true);
+                Assert.That(outcome, Is.EqualTo(NavigateOutcome.Incomplete), "Missing would open a window nobody asked for");
+                Assert.That(clock.ElapsedMilliseconds, Is.LessThan(5000));
+                Assert.That(reads, Is.EqualTo(3));
+                Assert.That(asked, Is.EqualTo(3), "three entries, once each");
+                Assert.That(new[] { last.Entries, last.Unreadable, last.Unanswered }, Is.EqualTo(new[] { 3, 0, 1 }));
+                Assert.That(list.ItemCalls, Is.EqualTo(0));
+                resume.Set();
+                Assert.That(System.Threading.SpinWait.SpinUntil(() => lookup.Waiting == 0, 10000), Is.True);
+            }
+        }
+
+        [Test]
+        public void ReadForClick_NoTimeLeft_AsksNobody()
+        {
+            var click = new Click { Left = 0, Says = (look, i) => Said(i, Target), Last = new ListRead { Complete = true, Entries = 4 } };
+            var list = new FakeList(Window(Target));
+            var read = click.Read(list);
+            Assert.That(read.Complete, Is.False, "an old complete read must not count twice");
+            Assert.That(read.Entries, Is.EqualTo(4));
+            Assert.That(click.Window, Is.Null);
+            Assert.That(click.Looks + list.ItemCalls, Is.EqualTo(0));
+        }
+
         [Test]
         public void CanNavigate_RejectsGoneOrReusedHandle()
         {

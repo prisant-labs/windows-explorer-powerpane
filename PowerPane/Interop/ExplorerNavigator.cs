@@ -28,10 +28,23 @@ namespace PowerPane.Interop
         public bool Complete;
         public int Entries;
         public int Unreadable;
-        /// <summary>Entries that gave no answer in time. Always 0 while the entries are read one after another.</summary>
+        /// <summary>Entries that gave no answer in time. Always 0 when the entries are read one after another.</summary>
         public int Unanswered;
         /// <summary>Why the number of entries could not be read, or null.</summary>
         public Exception CountError;
+    }
+
+    /// <summary>The Explorer window that a click is meant for, and how to ask about it. The answers can
+    /// change between two reads, so they are not kept.</summary>
+    internal sealed class ClickTarget
+    {
+        public long Hwnd;
+        /// <summary>How many tabs the window has.</summary>
+        public Func<int> CountTabs;
+        /// <summary>The handle of the tab in front, or 0.</summary>
+        public Func<long> ActiveTab;
+        /// <summary>The tab handle of one of the list's shell windows, or 0.</summary>
+        public Func<object, long> TabOf;
     }
 
     /// <summary>
@@ -136,9 +149,18 @@ namespace PowerPane.Interop
                     return NavigateOutcome.Incomplete;
                 }
 
+                var target = new ClickTarget
+                {
+                    Hwnd = topLevelHwnd.ToInt64(),
+                    CountTabs = () => CountTabs(topLevelHwnd),
+                    ActiveTab = () => ActiveTabHandle(topLevelHwnd),
+                    TabOf = TabHwndOf
+                };
+                // One limit for all reads of this click, so a hung window cannot hold the lane for longer.
+                var clock = Stopwatch.StartNew();
                 // A failed lookup throws past this to the outer catch, so it never reads as a refusal.
                 var found = FindWithRetry(
-                    () => { w = FindActiveTab(windows, topLevelHwnd, out last); return last; },
+                    () => last = ReadForClick(windows, target, Lookup, () => WindowListLookup.BudgetMs - (int)clock.ElapsedMilliseconds, last, out w),
                     () => w != null,
                     () => System.Threading.Thread.Sleep(RetryDelayMs),
                     () => CanNavigate(topLevelHwnd));
@@ -235,6 +257,96 @@ namespace PowerPane.Interop
         }
 
         internal static bool IsProvenMissing(int completeReadsWithoutTarget) { return completeReadsWithoutTarget >= 2; }
+
+        // One for the whole app, because it caps the threads of all clicks together.
+        private static readonly WindowListLookup Lookup =
+            new WindowListLookup(ReadEntryAlone, WindowListLookup.MaxWaitingThreads, line => Log.Event("lookup", line));
+
+        /// <summary>Reads one entry from a lookup thread. It makes its own list, because the lane's belongs
+        /// to the lane's thread, and it releases everything on this thread, which ends next.</summary>
+        private static EntryAnswer ReadEntryAlone(int index, long target, bool readTab)
+        {
+            var answer = new EntryAnswer { Index = index };
+            object shell = null, windows = null, w = null;
+            try
+            {
+                shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application"));
+                windows = Call(shell, "Windows");
+                answer.Verdict = ReadEntry(windows, index, out w, out answer.Hwnd);
+                if (readTab && answer.Hwnd == target) answer.Tab = TabHwndOf(w);
+                return answer;
+            }
+            finally
+            {
+                Release(w);
+                Release(windows);
+                Release(shell);
+            }
+        }
+
+        /// <summary>
+        /// One read of the list for a click. The entries are asked on their own threads, so a hung window
+        /// keeps only its own entry waiting (#377). The entry they name is then read again on this thread,
+        /// because its shell window cannot leave the thread that read it, and because the list can have
+        /// moved since. <paramref name="window"/> is that entry's shell window, which the caller releases,
+        /// or null.
+        ///
+        /// When the entry is no longer the one that answered, the list is read once more, and after that the
+        /// read counts as incomplete: the window is there, so it must not look missing. With no time left
+        /// nothing is asked, and the counts of the read before this one are kept for the log.
+        /// </summary>
+        internal static ListRead ReadForClick(object windows, ClickTarget target, WindowListLookup lookup, Func<int> remainingMs, ListRead last, out object window)
+        {
+            window = null;
+            var read = last;
+            read.Complete = false;
+            for (int look = 0; look < 2; look++)
+            {
+                if (remainingMs() <= 0) return read;
+                read = new ListRead();
+                int count, countAfter;
+                if (!TryCount(windows, out count, out read.CountError)) return read;
+
+                int tabs = target.CountTabs();
+                long active = 0;
+                EntryAnswer chosen;
+                read = lookup.Run(count, target.Hwnd, tabs, () => active = target.ActiveTab(), remainingMs(), out chosen);
+                if (chosen.Hwnd == 0)
+                {
+                    // A count that changed hides an entry that was skipped. See ReadMatches.
+                    Exception ignored;
+                    read.Complete = read.Complete && TryCount(windows, out countAfter, out ignored) && countAfter == count;
+                    return read;
+                }
+                window = Confirm(windows, count, chosen, tabs > 1, active != 0 && chosen.Tab == active, target);
+                if (window != null) return read;
+                // For the log: one entry failed. The others were not waited for, which says nothing.
+                read.Unreadable = 1;
+                read.Unanswered = 0;
+            }
+            return read;
+        }
+
+        /// <summary>The shell window of the entry a lookup thread chose, or null when the entry is not that
+        /// window or tab any more, or the tab is not in front any more. The count comes first: after a
+        /// change the index can name a hung window, and reading that one would hold the lane.</summary>
+        private static object Confirm(object windows, int count, EntryAnswer chosen, bool severalTabs, bool chosenAsActive, ClickTarget target)
+        {
+            int countNow;
+            Exception ignored;
+            if (!TryCount(windows, out countNow, out ignored) || countNow != count) return null;
+            object w = null;
+            bool same = false;
+            try
+            {
+                long hwnd;
+                ReadEntry(windows, chosen.Index, out w, out hwnd);
+                same = hwnd == chosen.Hwnd && (!severalTabs || target.TabOf(w) == chosen.Tab) &&
+                    (!chosenAsActive || target.ActiveTab() == chosen.Tab);
+                return same ? w : null;
+            }
+            finally { if (!same) Release(w); }
+        }
 
         /// <summary>The folder currently shown in the Explorer window with this top-level HWND, or null.</summary>
         public static string GetCurrentPath(IntPtr topLevelHwnd)
@@ -369,19 +481,12 @@ namespace PowerPane.Interop
         /// because the list can take long enough for the user to switch tabs
         /// (prisant-labs/windows-explorer-powerpane#72). The one-tab shortcut can still miss a tab
         /// opened while the list is read; the next click or Recent sample sees it.
+        ///
+        /// This reads one entry after another, so it waits for as long as an Explorer window before the
+        /// target is hung. The Recent query and the quick actions use it. A folder click uses ReadForClick,
+        /// which does not wait like that (#377).
         /// </summary>
         private static object FindActiveTab(object windows, IntPtr topLevelHwnd)
-        {
-            ListRead read;
-            object w = FindActiveTab(windows, topLevelHwnd, out read);
-            // The callers of this overload log a list that cannot be counted, and they still do.
-            if (read.CountError != null) ExceptionDispatchInfo.Capture(read.CountError).Throw();
-            return w;
-        }
-
-        /// <summary>The same, and says how well the list was read, for the caller that must tell a window
-        /// Explorer does not list from a list it could not read (#373).</summary>
-        private static object FindActiveTab(object windows, IntPtr topLevelHwnd, out ListRead read)
         {
             long target = topLevelHwnd.ToInt64();
             var matches = new List<object>();
@@ -391,7 +496,9 @@ namespace PowerPane.Interop
                 long secondTab = firstTab == IntPtr.Zero ? 0
                     : NM.FindWindowEx(topLevelHwnd, firstTab, "ShellTabWindowClass", null).ToInt64();
                 bool firstMatchWins = HasAtMostOneTab(secondTab);
-                read = ReadMatches(windows, target, firstMatchWins, matches);
+                var read = ReadMatches(windows, target, firstMatchWins, matches);
+                // The callers log a list that cannot be counted.
+                if (read.CountError != null) ExceptionDispatchInfo.Capture(read.CountError).Throw();
                 if (matches.Count == 0) return null;
 
                 int pick = 0;
@@ -506,6 +613,15 @@ namespace PowerPane.Interop
         /// <summary>More tab windows than this are not read. It only bounds the walk; no real window
         /// comes near it.</summary>
         private const int MaxTabsRead = 256;
+
+        /// <summary>How many tabs this Explorer window has. Window handles only, so it never waits.</summary>
+        private static int CountTabs(IntPtr topLevelHwnd)
+        {
+            int count = 0;
+            IntPtr tab = IntPtr.Zero;
+            while (count < MaxTabsRead && (tab = NM.FindWindowEx(topLevelHwnd, tab, "ShellTabWindowClass", null)) != IntPtr.Zero) count++;
+            return count;
+        }
 
         private static int _titleFallbackLogged;
 

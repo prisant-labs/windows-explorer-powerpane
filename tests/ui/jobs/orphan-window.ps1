@@ -4,8 +4,7 @@
 # the log lines (AC-12), and passes every setup check.
 #   pwsh -File tests\ui\sandbox\job.ps1 -Name orphan -File tests\ui\jobs\orphan-window.ps1 -TimeoutSec 300
 # THIS JOB RESTARTS EXPLORER, so it runs last. A plain restart cannot show the bug, because it closes the
-# folder windows too. The reset closes windows through Explorer's list only, so it could not close this one,
-# and the job must do that itself.
+# folder windows too. The job closes the unlisted window itself, and its last check counts what is left.
 . C:\PowerPaneKit\suite-lib.ps1
 
 if (-not ('OrphanWin' -as [type])) {

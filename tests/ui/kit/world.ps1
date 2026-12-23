@@ -134,6 +134,40 @@ function Reset-DemoWorld {
     $shellApp = New-Object -ComObject Shell.Application
     foreach ($w in @($shellApp.Windows())) { try { $w.Quit() } catch { } }
     Start-Sleep -Seconds 2
+    # hung-window leaves a window that no number of Quit calls closed, on any build. Three of them met
+    # click-actions, which read the folder of the wrong one (run 51246168351). Closing by handle worked.
+    if (-not ('WorldWin' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+public static class WorldWin {
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t);
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+    public static IntPtr[] Folders() {
+        var list = new List<IntPtr>();
+        for (var h = FindWindowEx(IntPtr.Zero, IntPtr.Zero, "CabinetWClass", null); h != IntPtr.Zero; h = FindWindowEx(IntPtr.Zero, h, "CabinetWClass", null)) list.Add(h);
+        return list.ToArray();
+    }
+    public static void Close(IntPtr h) { PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero); }
+}
+'@
+    }
+    $asked = @{}
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while ($clock.ElapsedMilliseconds -lt 8000) {
+        $open = @([WorldWin]::Folders())
+        if (-not $open.Count) { break }
+        foreach ($h in $open) { if (-not $asked["$h"]) { $asked["$h"] = $true; [WorldWin]::Close($h) } }
+        Start-Sleep -Milliseconds 100
+    }
+    # The runners print this line when a window is still open, because the next job then starts wrong.
+    if ($asked.Count) { "reset: asked $($asked.Count) folder window(s) to close by handle, $(@([WorldWin]::Folders()).Count) still open" }
+    # A pointer that the last job left on the pane's gear opened its tooltip when the new pane appeared under
+    # it. The tooltip covered the gear, and profile-row's click on it was lost.
+    Add-Type -AssemblyName System.Windows.Forms
+    $screen = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+    [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point ([int]($screen.Left + $screen.Width * 0.7)), ([int]($screen.Top + $screen.Height * 0.7))
     if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer.exe; Start-Sleep -Seconds 5; 'reset: restarted the Explorer shell' }
 
     $theme = Join-Path $script:WorldState 'theme.txt'

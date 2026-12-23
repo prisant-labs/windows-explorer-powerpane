@@ -49,4 +49,5 @@ quick-actions     | jobs\quick-actions.ps1      | 450
 ui-freeze         | jobs\ui-freeze.ps1          | 240
 theme-regress     | jobs\theme-regress.ps1      | 240
 beside-edges      | jobs\beside-edges.ps1       | 400 | - | - | left edge: .*hidden=29 misplaced=1 first=misplaced\(dx=-[1-8],dy=0\); after=flush
+hung-window       | jobs\hung-window.ps1        | 300
 orphan-window     | jobs\orphan-window.ps1      | 300
