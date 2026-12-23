@@ -227,6 +227,26 @@ namespace PowerPane.Tests
         }
 
         [Test]
+        public void Run_FullAgainAfterAThreadReturned_SaysSoAgain()
+        {
+            EntryAnswer chosen;
+            var lookup = Lookup(i => Hung(i), maxWaiting: 1);
+            Func<int> fullLines = () => Lines().Count(l => l.Contains("already waiting"));
+
+            lookup.Run(2, Target, 1, NoActiveTab, Short, out chosen);
+            lookup.Run(2, Target, 1, NoActiveTab, Plenty, out chosen);
+            Assert.That(fullLines(), Is.EqualTo(1), "once while nothing changes");
+
+            // The window recovers and hangs again later. Without a new line, the clicks that fail then
+            // would leave no reason in the log.
+            _resume.Set();
+            Until(() => lookup.Waiting == 0, "the thread returned");
+            _resume.Reset();
+            lookup.Run(2, Target, 1, NoActiveTab, Short, out chosen);
+            Assert.That(fullLines(), Is.EqualTo(2), "again once a thread has returned");
+        }
+
+        [Test]
         public void Run_MoreEntriesThanSlots_StartsTheRestAsThreadsReturn()
         {
             int now = 0, most = 0;
