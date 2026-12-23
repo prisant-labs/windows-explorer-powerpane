@@ -97,6 +97,20 @@ namespace PowerPane.Tests
             Assert.That(fight.Current(start + DialogFightWindow.WindowMs + 1), Is.EqualTo(new DialogFightTotals()));
         }
 
+        // Past half of the tick count's range, the time since the window began reads as negative. Such a
+        // window is over: reading it as young would add a pass to counts from weeks before.
+        [Test]
+        public void Note_AfterAWindowTooOldToMeasure_StartsAgain()
+        {
+            var fight = new DialogFightWindow();
+            for (int i = 0; i < 12; i++) Pass(fight, 1000 + i * 100, 2);
+
+            int weeksLater = unchecked(1000 + int.MaxValue + 10);
+            Assert.That(fight.Current(weeksLater), Is.EqualTo(new DialogFightTotals()));
+            Assert.That(Pass(fight, weeksLater, 2), Is.False, "the first pass of a new window, not a thirteenth");
+            Assert.That(fight.Current(weeksLater).Passes, Is.EqualTo(1));
+        }
+
         [Test]
         public void Note_ThirteenPutBacksInTheWindow_HandOver()
         {
