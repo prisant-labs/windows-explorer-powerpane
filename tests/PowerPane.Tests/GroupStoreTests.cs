@@ -2409,7 +2409,11 @@ namespace PowerPane.Tests
                 var gamma = f.Store.Groups[1];
                 // Nothing may reach the developer's Recycle Bin, so the group's folder is gone before the
                 // delete runs. The delete then has nothing to recycle, and still takes its two steps.
-                if (edit == "delete a group's last tab") Directory.Delete(gamma.FolderPath, true);
+                if (edit == "delete a group's last tab")
+                {
+                    Directory.Delete(gamma.FolderPath, true);
+                    Assert.That(Directory.Exists(gamma.FolderPath), Is.False, "DeleteTab must have nothing to recycle");
+                }
                 var events = NoteEvents(f);
                 int scans = f.Store.ScanCount;
 
