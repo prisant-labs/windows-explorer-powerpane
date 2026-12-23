@@ -241,7 +241,7 @@ namespace PowerPane.Services
         /// it took means nothing.</summary>
         private void Judge(long now, bool late)
         {
-            // The step first, then the answer: a step read while the ping is unanswered belongs to the wait.
+            // The step first, then the answer: a step read while no answer exists belongs to the wait.
             string step = UiStep.Current;
             long answeredAt = Volatile.Read(ref _answeredAt);
             // An answer later than this tick waits for the next one. The process may have been stopped
@@ -270,7 +270,8 @@ namespace PowerPane.Services
                 if (ms >= LimitMs) EndFreeze(ms, now);
                 return;
             }
-            if (step != null) _step = step;
+            // Not "answered": an answer later than this tick is there already, and the step can be newer.
+            if (step != null && answeredAt == NoAnswer) _step = step;
             _ageSeen = now - _sentAt;
             if (_ageSeen < LiveMs || _liveDone) return;
             _liveDone = true;

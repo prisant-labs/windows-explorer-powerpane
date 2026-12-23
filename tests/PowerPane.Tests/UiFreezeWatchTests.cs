@@ -192,6 +192,21 @@ namespace PowerPane.Tests
             Assert.That(rig.Freeze.Single(), Does.EndWith(", step none"));
         }
 
+        [Test]
+        public void Freeze_StepThatBeginsBetweenReadingTheTimeAndTheStep_IsNotNamed()
+        {
+            var rig = Running();
+            rig.Stuck = true;
+            rig.Tick(4);
+            string before = UiStep.Current;
+            // The answer is later than the tick, so this tick leaves it to the next one. The step it reads
+            // began after the freeze all the same.
+            rig.AfterClock = () => { rig.Now++; rig.Free(); UiStep.Enter("settings-open"); };
+            try { rig.Tick(2); }
+            finally { UiStep.Leave(before); }
+            Assert.That(rig.Freeze, Is.EqualTo(new[] { "the UI thread did not answer for 1001 ms, step none" }));
+        }
+
         // ---- a late tick ----------------------------------------------------------------------------
 
         [Test]
