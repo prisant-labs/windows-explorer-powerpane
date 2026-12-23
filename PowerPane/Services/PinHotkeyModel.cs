@@ -60,7 +60,8 @@ namespace PowerPane.Services
             return HotkeyService.TryParse(SlotSpec(prefix, 1), out mods, out vk) ? prefix : null;
         }
 
-        private static bool Same(string a, string b)
+        /// <summary>Whether two paths name one folder. A blank path names none.</summary>
+        internal static bool Same(string a, string b)
         {
             if (string.IsNullOrWhiteSpace(a) || string.IsNullOrWhiteSpace(b)) return false;
             return PinPickerModel.PathKey(a) == PinPickerModel.PathKey(b);

@@ -1403,41 +1403,38 @@ namespace PowerPane.UI
                 if (typed == null) return;
                 typed = typed.Trim().Trim('"');
                 if (typed.Length == 0) return;
-                if (string.Equals(typed, pin.TargetPath, StringComparison.OrdinalIgnoreCase)) return;
                 // The prompt pumps messages, so the profile can change while it is open, and this pin
                 // would then belong to the profile just left (#68).
                 if (App.Groups == null || !App.Groups.IsCurrent(pin.LinkPath)) return;
 
                 var settings = App.Settings;
-                var profile = settings == null ? null : settings.Current.ActiveProfile;
-                // Asked before the edit is posted: the count includes this pin, so it is right only
-                // before the rescan.
-                PostPinTarget(pin, typed, profile, ShortcutFollows(pin.TargetPath));
+                // An unchanged path is the store's to notice: this row can still show the target from
+                // before an earlier edit, and typing that target again is how a person takes it back.
+                PostPinTarget(pin, typed, settings == null ? null : settings.Current.ActiveProfile);
             }
             catch (Exception ex) { Log.Error("edit the path of '" + (pin == null ? "" : pin.DisplayName) + "'", ex); }
         }
 
         // The write and its rescan go to the worker (#379), because the target may be on a share that
         // does not answer. Static, so the posted work holds no section or control (#69).
-        private static void PostPinTarget(PinnedFolder pin, string target, Profile profile, bool shortcutFollows)
+        private static void PostPinTarget(PinnedFolder pin, string target, Profile profile)
         {
             var name = pin.DisplayName;
-            var oldTarget = pin.TargetPath;
             App.Groups.PostEdit(store =>
             {
-                if (store.SetPinTarget(pin, target))
-                    WorkQueue.PostUI(() => PinTargetWritten(name, profile, oldTarget, target, shortcutFollows));
+                string leftTarget;
+                if (store.SetPinTarget(pin, target, out leftTarget))
+                    WorkQueue.PostUI(() => PinTargetWritten(name, profile, leftTarget, target));
             });
         }
 
         // Back on the UI thread, after a write that worked.
-        private static void PinTargetWritten(string name, Profile profile, string oldTarget, string newTarget,
-            bool shortcutFollows)
+        private static void PinTargetWritten(string name, Profile profile, string leftTarget, string newTarget)
         {
             try
             {
                 Log.Info("pin \"" + name + "\" now points at " + newTarget + ".");
-                if (shortcutFollows) ApplyMovedShortcut(profile, oldTarget, newTarget);
+                ApplyMovedShortcut(profile, leftTarget, newTarget);
             }
             catch (Exception ex) { Log.Error("edit the path of '" + name + "'", ex); }
         }
@@ -1513,24 +1510,16 @@ namespace PowerPane.UI
         }
 
         // A pin shortcut belongs to a folder, so when Edit path points a pin at another folder the
-        // key follows it (#299). Only another pin still pointing at the old folder keeps it there.
-        private static bool ShortcutFollows(string oldTarget)
-        {
-            var settings = App.Settings;
-            var profile = settings == null ? null : settings.Current.ActiveProfile;
-            if (profile == null || PinHotkeyModel.SlotOf(profile.PinHotkeys, oldTarget) == 0) return false;
-            int others = PinHotkeyModel.FolderPinTargets(App.Groups == null ? null : App.Groups.Groups)
-                .Count(t => PinPickerModel.PathKey(t) == PinPickerModel.PathKey(oldTarget));
-            return others <= 1;   // with more, the other pins on that folder keep the key
-        }
-
-        private static void ApplyMovedShortcut(Profile profile, string oldTarget, string newTarget)
+        // key follows it (#299). leftTarget is null when another pin still points at the old folder,
+        // and the key then stays there (see GroupStore.SetPinTarget).
+        private static void ApplyMovedShortcut(Profile profile, string leftTarget, string newTarget)
         {
             var settings = App.Settings;
             if (settings == null || profile == null) return;
             // The edit was made in one profile; a switch since then must not write into another.
             if (!ReferenceEquals(settings.Current.ActiveProfile, profile)) return;
-            profile.PinHotkeys = PinHotkeyModel.MigrateTarget(profile.PinHotkeys, oldTarget, newTarget);
+            if (PinHotkeyModel.SlotOf(profile.PinHotkeys, leftTarget) == 0) return;
+            profile.PinHotkeys = PinHotkeyModel.MigrateTarget(profile.PinHotkeys, leftTarget, newTarget);
             settings.Save();
         }
 

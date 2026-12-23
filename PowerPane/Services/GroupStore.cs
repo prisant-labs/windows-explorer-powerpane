@@ -48,6 +48,10 @@ namespace PowerPane.Services
         /// <summary>The clock RecoverTemps reads. Tests replace it to step past TempGrace (#338).</summary>
         internal Func<DateTime> Clock = () => DateTime.UtcNow;
 
+        /// <summary>How SetPinTarget reads a shortcut's own target. Tests replace it to stand in for a
+        /// shortcut that cannot be read, which would otherwise write to the log (#379).</summary>
+        internal Func<string, string> ReadTarget = ShellLink.ResolveTarget;
+
         /// <summary>Asks for one more scan after the delay, when a scan left a temporary name waiting.
         /// Defaults to a timer that requests a rescan; tests replace it so no scan runs after their
         /// folder is gone (#338).</summary>
@@ -1263,10 +1267,13 @@ namespace PowerPane.Services
 
         /// <summary>Points a pin at another target and keeps its file name, so its name, place and
         /// pinned-to-top flag stay. The target is taken as typed. True when the shortcut was written.
+        /// leftTarget is then the folder the pin left, or null when another pin still points there or
+        /// the old target could not be read, so a key on that folder must not follow this pin.
         /// Call it on the store that <see cref="PostEdit"/> passes in, because the write and the rescan
         /// can both wait on a slow disk (#379).</summary>
-        public bool SetPinTarget(PinnedFolder folder, string target)
+        public bool SetPinTarget(PinnedFolder folder, string target, out string leftTarget)
         {
+            leftTarget = null;
             if (folder == null || string.IsNullOrWhiteSpace(target) || Stale(folder.LinkPath)) return false;
             // A rename or a reorder that ran before this edit changed the shortcut's file name, and
             // writing the old name would make a second pin. Losing the edit is safer.
@@ -1275,6 +1282,11 @@ namespace PowerPane.Services
                 _info("edit path: the pin was renamed, moved or removed before the edit ran, so its target was not changed");
                 return false;
             }
+            // Read from the shortcut and never from folder, whose row keeps the target it was drawn with
+            // until a rescan reaches the pane. A second edit made before that would be compared with the
+            // wrong folder and would leave the key behind (#379).
+            var old = ReadTarget(folder.LinkPath);
+            if (string.Equals(target, old, StringComparison.OrdinalIgnoreCase)) return false;
             try { ShellLink.Create(folder.LinkPath, target); }
             catch (Exception ex)
             {
@@ -1283,6 +1295,13 @@ namespace PowerPane.Services
             }
             // No Reload: that would also rebuild the file watcher for nothing.
             ScanOnce(); RaiseChanged();
+            // Asked here, between this edit's scan and the next edit, so each edit counts the pins as it
+            // left them, however late the UI thread moves the key. This pin is left out by its file, in
+            // case the scan failed and the list still shows its old target.
+            bool stillPinned = _groups.SelectMany(g => g.Tabs).SelectMany(t => t.Items).Any(p => !p.IsFile
+                && !string.Equals(p.LinkPath, folder.LinkPath, StringComparison.OrdinalIgnoreCase)
+                && PinHotkeyModel.Same(p.TargetPath, old));
+            if (!stillPinned && !string.IsNullOrEmpty(old)) leftTarget = old;
             return true;
         }
 

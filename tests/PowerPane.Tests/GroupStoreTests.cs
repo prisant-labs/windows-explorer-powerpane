@@ -975,7 +975,7 @@ namespace PowerPane.Tests
                 // A missing folder inside the test's own directory: the target is taken as typed.
                 var missing = Path.Combine(f.Temp.Path, "Not there");
 
-                Assert.That(f.Store.SetPinTarget(pin, missing), Is.True);
+                Assert.That(f.Store.SetPinTarget(pin, missing, out _), Is.True);
 
                 Assert.That(FileNames(MainDir(f)), Is.EqualTo(before));
                 Assert.That(ShellLink.ResolveTarget(pin.LinkPath), Is.EqualTo(missing));
@@ -997,7 +997,7 @@ namespace PowerPane.Tests
                 var pin = MainTab(f).Items[0];
                 var old = ShellLink.ResolveTarget(pin.LinkPath);
 
-                Assert.That(f.Store.SetPinTarget(pin, target), Is.False);
+                Assert.That(f.Store.SetPinTarget(pin, target, out _), Is.False);
                 Assert.That(ShellLink.ResolveTarget(pin.LinkPath), Is.EqualTo(old));
             }
         }
@@ -1013,7 +1013,7 @@ namespace PowerPane.Tests
                 f.Store.RenamePin(pin, "Borealis");
                 var before = f.Tree();
 
-                Assert.That(f.Store.SetPinTarget(pin, f.Temp.Path), Is.False);
+                Assert.That(f.Store.SetPinTarget(pin, f.Temp.Path, out _), Is.False);
 
                 Assert.That(f.Tree(), Is.EqualTo(before));
                 Assert.That(f.Notes, Is.EqualTo(new[]
@@ -1027,11 +1027,134 @@ namespace PowerPane.Tests
                 f.Notes.Clear();
                 f.SwitchToB();
 
-                Assert.That(f.Store.SetPinTarget(renamed, f.Temp.Path), Is.False);
+                Assert.That(f.Store.SetPinTarget(renamed, f.Temp.Path, out _), Is.False);
 
                 Assert.That(f.Tree(), Is.EqualTo(before));
                 Assert.That(ShellLink.ResolveTarget(renamed.LinkPath), Is.EqualTo(old));
                 Assert.That(f.Notes.Count, Is.EqualTo(1));
+            }
+        }
+
+        // Runs each edit with the row's own PinnedFolder, which keeps the target it was drawn with, and
+        // then moves the key as the UI thread does. uiLate lets every edit finish before the first key
+        // move, which is what a busy UI thread does.
+        private static string KeyAfterEdits(TwoProfiles f, string keyOn, bool uiLate, params KeyValuePair<PinnedFolder, string>[] edits)
+        {
+            var keys = PinHotkeyModel.Assign(null, 1, keyOn);
+            var moves = new List<System.Action>();
+            foreach (var edit in edits)
+            {
+                string left;
+                if (f.Store.SetPinTarget(edit.Key, edit.Value, out left))
+                    moves.Add(() => keys = PinHotkeyModel.MigrateTarget(keys, left, edit.Value));
+                if (uiLate) continue;
+                moves.ForEach(m => m());
+                moves.Clear();
+            }
+            moves.ForEach(m => m());
+            return PinHotkeyModel.TargetOf(keys, 1);
+        }
+
+        private static KeyValuePair<PinnedFolder, string> Edit(PinnedFolder pin, string target)
+        {
+            return new KeyValuePair<PinnedFolder, string>(pin, target);
+        }
+
+        private static string Folder(TwoProfiles f, string name)
+        {
+            return Directory.CreateDirectory(Path.Combine(f.Temp.Path, name)).FullName;
+        }
+
+        private static PinnedFolder Pin(TwoProfiles f, string fileName, string target)
+        {
+            var link = Path.Combine(MainDir(f), fileName);
+            ShellLink.Create(link, target);
+            return MainTab(f).Items.Single(p => p.LinkPath == link);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void SetPinTarget_SecondEditFromTheSameRow_TakesTheKeyAlong(bool uiLate)
+        {
+            using (var f = new TwoProfiles())
+            {
+                string a = Folder(f, "Apollo"), b = Folder(f, "Borealis"), c = Folder(f, "Contoso");
+                var pin = Pin(f, "001_Pin.lnk", a);
+
+                var key = KeyAfterEdits(f, a, uiLate, Edit(pin, b), Edit(pin, c));
+
+                Assert.That(ShellLink.ResolveTarget(pin.LinkPath), Is.EqualTo(c));
+                Assert.That(key, Is.EqualTo(c), "the key follows the pin to its last folder");
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void SetPinTarget_CorrectedBackFromTheSameRow_IsNotDropped(bool uiLate)
+        {
+            using (var f = new TwoProfiles())
+            {
+                string a = Folder(f, "Apollo"), b = Folder(f, "Borealis");
+                var pin = Pin(f, "001_Pin.lnk", a);
+
+                var key = KeyAfterEdits(f, a, uiLate, Edit(pin, b), Edit(pin, a));
+
+                Assert.That(ShellLink.ResolveTarget(pin.LinkPath), Is.EqualTo(a), "the row still says a, but the shortcut said b");
+                Assert.That(key, Is.EqualTo(a));
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void SetPinTarget_TwoPinsOnOneFolder_TheKeyLeavesWithTheLastOne(bool uiLate)
+        {
+            using (var f = new TwoProfiles())
+            {
+                string a = Folder(f, "Apollo"), b = Folder(f, "Borealis"), c = Folder(f, "Contoso");
+                Pin(f, "001_First.lnk", a);
+                Pin(f, "002_Second.lnk", a);
+                var rows = MainTab(f).Items.ToList();
+
+                Assert.That(KeyAfterEdits(f, a, uiLate, Edit(rows[0], b)), Is.EqualTo(a), "the other pin is still on a");
+
+                Assert.That(f.Store.SetPinTarget(rows[0], a, out _), Is.True);
+                Assert.That(KeyAfterEdits(f, a, uiLate, Edit(rows[0], b), Edit(rows[1], c)), Is.EqualTo(c));
+            }
+        }
+
+        [TestCase(null)]
+        [TestCase("")]
+        public void SetPinTarget_OldTargetUnreadable_StillWritesAndMovesNoKey(string read)
+        {
+            using (var f = new TwoProfiles())
+            {
+                string a = Folder(f, "Apollo"), b = Folder(f, "Borealis");
+                var pin = Pin(f, "001_Pin.lnk", a);
+                f.Store.ReadTarget = link => read;
+
+                string left;
+                Assert.That(f.Store.SetPinTarget(pin, b, out left), Is.True, "Edit path is how a broken pin is repaired");
+
+                Assert.That(ShellLink.ResolveTarget(pin.LinkPath), Is.EqualTo(b));
+                Assert.That(left, Is.Null);
+            }
+        }
+
+        [Test]
+        public void SetPinTarget_SameTargetAsTheShortcut_WritesNothing()
+        {
+            using (var f = new TwoProfiles())
+            {
+                var a = Folder(f, "Apollo");
+                var pin = Pin(f, "001_Pin.lnk", a);
+                var stamp = new System.DateTime(2026, 1, 2, 3, 4, 5, System.DateTimeKind.Utc);
+                File.SetLastWriteTimeUtc(pin.LinkPath, stamp);
+
+                string left;
+                Assert.That(f.Store.SetPinTarget(pin, a.ToUpperInvariant(), out left), Is.False);
+
+                Assert.That(left, Is.Null);
+                Assert.That(File.GetLastWriteTimeUtc(pin.LinkPath), Is.EqualTo(stamp));
             }
         }
 
