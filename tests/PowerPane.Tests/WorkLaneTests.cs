@@ -15,6 +15,8 @@ namespace PowerPane.Tests
     public class WorkLaneTests
     {
         private const int Timeout = 5000;
+        // How long work that other tests left on a real lane may take to finish.
+        private const int DrainTimeout = 60000;
 
         [Test]
         public void Post_RunsWorkInOrder()
@@ -77,6 +79,51 @@ namespace PowerPane.Tests
                 Assert.That(release.IsSet, Is.False);
             }
             finally { release.Set(); }
+        }
+
+        // The Recent query has a lane of its own (#374). These two use the app's real lanes. Nothing posted
+        // here throws, and no job waits long enough for a slow-job line, so the real log stays clean.
+
+        [Test]
+        public void PostExplorerQuery_Blocked_OtherLanesStillRun()
+        {
+            var blocked = new ManualResetEventSlim();
+            var release = new ManualResetEventSlim();
+            var finished = new ManualResetEventSlim();
+            var general = new ManualResetEventSlim();
+            var clicked = new ManualResetEventSlim();
+            // Other tests share these two lanes, and some leave work there, such as a probe of a server
+            // that does not exist. Wait that out first, so only the query job can hold a lane below.
+            var generalIdle = new ManualResetEventSlim();
+            var navigationIdle = new ManualResetEventSlim();
+            WorkQueue.Post("test-job", generalIdle.Set);
+            WorkQueue.PostNavigation("test-job", navigationIdle.Set);
+            Assert.That(generalIdle.Wait(DrainTimeout), Is.True);
+            Assert.That(navigationIdle.Wait(DrainTimeout), Is.True);
+            try
+            {
+                WorkQueue.PostExplorerQuery("test-job", () => { blocked.Set(); release.Wait(Timeout - 1000); finished.Set(); });
+                Assert.That(blocked.Wait(Timeout), Is.True);
+                WorkQueue.Post("test-job", general.Set);
+                WorkQueue.PostNavigation("test-job", clicked.Set);
+
+                Assert.That(general.Wait(Timeout), Is.True);
+                Assert.That(clicked.Wait(Timeout), Is.True);
+                Assert.That(finished.IsSet, Is.False, "both ran while the query was still waiting");
+            }
+            finally { release.Set(); }
+            Assert.That(finished.Wait(Timeout), Is.True);
+        }
+
+        [Test]
+        public void PostExplorerQuery_RunsOnAnStaThread()
+        {
+            var apartment = ApartmentState.Unknown;
+            var done = new ManualResetEventSlim();
+            WorkQueue.PostExplorerQuery("test-job", () => { apartment = Thread.CurrentThread.GetApartmentState(); done.Set(); });
+
+            Assert.That(done.Wait(Timeout), Is.True);
+            Assert.That(apartment, Is.EqualTo(ApartmentState.STA));
         }
 
         [Test]
@@ -252,7 +299,7 @@ namespace PowerPane.Tests
             var lanes = new LaneCounters[WorkQueue.LaneCount];
             WorkQueue.Snapshot(lanes);
             foreach (var c in lanes) names.Add(c.Name);
-            Assert.That(names, Is.EqualTo(new[] { "general", "nav", "settings", "uistate" }));
+            Assert.That(names, Is.EqualTo(new[] { "general", "nav", "settings", "uistate", "query" }));
         }
     }
 }

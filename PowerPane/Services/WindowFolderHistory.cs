@@ -38,6 +38,41 @@ namespace PowerPane.Services
             }
         }
 
+        /// <summary>Identifies the window's history right now. The arrays are never edited in place, so the
+        /// reference changes exactly when the history does. Null when the window has none.</summary>
+        internal static object Token(IntPtr window)
+        {
+            lock (Gate)
+            {
+                string[] last;
+                return Seen.TryGetValue(window, out last) ? last : null;
+            }
+        }
+
+        /// <summary>Records only when the history is still the one <paramref name="token"/> names. Also true,
+        /// with nothing written, when the newest folder is already <paramref name="folder"/>: the answer is
+        /// current, whoever recorded it first. False means a different folder arrived while the caller waited
+        /// for Explorer. <paramref name="now"/> is the token after this call, read under the same lock.
+        ///
+        /// A window whose history was evicted while the caller waited is false too, because the history
+        /// <paramref name="token"/> named is gone. The next ask takes a new token and records.</summary>
+        internal static bool RecordIfUnchanged(IntPtr window, string folder, object token, out object now)
+        {
+            lock (Gate)
+            {
+                string[] last;
+                if (!Seen.TryGetValue(window, out last)) last = null;
+                now = last;
+                if (window == IntPtr.Zero || string.IsNullOrEmpty(folder)) return false;
+                if (last != null && SamePath(last[0], folder)) return true;
+                if (!ReferenceEquals(last, token)) return false;
+                var next = Push(last ?? new string[0], folder);
+                Seen.Set(window, next);
+                now = next;
+                return true;
+            }
+        }
+
         /// <summary>The history with <paramref name="folder"/> in front, the oldest dropped past
         /// <see cref="Depth"/>. A folder seen again moves up rather than taking a second place.</summary>
         internal static string[] Push(string[] last, string folder)
