@@ -31,7 +31,7 @@ namespace PowerPane.Explorer
         private bool _moved;       // the dialog was nudged to keep the pane on screen
         private bool _attached, _disposed;
         private bool _applying, _shiftedOnce;
-        private int _relayoutCount, _windowStart;
+        private readonly DialogFightWindow _fight = new DialogFightWindow();
         private int _lastW, _lastH;      // dialog outer size at the previous relayout pass
         private int _attachTick;         // settle window for controls that are built lazily
         private int _lastFullPass;       // throttles full passes triggered by pure moves/sweeps
@@ -541,15 +541,14 @@ namespace PowerPane.Explorer
             // list's first column and the controls beneath it. Hand it over instead, which is the same
             // outcome the position test above reaches for dialogs that move their controls back in one
             // go rather than by oscillating.
-            if (now - _windowStart > 1500) { _windowStart = now; _relayoutCount = 0; }
-            if (++_relayoutCount > 12)
+            if (_fight.Note(now, 0, sizeChanged, wr.Width, wr.Height))
             {
                 Failed = true;
                 AppFightsLayout = true;
                 FightContext = Log.ActivitySnapshot();
                 Restore();
                 Log.Event("glitch", "the " + PowerPane.Interop.DialogNavigator.Owner(_dlg) + " dialog " +
-                    _dlg.ToString("X") + " moved its controls back " + _relayoutCount +
+                    _dlg.ToString("X") + " moved its controls back " + _fight.Passes +
                     " times in under 1.5 s, so it was handed to the beside follower.");
                 return;
             }
