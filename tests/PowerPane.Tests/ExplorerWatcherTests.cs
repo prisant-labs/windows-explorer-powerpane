@@ -22,6 +22,9 @@ namespace PowerPane.Tests
             // The whole line is fixed words, a handle and numbers, so no title or path can ride along.
             Assert.That(ExplorerWindow.FormatPaneShown(new IntPtr(0x1A2B), 84, 61),
                 Is.EqualTo("pane shown cabinet=1A2B shownToPane=84ms attachToPane=61ms"));
+            // A pane that shows within the same millisecond has a time of 0, which is not unknown.
+            Assert.That(ExplorerWindow.FormatPaneShown(new IntPtr(0x1A2B), 0, 0),
+                Is.EqualTo("pane shown cabinet=1A2B shownToPane=0ms attachToPane=0ms"));
         }
 
         [Test]
@@ -37,6 +40,43 @@ namespace PowerPane.Tests
             // Stopwatch stamps count at the machine's own rate, so the rate is part of the sum.
             Assert.That(ExplorerWindow.ElapsedMs(5000, 7500, 10000), Is.EqualTo(250));
             Assert.That(ExplorerWindow.ElapsedMs(0, 7500, 10000), Is.EqualTo(-1));
+        }
+
+        [Test]
+        public void ElapsedMs_ReadsAnEndBeforeItsStartAsZero()
+        {
+            // A show time comes from the coarse tick clock and can land just after the pane's stamp.
+            Assert.That(ExplorerWindow.ElapsedMs(7600, 7500, 10000), Is.EqualTo(0));
+        }
+
+        [Test]
+        public void EventStamp_GoesBackByTheTimeTheEventWaited()
+        {
+            // 10,000 stamps a second, so an event heard 200 ms late happened 2,000 stamps ago.
+            Assert.That(ExplorerWatcher.EventStamp(50000, 10000, 1200, 1000), Is.EqualTo(48000));
+            // TickCount is negative for the second half of each 49.7 days, and it wraps.
+            Assert.That(ExplorerWatcher.EventStamp(50000, 10000, -100, unchecked((uint)-300)), Is.EqualTo(48000));
+            Assert.That(ExplorerWatcher.EventStamp(50000, 10000, 100, uint.MaxValue - 99), Is.EqualTo(48000));
+            // An event time ahead of the clock is no wait, not a huge one.
+            Assert.That(ExplorerWatcher.EventStamp(50000, 10000, 1000, 1016), Is.EqualTo(50000));
+        }
+
+        [Test]
+        public void PostPaneShown_ReadsAShowEventDeliveredAfterThePaneShowed()
+        {
+            // A window shown while this thread was building panes still has its show event queued when the
+            // pane appears, so the line is written later and reads the show time then.
+            long shown = 0;
+            Action later = null;
+            string line = null;
+            ExplorerWindow.PostPaneShown(a => later = a, () => shown, new IntPtr(0x1A2B), 5000, 7500, 10000,
+                s => line = s);
+            Assert.That(line, Is.Null, "written before the queued events could be delivered");
+
+            shown = 6000;
+            later();
+
+            Assert.That(line, Is.EqualTo("pane shown cabinet=1A2B shownToPane=150ms attachToPane=250ms"));
         }
 
         [Test]

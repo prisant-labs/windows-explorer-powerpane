@@ -1,8 +1,8 @@
 ﻿# Suite job: the "pane shown" line (#378). Each new Explorer window writes one line that says how long the
 # window was on screen before its pane appeared, and how long ago PowerPane began building that pane. Two
 # new windows are checked: one that explorer.exe opens, and one made hidden and shown later, as a window
-# that Windows preloads is. The job also times each window from outside and prints that as a NOTE, because
-# a busy app hears the show event late. No time is judged. A build from before v4.9.0 writes no such line
+# that Windows preloads is. The job also times each window from outside and prints that as a NOTE, as a
+# check on the app's own number. No time is judged. A build from before v4.9.0 writes no such line
 # and fails the line checks. The restart with six windows open is not here yet: it needs the change to one
 # pane per timer tick.
 #   pwsh -File tests\ui\sandbox\job.ps1 -Name attachshown -File tests\ui\jobs\attach-when-shown.ps1 -TimeoutSec 300

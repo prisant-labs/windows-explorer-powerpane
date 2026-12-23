@@ -226,13 +226,26 @@ namespace PowerPane.Explorer
 
         private void NoteShown(IntPtr hwnd)
         {
-            long now = Stopwatch.GetTimestamp();
+            // When Windows raised the event, not now: this thread hears it late when it is busy, and it is
+            // busiest while it builds a pane.
+            long shown = EventStamp(Stopwatch.GetTimestamp(), Stopwatch.Frequency, Environment.TickCount,
+                WinEventHub.Default.EventTime);
             ExplorerWindow held;
-            if (_windows.TryGetValue(hwnd, out held)) { held.NoteShown(now); return; }
-            _shown[hwnd] = now; // kept for the next try, should this attach fail
-            // Building a pane can deliver this event, and TryAttach can show the pane before it returns, so
-            // the window being built is told at once.
-            if (_building != null && _building.Cabinet == hwnd) _building.NoteShown(now);
+            if (_windows.TryGetValue(hwnd, out held)) { held.NoteShown(shown); return; }
+            _shown[hwnd] = shown; // kept for the next try, should this attach fail
+            // Building a pane can deliver this event, and the window being built is not in _windows yet, so
+            // it is told here.
+            if (_building != null && _building.Cabinet == hwnd) _building.NoteShown(shown);
+        }
+
+        /// <summary>The Stopwatch stamp of the moment Windows raised an event: the stamp at delivery, less
+        /// how long the event waited. An event's time is on the Environment.TickCount clock, and both are
+        /// subtracted as unsigned, so the result stays right when that clock is negative or wraps. A wait
+        /// that comes out negative reads as none.</summary>
+        internal static long EventStamp(long deliveredStamp, long stampsPerSecond, int deliveredTick, uint eventTick)
+        {
+            int waited = unchecked((int)((uint)deliveredTick - eventTick));
+            return deliveredStamp - Math.Max(0, waited) * stampsPerSecond / 1000;
         }
 
         /// <summary>The line written after each attach (#378): the number of the pass that built the pane,

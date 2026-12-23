@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Text;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Threading;
 using PowerPane.Interop;
 using PowerPane.Services;
 using PowerPane.UI;
@@ -39,7 +40,7 @@ namespace PowerPane.Explorer
         private int _firstVisibleTick;    // tick of that first visible pass, where the readiness grace starts (#356)
         // Where the two times of the "pane shown" line start (#378), as Stopwatch stamps, 0 for not seen.
         // Only that line reads them, so neither changes when the pane appears.
-        private long _shownStamp;         // when the watcher heard the cabinet's latest show event
+        private long _shownStamp;         // when Windows raised the cabinet's latest show event
         private long _buildStamp;         // when TryAttach began building the pane
         public Action OnFirstShown;       // watcher hooks this to run a brief hold-burst when the strip first shows
         private const int CollapsedPx = 36;
@@ -54,7 +55,7 @@ namespace PowerPane.Explorer
             ApplyLayout();
         }
 
-        /// <summary>The watcher heard a show event for this window, at this Stopwatch stamp. A later one
+        /// <summary>Windows raised a show event for this window, at this Stopwatch stamp. A later one
         /// replaces it, because a window is shown again only after it was hidden.</summary>
         public void NoteShown(long stamp) { _shownStamp = stamp; }
 
@@ -343,19 +344,33 @@ namespace PowerPane.Explorer
 
         // ---- the "pane shown" line (#378), log only -------------------------------------------------
 
-        /// <summary>Written once, as the pane first shows: how long the window had been on screen, and how
-        /// long ago PowerPane began building the pane. A window built hidden can have waited hours.</summary>
+        /// <summary>Called once, as the pane first shows. The line says how long the window had been on
+        /// screen, and how long ago PowerPane began building the pane. A window built hidden can have
+        /// waited hours.</summary>
         private void LogPaneShown()
         {
-            long now = Stopwatch.GetTimestamp();
-            Log.Info(FormatPaneShown(_cabinet, ElapsedMs(_shownStamp, now, Stopwatch.Frequency),
-                ElapsedMs(_buildStamp, now, Stopwatch.Frequency)));
+            PostPaneShown(a => _host.Dispatcher.BeginInvoke(DispatcherPriority.Background, a),
+                () => _shownStamp, _cabinet, _buildStamp, Stopwatch.GetTimestamp(), Stopwatch.Frequency,
+                Log.Info);
         }
 
-        /// <summary>Whole milliseconds between two Stopwatch stamps, or -1 when there is no start stamp.</summary>
+        /// <summary>Writes the "pane shown" line a turn of the message loop after the pane showed. A window
+        /// that was shown while this thread was building panes still has its show event queued, so a line
+        /// written at once would read unknown. The queued events are delivered first, and the show time is
+        /// read then. The pane's own times are taken before the wait, and nothing about the pane waits.</summary>
+        internal static void PostPaneShown(Action<Action> post, Func<long> shownStamp, IntPtr cabinet,
+            long buildStamp, long paneStamp, long stampsPerSecond, Action<string> write)
+        {
+            post(() => write(FormatPaneShown(cabinet, ElapsedMs(shownStamp(), paneStamp, stampsPerSecond),
+                ElapsedMs(buildStamp, paneStamp, stampsPerSecond))));
+        }
+
+        /// <summary>Whole milliseconds between two Stopwatch stamps, or -1 when there is no start stamp.
+        /// An end before its start reads as 0: a show time comes from the tick clock, which steps by about
+        /// 16 ms, so it can land just after the pane's own stamp.</summary>
         internal static long ElapsedMs(long fromStamp, long toStamp, long stampsPerSecond)
         {
-            return fromStamp == 0 ? -1 : (toStamp - fromStamp) * 1000 / stampsPerSecond;
+            return fromStamp == 0 ? -1 : Math.Max(0, (toStamp - fromStamp) * 1000 / stampsPerSecond);
         }
 
         /// <summary>The text of the "pane shown" line: a handle and numbers only, no title or folder name.
