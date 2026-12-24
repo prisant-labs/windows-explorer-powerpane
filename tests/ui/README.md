@@ -36,7 +36,7 @@ The suite never runs on your own desktop. It needs a desktop it is allowed to wr
 ```mermaid
 flowchart LR
     Build["A PowerPane build"] --> Choice{"Where?"}
-    Choice -->|"On your PC, by hand"| Sandbox["Windows Sandbox<br/>a disposable copy of Windows<br/>every job, about 40 minutes"]
+    Choice -->|"On your PC, by hand"| Sandbox["Windows Sandbox<br/>a disposable copy of Windows<br/>every job, about an hour"]
     Choice -->|"On every pull request"| Runner["GitHub-hosted runner<br/>a disposable cloud machine<br/>the jobs in ci.txt, the ui-smoke workflow"]
     Sandbox --> Verdict["One verdict:<br/>SUITE: PASS or SUITE: FAIL"]
     Runner --> Verdict
@@ -80,7 +80,7 @@ You need Windows 10 or 11 Pro or Enterprise, with the **Windows Sandbox** featur
    pwsh -File tests/ui/sandbox/run-suite.ps1 -Dev
    ```
 
-A Sandbox window opens and runs for about 35 minutes. You can keep working, but leave the Sandbox window alone, because a click inside it can make a job fail. Only one Sandbox can run at a time, so the suite refuses to start while another one is open.
+A Sandbox window opens and runs for about an hour. You can keep working, but keep the mouse off the Sandbox window, because a mouse that only crosses it can make a job fail. Cover it with another window, and do not minimize it or lock the PC. Only one Sandbox can run at a time, so the suite refuses to start while another one is open.
 
 To run only some jobs, name them: `-Only tabs,settings`. To test a different build, pass `-Exe <path to PowerPane.exe>` instead of `-Dev`.
 
