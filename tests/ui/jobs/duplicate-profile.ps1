@@ -121,9 +121,10 @@ Check 'and has a numbered folder past the leftover' ($copy2.groupsPath -eq '%APP
 Check 'the leftover folder is untouched' ((Tree "$profilesDir\Work copy 2\Groups") -eq '\01_Leftover') (Tree "$profilesDir\Work copy 2\Groups")
 Check 'Work''s own folder is unchanged' ((Tree $workGroups) -eq $workBefore)
 
-'== 5. the Backup page says groups are not in a backup =='
+'== 5. the Backup page says groups are not in an exported file =='
 [void](Click-Name 'Backup & restore'); Start-Sleep -Seconds 2
-Check 'the Backup card says groups and pins stay in the folders' (Has-Pane "Save every setting to one file, or replace them all from one. The file does not hold your groups and pins, which stay in each profile's groups folder.")
+# The card's text changed with snapshots (#402), which do hold them.
+Check 'the file card says it holds no groups and pins' (Has-Pane 'Save every setting to one file, or replace them all from one, such as on another PC. The file does not hold your groups and pins. It does hold the passwords of remote drives, as plain text.')
 Save-Screen 'd300-04-backup-page'
 
 '== 6. the pane: Home stays active, the copies get chips, Work stays hidden =='
