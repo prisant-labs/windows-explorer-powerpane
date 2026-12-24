@@ -97,6 +97,20 @@ namespace PowerPane.Services
             get { return Environment.ExpandEnvironmentVariables(Current.GroupsPath); }
         }
 
+        private byte[] _loadedBytes;
+
+        /// <summary>The folder that holds settings.json and everything else PowerPane keeps.</summary>
+        internal string DataFolder { get { return _dir; } }
+
+        /// <summary>The bytes of settings.json as <see cref="Load"/> read them, once, or null when there
+        /// was no file (#402).</summary>
+        internal byte[] TakeLoadedBytes()
+        {
+            var bytes = _loadedBytes;
+            _loadedBytes = null;
+            return bytes;
+        }
+
         public void Load()
         {
             try
@@ -104,10 +118,12 @@ namespace PowerPane.Services
                 Directory.CreateDirectory(_dir);
                 if (File.Exists(_file))
                 {
-                    using (var fs = File.OpenRead(_file))
+                    // Kept as read, for the snapshot a new version takes before its own changes (#402).
+                    _loadedBytes = File.ReadAllBytes(_file);
+                    using (var ms = new MemoryStream(_loadedBytes))
                     {
                         var ser = new DataContractJsonSerializer(typeof(AppSettings));
-                        Current = (AppSettings)ser.ReadObject(fs);
+                        Current = (AppSettings)ser.ReadObject(ms);
                     }
                 }
                 if (Current == null) Current = AppSettings.CreateDefault();
@@ -137,6 +153,15 @@ namespace PowerPane.Services
         /// itself is written on the settings lane (#163). Never throws: a failed write is logged.</summary>
         public void Save() { Save(false); }
 
+        private static byte[] Serialize(AppSettings settings)
+        {
+            using (var ms = new MemoryStream())
+            {
+                new DataContractJsonSerializer(typeof(AppSettings)).WriteObject(ms, settings);
+                return Indent(ms.ToArray());
+            }
+        }
+
         private void Save(bool inline)
         {
             byte[] bytes;
@@ -145,13 +170,7 @@ namespace PowerPane.Services
                 // Everything that reads or changes Current stays on the calling thread, which owns it.
                 Current.SyncTopToActive(); // persist live top-level edits into the active profile first
                 Current.Normalize();
-                using (var ms = new MemoryStream())
-                {
-                    var settings = new DataContractJsonSerializerSettings { };
-                    var ser = new DataContractJsonSerializer(typeof(AppSettings), settings);
-                    ser.WriteObject(ms, Current);
-                    bytes = Indent(ms.ToArray());
-                }
+                bytes = Serialize(Current);
             }
             catch (Exception ex)
             {
@@ -256,16 +275,27 @@ namespace PowerPane.Services
             File.Copy(_file, path, true);
         }
 
+        internal const string UnreadableFileMessage = "The file could not be read.";
+        internal const string NotSettingsMessage = "The file does not hold PowerPane settings.";
+
+        /// <summary>Whether <see cref="ImportFrom"/> would take a file, and if not, why. It changes
+        /// nothing, so it may run on a work lane.</summary>
+        internal static bool CanImport(string path, out string error)
+        {
+            error = null;
+            try { if (ReadSettings(File.ReadAllBytes(path)) == null) error = NotSettingsMessage; }
+            catch (Exception ex) { Log.Error("read a settings file to import", ex); error = UnreadableFileMessage; }
+            return error == null;
+        }
+
+        /// <summary>Replaces every setting with those in a file. False when the file cannot be read or is
+        /// some other kind of JSON. Any JSON object used to be taken as settings with every value missing,
+        /// and replaced the real ones (#402).</summary>
         public bool ImportFrom(string path)
         {
             try
             {
-                AppSettings loaded;
-                using (var fs = File.OpenRead(path))
-                {
-                    var ser = new DataContractJsonSerializer(typeof(AppSettings));
-                    loaded = (AppSettings)ser.ReadObject(fs);
-                }
+                var loaded = ReadSettings(File.ReadAllBytes(path));
                 if (loaded == null) return false;
                 Current = loaded;
                 Current.Normalize();
@@ -280,6 +310,82 @@ namespace PowerPane.Services
                 return true;
             }
             catch (Exception ex) { Log.Error("settings import failed", ex); return false; }
+        }
+
+        /// <summary>Reads settings from the bytes of a file, skipping a UTF-8 byte-order mark, which the
+        /// JSON reader refuses. Null when the JSON is not PowerPane's: every version, QuickPane included,
+        /// writes a top-level "groupsPath". Throws when it is not JSON.</summary>
+        internal static AppSettings ReadSettings(byte[] bytes)
+        {
+            int start = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
+            if (!HasGroupsPath(bytes, start)) return null;
+            using (var ms = new MemoryStream(bytes, start, bytes.Length - start))
+                return (AppSettings)new DataContractJsonSerializer(typeof(AppSettings)).ReadObject(ms);
+        }
+
+        private static bool HasGroupsPath(byte[] bytes, int start)
+        {
+            using (var json = JsonReaderWriterFactory.CreateJsonReader(bytes, start, bytes.Length - start,
+                Encoding.UTF8, System.Xml.XmlDictionaryReaderQuotas.Max, null))
+            {
+                bool found = false;
+                // Reads to the end, so a file cut short is refused as well.
+                while (json.Read())
+                    if (json.Depth == 1 && json.NodeType == System.Xml.XmlNodeType.Element
+                        && json.LocalName == "groupsPath" && json.GetAttribute("type") == "string") found = true;
+                return found;
+            }
+        }
+
+        // ---- snapshots (#402) ------------------------------------------------
+
+        /// <summary>What SnapshotStore needs to save the setup as it is now. Call it on the UI thread,
+        /// which owns <see cref="Current"/>. Current itself keeps its passwords.</summary>
+        internal SnapshotRequest CaptureForSnapshot(string name, string reason, string appVersion)
+        {
+            Current.SyncTopToActive();
+            return SnapshotRequestFor(ReadSettings(Serialize(Current)), name, reason, appVersion);
+        }
+
+        /// <summary>Turns a copy of the settings into a snapshot request. The copy loses its passwords
+        /// here, on every path to a snapshot, because settings.json holds them as plain text and each
+        /// snapshot would be one more readable copy. Never pass <see cref="Current"/>.</summary>
+        internal static SnapshotRequest SnapshotRequestFor(AppSettings copy, string name, string reason, string appVersion)
+        {
+            copy.Normalize();
+            foreach (var drive in copy.SshProfiles) drive.Password = string.Empty;
+            var profiles = new System.Collections.Generic.List<SnapshotProfile>();
+            foreach (var p in copy.Profiles) profiles.Add(new SnapshotProfile { Name = p.Name, GroupsPath = p.GroupsPath });
+            return new SnapshotRequest { Settings = Serialize(copy), Profiles = profiles, Name = name, Reason = reason, AppVersion = appVersion };
+        }
+
+        /// <summary>Makes a snapshot's settings the current ones, on the UI thread. Returns the names of
+        /// the remote drives whose password has to be typed again. Custom commands stay as they were:
+        /// unlike an imported file, a snapshot never left PowerPane's own data folder.</summary>
+        internal System.Collections.Generic.List<string> ApplySnapshot(AppSettings restored)
+        {
+            var before = Current;
+            restored.Normalize();
+            var missing = new System.Collections.Generic.List<string>();
+            foreach (var drive in restored.SshProfiles)
+            {
+                foreach (var old in before.SshProfiles ?? new System.Collections.Generic.List<SshProfile>())
+                    if (old != null && old.Port == drive.Port && !string.IsNullOrEmpty(old.Password)
+                        && string.Equals(old.Hostname, drive.Hostname, StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(old.Username, drive.Username, StringComparison.Ordinal))
+                    { drive.Password = old.Password; break; }
+                if (drive.AuthMethod == "password" && string.IsNullOrEmpty(drive.Password)) missing.Add(drive.Name);
+            }
+            // Folders cleared from Recent since the snapshot must not come back.
+            restored.RecentClearedTicks = Math.Max(restored.RecentClearedTicks, before.RecentClearedTicks);
+            restored.LastUpdateCheckUtc = before.LastUpdateCheckUtc;
+            restored.UpdateNoticeVersion = before.UpdateNoticeVersion;
+
+            Current = restored;
+            Current.LoadActiveToTop();
+            Save();
+            ProfilesChanged?.Invoke(this, EventArgs.Empty);
+            return missing;
         }
 
         // ---- profiles --------------------------------------------------------

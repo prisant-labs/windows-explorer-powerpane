@@ -160,6 +160,12 @@ namespace PowerPane
             Groups = new GroupStore(Settings);
             Groups.Start();          // initial scan + FileSystemWatcher on the groups folder, on the worker
 
+            // The first time a version starts, it keeps a copy of the setup it found (#402). After the
+            // scan above, so that an offline share in another profile never holds up the pane's groups.
+            var settingsAsRead = Settings.TakeLoadedBytes();
+            var snapshots = UI.Settings.Pages.BackupPage.StoreFor(Settings);
+            WorkQueue.Post("snapshot-first-start", () => snapshots.FirstStart(settingsAsRead, WhatsNew.Version));
+
             // If the groups path or mode changes in settings, react. Reload groups only when the
             // groups folder actually changed: reloading on every save also ran on width release and
             // section renames, re-creating the FileSystemWatcher and rescanning for nothing.

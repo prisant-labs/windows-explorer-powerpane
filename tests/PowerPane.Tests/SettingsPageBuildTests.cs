@@ -503,6 +503,36 @@ namespace PowerPane.Tests
             }
         }
 
+        // ---- the snapshot list (#402) ----------------------------------------
+
+        [Test]
+        public void BackupPage_ListsSnapshots_AndTicksSaveFirstEachTime()
+        {
+            using (var f = new Fixture())
+            {
+                var page = (BackupPage)f.Page("backup");
+                var ctx = f.Context();
+                page.Build(ctx);
+                var store = BackupPage.StoreFor(f.Settings);
+                store.Create(f.Settings.CaptureForSnapshot("Before tidying", SnapshotInfo.Manual, "4.10.0"));
+                var newer = store.Create(f.Settings.CaptureForSnapshot(null, SnapshotInfo.BeforeUpdate, "4.10.0"));
+                newer.Format = SnapshotInfo.CurrentFormat + 1;
+
+                var view = new BackupPage.View { Body = new StackPanel(), Status = new ContentControl(), List = new StackPanel() };
+                page.ShowList(ctx, view, new List<SnapshotInfo> { newer, store.List().Single(i => i.Name != null) });
+                Func<string, Button> button = name => Descendants(view.List).OfType<Button>().Single(b => AutomationProperties.GetName(b).StartsWith(name));
+                Assert.That(button("Restore Before tidying, ").IsEnabled, Is.True);
+                Assert.That(button("Restore Before version 4.10.0 first ran, ").IsEnabled, Is.False, "a newer format cannot be restored");
+                Assert.That(button("Delete Before version 4.10.0 first ran, ").IsEnabled, Is.True);
+
+                var row = page.BuildRestoreRow(ctx, view, newer, new StackPanel());
+                Assert.That(Descendants(row).OfType<CheckBox>().Single().IsChecked, Is.True);
+
+                page.ShowList(ctx, view, null);
+                Assert.That(view.List.Children.Count, Is.EqualTo(1), "a list that failed says so");
+            }
+        }
+
         // ---- tree walking ----------------------------------------------------
 
         private static IEnumerable<DependencyObject> Descendants(DependencyObject root)
