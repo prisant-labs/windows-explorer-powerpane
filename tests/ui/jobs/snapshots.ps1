@@ -62,6 +62,7 @@ function Press($el) {
     Start-Sleep -Milliseconds 800
     return $true
 }
+# A message's accessible name is its title and its text together, which is what a screen reader says.
 function Press-Name([string]$Name) { Press (Find-InPane $Name 6) }
 function Wait-Until([scriptblock]$Test, [int]$Sec = 20) {
     $deadline = (Get-Date).AddSeconds($Sec)
@@ -91,7 +92,7 @@ Check 'the page shows Take a snapshot' (Open-Backup)
 $box = Find-InPane 'Name for the snapshot, optional' 5
 if ($box) { $box.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('Before tidying') }
 Check 'press Take a snapshot' (Press-Name 'Take a snapshot')
-Check 'the page says what it holds' ((Has-Pane 'Snapshot taken' 10) -and (Has-Pane '2 profiles, 3 groups, 4 pins.'))
+Check 'the page says what it holds' (Has-Pane 'Snapshot taken. 2 profiles, 3 groups, 4 pins.' 10)
 Check 'the list has a row for it' ([bool](Find-Starts 'Restore Before tidying, '))
 Check 'and one for the first start' ([bool](Find-Starts 'Restore Before version '))
 Save-Screen 's402-01-list'
@@ -115,7 +116,7 @@ Check 'the save-first box is ticked' ([bool]($first -and $first.GetCurrentPatter
 Save-Screen 's402-02-question'
 Check 'nothing changed yet' ((Tree $work) -eq $changed)
 Check 'press Restore' (Press-Name 'Restore')
-Check 'the page says it is done' ((Has-Pane 'Snapshot restored' 20) -and (Has-Pane 'Your earlier setup is in the list as "Before a restore".'))
+Check 'the page says it is done' (Has-Pane 'Snapshot restored. Your earlier setup is in the list as "Before a restore".' 20)
 Check 'Work''s groups are back, with the sort marker' ((Tree $work) -eq $workBefore) (Tree $work)
 Check 'Home''s groups are back too' ((Tree $home2) -eq $homeBefore) (Tree $home2)
 Check 'no working folder is left beside them' (@(Get-ChildItem "$data\Profiles" -Recurse -Directory | Where-Object { $_.Name -like '*.~*' }).Count -eq 0)
@@ -131,7 +132,7 @@ $first = Find-InPane 'Save a snapshot of my current setup first' 5
 if ($first) { $first.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle() }
 Check 'press Restore with the box cleared' (Press-Name 'Restore')
 Check 'the groups are back again' (Wait-Until { (Tree $work) -eq $workBefore }) (Tree $work)
-Check 'the page says where the old groups went' (Has-Pane 'The groups that were replaced went to the Recycle Bin, if their drive has one.' 10)
+Check 'the page says where the old groups went' (Has-Pane 'Snapshot restored. The groups that were replaced went to the Recycle Bin, if their drive has one.' 10)
 Check 'no snapshot was added this time' (@(Get-Snapshots).Count -eq $count)
 
 '== 4. a file that is not PowerPane''s stops a restore =='
