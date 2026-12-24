@@ -22,20 +22,16 @@ namespace PowerPane.Services
         }
 
         /// <summary>The version these lines describe, spelled as its release tag spells it after the "v".</summary>
-        public const string Version = "4.9.0";
+        public const string Version = "4.10.0";
 
         public static readonly Item[] Items =
         {
-            new Item("Folder clicks",
-                "A click works while another Explorer window is hung, opens a new window if Explorer lost track of yours, and uses the front tab."),
-            new Item("Double-click changed",
-                "A double-click on a tab now expands or collapses its group. To rename instead, see Settings, Keyboard and mouse."),
-            new Item("Tab icons and colours",
-                "Right-click a tab and choose Icon, then Icon colour if you like. Nothing changes until you do."),
-            new Item("File dialogs",
-                "Moving a dialog just after it opens no longer pushes the pane out beside it, and a dialog that refuses the pane is left alone."),
-            new Item("Background work and startup",
-                "More slow work runs in the background, and with several windows open, panes now appear one at a time."),
+            new Item("Snapshots",
+                "Settings, Backup & restore can save your settings, groups and pins inside PowerPane, and go back to them from a list."),
+            new Item("Saved for you",
+                "PowerPane takes a snapshot by itself when a new version first starts and before you import a file. It keeps the newest ten of its own."),
+            new Item("Export and Import",
+                "The buttons for a settings file have new names. A file that is damaged or not PowerPane's no longer changes your settings."),
         };
     }
 }

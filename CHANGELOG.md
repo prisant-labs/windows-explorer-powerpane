@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [4.10.0] - 2026-12-24
 
 ### Added
 - **Snapshots**, in **Settings > Backup & restore**. **Take a snapshot** saves your settings and every profile's groups, tabs, pins, sort modes, icons and colours inside PowerPane, with a name if you like. Each one in the list can be restored or deleted. A restore saves your current setup first, unless you clear the box. The groups that were replaced go to the Recycle Bin. Either everything is restored or nothing changes, and it stops if a group folder holds a file that is not PowerPane's. A snapshot leaves out the passwords of remote drives, and a restore keeps the password of a drive you still have ([#402](https://github.com/prisant-labs/windows-explorer-powerpane/issues/402)).
