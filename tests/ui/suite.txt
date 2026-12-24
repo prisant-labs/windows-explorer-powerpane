@@ -46,7 +46,7 @@ profile-row       | jobs\profile-row.ps1        | 400
 snapshots         | jobs\snapshots.ps1          | 400
 click-actions     | jobs\click-actions.ps1      | 600
 open-from-pane    | jobs\open-from-pane.ps1     | 300
-quick-actions     | jobs\quick-actions.ps1      | 450
+quick-actions     | jobs\quick-actions.ps1      | 600
 ui-freeze         | jobs\ui-freeze.ps1          | 240
 theme-regress     | jobs\theme-regress.ps1      | 240
 beside-edges      | jobs\beside-edges.ps1       | 400 | - | - | left edge: .*hidden=29 misplaced=1 first=misplaced\(dx=-[1-8],dy=0\); after=flush

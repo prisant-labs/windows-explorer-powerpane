@@ -6,6 +6,7 @@
 # build-world.ps1 and reset-world.ps1 directly. guard.ps1 throws on any other machine, because
 # Reset-DemoWorld deletes PowerPane's data folders.
 . (Join-Path $PSScriptRoot 'guard.ps1')
+. (Join-Path $PSScriptRoot 'wait-pane.ps1')
 
 $script:WorldApp = 'PowerPane'
 if (Test-Path 'C:\PowerPaneKit\app-name.txt') { $script:WorldApp = (Get-Content 'C:\PowerPaneKit\app-name.txt' -TotalCount 1).Trim() }
@@ -189,5 +190,6 @@ public static class WorldWin {
     New-DemoGroups
     Start-DemoApp
     Open-DemoExplorer
+    Wait-PaneShown 'Settings' 40
     "reset: done, $app running: " + [bool](Get-Process $app -ErrorAction SilentlyContinue)
 }

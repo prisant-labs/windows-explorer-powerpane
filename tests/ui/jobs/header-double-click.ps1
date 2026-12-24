@@ -32,19 +32,9 @@ function Set-Choice([string]$Id) {
     if ($Id) { $s | Add-Member -NotePropertyName 'headerDoubleClick' -NotePropertyValue $Id }
     [IO.File]::WriteAllText($settingsPath, ($s | ConvertTo-Json -Depth 12), (New-Object Text.UTF8Encoding $false))
 }
-# Starts the app and waits until the pane shows its tabs, for at most 40 s. Start-Pane alone waits a
-# fixed 10 to 12 s. On a busy PC the pane took 14.5 s, so the next step did not find its tab (2026-12-23). If
-# the tabs never come, the next check fails as it did before. The runners repeat the note beside the
-# verdict, so a slow start that passes is still seen.
-function Start-PaneReady {
-    Start-Pane
-    $clock = [Diagnostics.Stopwatch]::StartNew()
-    $ready = [bool](Find-InPane 'Borealis' 40)
-    if (-not $ready -or $clock.Elapsed.TotalSeconds -gt 2) {
-        Note ("waited {0:N1} s more for the pane: {1}" -f $clock.Elapsed.TotalSeconds, $(if ($ready) { 'its tabs are there' } else { 'they never came' }))
-        Start-Sleep -Milliseconds 1500
-    }
-}
+# Starts the app and waits until the pane shows its tabs, for at most 40 s. This wait began here
+# (2026-12-23), and every job has it since 2026-12-24 (kit\wait-pane.ps1).
+function Start-PaneReady { Start-Pane -Shows 'Borealis' }
 function Restart-With([string]$Id) { Stop-Pane; Set-Choice $Id; Start-PaneReady }
 
 # The Projects group's shown pin: which tab is selected, or '' when the group is collapsed.

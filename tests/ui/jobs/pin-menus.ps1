@@ -117,6 +117,7 @@ Start-Process $Exe
 Start-Sleep -Seconds 8
 Set-ExplorerMaximized
 Start-Sleep -Seconds 2
+Wait-PaneShown 'Gone pin'
 $script:HostWin = Get-ExplorerWindow
 
 # The file list shows Apollo too, so use pins whose names appear only in the pane.

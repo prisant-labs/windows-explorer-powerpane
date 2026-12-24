@@ -7,6 +7,10 @@
 #   custom command rows, and every later click on them hit the picker. This copy pins Northwind, which
 #   no tab holds, and closes the picker if Add stays disabled.
 # - Since 4.2.x, Copy path copies the selected items when anything is selected, so the check expects them.
+# Changed 2026-12-24, after a full run on a busy PC failed five checks: a command took 7.5 s, and the job read
+# its output file after 5 s. The file then arrived late and was blamed on the next check. The job now waits
+# for the file, the clipboard, the row's message and the pane. A check that nothing ran keeps its fixed
+# pause, because waiting longer for nothing proves nothing, and it first needs proof that the row was clicked.
 # #189, #190, #191: per-action defaults and the ten new actions, custom commands, and selection actions.
 # Runs the dev build. Every folder and file here is invented inside the sandbox.
 . C:\PowerPaneKit\helpers.ps1
@@ -19,7 +23,7 @@ function Check([string]$Name, [bool]$Ok, [string]$Detail) {
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 function Read-Settings { Get-Content $settingsPath -Raw | ConvertFrom-Json }
 
-function Set-PaneActions([string[]]$Ids) {
+function Set-PaneActions([string[]]$Ids, [string]$Shows) {
   Start-Process $exe -ArgumentList '--exit' -Wait; Start-Sleep -Seconds 3
   $s = Read-Settings
   foreach ($sec in $s.sections) { $sec.visible = ($sec.type -eq 'quickactions' -or $sec.type -eq 'groups') }
@@ -27,12 +31,30 @@ function Set-PaneActions([string[]]$Ids) {
   [IO.File]::WriteAllText($settingsPath, ($s | ConvertTo-Json -Depth 12))
   Start-Process $exe; Start-Sleep -Seconds 8
   Set-ExplorerMaximized; Start-Sleep -Seconds 2
+  Wait-PaneShown $Shows
 }
-function Copied([string]$RowName) {
+# The clipboard after a click on a copy row. -Unchanged is for a click that must copy nothing.
+function Copied([string]$RowName, [switch]$Unchanged) {
   Set-Clipboard -Value 'sentinel'
   [void](Invoke-ClickName $RowName); Start-Sleep -Milliseconds 1500
-  Get-Clipboard -Raw
+  $deadline = (Get-Date).AddSeconds(15)
+  do {
+    $text = Get-Clipboard -Raw
+    if ($Unchanged -or ($text -and $text -ne 'sentinel')) { break }
+    Start-Sleep -Milliseconds 300
+  } while ((Get-Date) -lt $deadline)
+  $text
 }
+# Deletes a command's output files, clicks its row, and waits until the file it writes last has text.
+function Run-Command([string]$RowName, [string]$LastFile, [int]$Sec = 30) {
+  foreach ($f in 'args.txt', 'cwd.txt', 'batch.txt') { Remove-Item "$tools\$f" -ErrorAction SilentlyContinue }
+  [void](Invoke-ClickName $RowName)
+  $clock = [Diagnostics.Stopwatch]::StartNew()
+  do { Start-Sleep -Milliseconds 300; $file = Get-Item -LiteralPath "$tools\$LastFile" -ErrorAction SilentlyContinue } while (-not ($file -and $file.Length -gt 0) -and $clock.Elapsed.TotalSeconds -lt $Sec)
+  if ($clock.Elapsed.TotalSeconds -gt 5) { Write-Host ("NOTE  '{0}' took {1:N1} s to write {2}" -f $RowName, $clock.Elapsed.TotalSeconds, $LastFile) }
+  Start-Sleep -Seconds 1   # The program closes its console window, which can cover the row.
+}
+function Read-Out([string]$File) { Get-Content -LiteralPath "$tools\$File" -ErrorAction SilentlyContinue }
 function Shell-Window {
   $sh = New-Object -ComObject Shell.Application
   foreach ($w in $sh.Windows()) { if ($w.FullName -like '*explorer.exe') { return $w } }
@@ -72,7 +94,7 @@ Check 'only the original ten start on' ($wrong.Count -eq 0) "$($s.quickActions.C
 
 # ---- #189: the ten -----------------------------------------------------------------------------
 $ten = 'copy-folder-name','copy-parent-path','copy-file-url','copy-cd-powershell','new-powershell-script','new-readme','new-gitignore','open-powershell','open-wsl','pin-folder'
-Set-PaneActions $ten
+Set-PaneActions $ten 'Copy folder name'
 $here = 'C:\Demo\Projects\Apollo'
 Go $here
 Save-Screen 'ten-actions'
@@ -119,7 +141,7 @@ Check 'the pin process exits with its picker' (@(Get-Process PowerPane).Count -e
 
 # ---- #191: selection ---------------------------------------------------------------------------
 $sel = 'copy-path','copy-selected-names','copy-selected-paths','copy-selected-quoted','copy-selected-forward','copy-selected-wsl','copy-selected-urls','copy-selected-markdown'
-Set-PaneActions $sel
+Set-PaneActions $sel 'Copy selected names'
 Go $here
 Select-Items 'notes.txt','plan.md'
 Save-Screen 'selection'
@@ -135,9 +157,10 @@ Check 'Copy selected Markdown' ((Copied 'Copy selected as Markdown links') -eq "
 Check 'Copy path copies the selection when files are selected' ((Copied 'Copy path') -eq "$here\notes.txt${nl}$here\plan.md") 'with files selected'
 
 Clear-Selection
-$clip = Copied 'Copy selected paths'
-$msg = Find-Element 'Nothing selected' 2
+$clip = Copied 'Copy selected paths' -Unchanged
+$msg = Find-Element 'Nothing selected' 15
 Save-Screen 'nothing-selected'
+if ($msg) { $clip = Get-Clipboard -Raw }   # The row has answered by now, so a copy would show.
 Check 'nothing selected leaves the clipboard alone' ($clip -eq 'sentinel') "clipboard: $clip"
 Check 'nothing selected says so in the row' ($null -ne $msg) 'row text'
 
@@ -192,24 +215,23 @@ foreach ($n in $one, $two) { Set-Content -LiteralPath (Join-Path $hostile $n) 'd
 Go $hostile
 Select-Items $one, $two
 $calcBefore = @(Get-Process calc*, CalculatorApp -ErrorAction SilentlyContinue).Count
-[void](Invoke-ClickName 'Demo list'); Start-Sleep -Seconds 5
-$got = @(Get-Content -LiteralPath "$tools\args.txt")
+Run-Command 'Demo list' 'cwd.txt'
+$got = @(Read-Out 'args.txt')
 $want = @((Join-Path $hostile $one), (Join-Path $hostile $two))
 Check 'each hostile path arrives as one argument' (($got.Count -eq 2) -and ($got[0] -ceq $want[0]) -and ($got[1] -ceq $want[1])) ($got -join ' | ')
-Check 'the command starts in the folder' ((Get-Content -LiteralPath "$tools\cwd.txt") -eq $hostile) (Get-Content -LiteralPath "$tools\cwd.txt")
+Check 'the command starts in the folder' ((Read-Out 'cwd.txt') -eq $hostile) (Read-Out 'cwd.txt')
 Check 'no calculator started' (@(Get-Process calc*, CalculatorApp -ErrorAction SilentlyContinue).Count -eq $calcBefore) 'process count unchanged'
 
 Clear-Selection
-Remove-Item "$tools\args.txt"
-[void](Invoke-ClickName 'Demo list'); Start-Sleep -Seconds 5
-Check 'with nothing selected, {paths} is the folder' ((Get-Content -LiteralPath "$tools\args.txt") -eq $hostile) (Get-Content -LiteralPath "$tools\args.txt")
+Run-Command 'Demo list' 'cwd.txt'
+Check 'with nothing selected, {paths} is the folder' ((Read-Out 'args.txt') -eq $hostile) (Read-Out 'args.txt')
 
 Go $here
-[void](Invoke-ClickName 'Batch demo'); Start-Sleep -Seconds 4
+Run-Command 'Batch demo' 'batch.txt'
 Check 'a batch file with no placeholder runs in the folder' ((Test-Path "$tools\batch.txt") -and ((Get-Content "$tools\batch.txt").Trim() -eq $here)) "$(Get-Content "$tools\batch.txt" -ErrorAction SilentlyContinue)"
 
 [void](Invoke-ClickName 'Missing demo'); Start-Sleep -Seconds 1
-$missing = Find-Element 'Program not found: nosuchtool-190' 2
+$missing = Find-Element 'Program not found: nosuchtool-190' 15
 Save-Screen 'program-not-found'
 Check 'a missing program says so in the row' ($null -ne $missing) 'row text'
 
@@ -236,11 +258,10 @@ Check 'delete removes the command' (@($s.customCommands | Where-Object { $_.name
 # ---- #196: the adversarial review's two high findings ------------------------------------------
 # A selected item with no place on disk must stop the command, not point it at the folder.
 # The control comes first: without it, "no args file" would also pass for a row that was never clicked.
-Remove-Item "$tools\args.txt" -ErrorAction SilentlyContinue
 Go $here
 Select-Items 'notes.txt'
-[void](Invoke-ClickName 'Renamed demo'); Start-Sleep -Seconds 5
-Check 'control: the row runs on a readable selection' ((Get-Content -LiteralPath "$tools\args.txt" -ErrorAction SilentlyContinue) -eq "$here\notes.txt") 'args file written'
+Run-Command 'Renamed demo' 'cwd.txt'
+Check 'control: the row runs on a readable selection' ((Read-Out 'args.txt') -eq "$here\notes.txt") "args: $(Read-Out 'args.txt')"
 Remove-Item "$tools\args.txt" -ErrorAction SilentlyContinue
 Go 'shell:AppsFolder'; Start-Sleep -Seconds 3
 $doc = (Shell-Window).Document
@@ -248,11 +269,11 @@ $app = $doc.Folder.Items().Item(0)
 "virtual item: $($app.Name) path: $($app.Path)"
 $doc.SelectItem($app, 1 + 4 + 8 + 16); Start-Sleep -Milliseconds 800
 [void](Invoke-ClickName 'Renamed demo'); Start-Sleep -Seconds 1
-$could = Find-Element 'Could not read the selection' 2
+$could = Find-Element 'Could not read the selection' 15
 Save-Screen 'selection-unreadable'
 Check 'an unreadable selection says so in the row' ($null -ne $could) 'row text'
 Start-Sleep -Seconds 4
-Check 'an unreadable selection runs nothing' (-not (Test-Path "$tools\args.txt")) 'no args file'
+Check 'an unreadable selection runs nothing' (-not (Test-Path "$tools\args.txt")) "args: $(Read-Out 'args.txt')"
 
 # A stored template can skip the editor, through a hand edit or an old backup.
 Go $hostile
@@ -263,10 +284,13 @@ foreach ($c in $s.customCommands) { if ($c.name -eq 'Renamed demo' -or $c.name -
 [IO.File]::WriteAllText($settingsPath, ($s | ConvertTo-Json -Depth 12))
 Start-Process $exe; Start-Sleep -Seconds 8
 Set-ExplorerMaximized; Start-Sleep -Seconds 2
+Wait-PaneShown 'Comspec demo'
 Select-Items $one, $two
 $calcBefore = @(Get-Process calc*, CalculatorApp -ErrorAction SilentlyContinue).Count
 $cmdBefore = @(Get-Process cmd -ErrorAction SilentlyContinue).Count
-[void](Invoke-ClickName 'Comspec demo'); Start-Sleep -Seconds 1
+# Without this check, the two below also passed when the row was never found (2026-12-24).
+Check 'control: the stored %COMSPEC% row is there to click' ([bool](Invoke-ClickName 'Comspec demo')) 'row found'
+Start-Sleep -Seconds 1
 Save-Screen 'comspec-refused'
 Start-Sleep -Seconds 3
 Check 'a stored %COMSPEC% template starts nothing' (@(Get-Process calc*, CalculatorApp -ErrorAction SilentlyContinue).Count -eq $calcBefore) 'no calculator'
