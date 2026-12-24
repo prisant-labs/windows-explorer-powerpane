@@ -4,7 +4,7 @@
 # version takes at its first start, and Delete.
 . C:\PowerPaneKit\helpers.ps1
 . C:\PowerPaneIO\lib\pane.ps1
-$script:fails = 0
+. C:\PowerPaneKit\suite-lib.ps1
 $data = Join-Path $env:APPDATA 'PowerPane'
 $settingsPath = "$data\settings.json"
 $snapshots = "$data\Snapshots"
@@ -96,7 +96,14 @@ Check 'the list has a row for it' ([bool](Find-Starts 'Restore Before tidying, '
 Check 'and one for the first start' ([bool](Find-Starts 'Restore Before version '))
 Save-Screen 's402-01-list'
 
-'== 3. restore after a group is gone =='
+'== 3. restore after a group is gone and a profile was renamed =='
+Stop-Pane
+$s = Saved
+$s.profiles[1].name = 'Cabin'
+[IO.File]::WriteAllText($settingsPath, ($s | ConvertTo-Json -Depth 12), (New-Object Text.UTF8Encoding $false))
+Check 'the pane is back with the renamed profile' (Start-Ready 'Reference')
+Check 'the page opens again' (Open-Backup)
+Check 'the settings name the other profile' ((@((Saved).profiles | ForEach-Object { $_.name }) -join ',') -eq 'Work,Cabin')
 Remove-Item "$work\01_Projects" -Recurse -Force
 [void](New-PinAt "$work\05_Mistake\01_Mistake" 1 'Oops' $t0)
 Remove-Item "$home2\01_House" -Recurse -Force
@@ -113,8 +120,19 @@ Check 'Work''s groups are back, with the sort marker' ((Tree $work) -eq $workBef
 Check 'Home''s groups are back too' ((Tree $home2) -eq $homeBefore) (Tree $home2)
 Check 'no working folder is left beside them' (@(Get-ChildItem "$data\Profiles" -Recurse -Directory | Where-Object { $_.Name -like '*.~*' }).Count -eq 0)
 Check 'the changed setup was saved first' ((Tree "$(@(Get-Snapshots | Where-Object { $_.Reason -eq 'before-restore' })[-1].Folder)\g0") -eq $changed)
-Check 'the settings still name both profiles' ((@((Saved).profiles | ForEach-Object { $_.name }) -join ',') -eq 'Work,Home')
+Check 'the settings name the profile as before' (Wait-Until { (@((Saved).profiles | ForEach-Object { $_.name }) -join ',') -eq 'Work,Home' } 10)
 Save-Screen 's402-03-restored'
+
+'== 3b. restore with the box cleared =='
+Remove-Item "$work\02_Reference" -Recurse -Force
+$count = @(Get-Snapshots).Count
+Check 'press Restore on the row once more' (Press (Find-Starts 'Restore Before tidying, '))
+$first = Find-InPane 'Save a snapshot of my current setup first' 5
+if ($first) { $first.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle() }
+Check 'press Restore with the box cleared' (Press-Name 'Restore')
+Check 'the groups are back again' (Wait-Until { (Tree $work) -eq $workBefore }) (Tree $work)
+Check 'the page says where the old groups went' (Has-Pane 'The groups that were replaced went to the Recycle Bin, if their drive has one.' 10)
+Check 'no snapshot was added this time' (@(Get-Snapshots).Count -eq $count)
 
 '== 4. a file that is not PowerPane''s stops a restore =='
 [IO.File]::WriteAllText("$work\02_Reference\notes.txt", 'invented')
@@ -143,4 +161,4 @@ Check 'the pane is back after a restart' (Start-Ready 'Borealis')
 Start-Sleep -Seconds 2
 Check 'the same version takes no second snapshot' (@(Get-Snapshots).Count -eq $count)
 
-"RESULT: fails=$script:fails"
+Write-Result

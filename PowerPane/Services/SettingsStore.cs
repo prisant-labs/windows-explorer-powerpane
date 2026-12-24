@@ -27,6 +27,10 @@ namespace PowerPane.Services
         // the group store at the new folder and refresh.
         public event EventHandler ProfilesChanged;
 
+        // Raised when Current became another object: an import or a restored snapshot. A Settings page holds
+        // on to the object it was built from, so an open one has to be built again (#402).
+        public event EventHandler Replaced;
+
         // Raised continuously while the user drags the pane edge, so every sidebar can relayout live
         // without writing settings.json on each pixel. The final value is persisted on drag release.
         public event EventHandler WidthChangedLive;
@@ -162,7 +166,7 @@ namespace PowerPane.Services
             }
         }
 
-        private void Save(bool inline)
+        private void Save(bool inline, bool quiet = false)
         {
             byte[] bytes;
             try
@@ -194,6 +198,7 @@ namespace PowerPane.Services
             // one reads Current, never settings.json. A write that later fails has still raised
             // Changed, which matches the session: the change is live, and the log says it was not
             // persisted.
+            if (quiet) return;
             try { Changed?.Invoke(this, EventArgs.Empty); }
             catch (Exception ex) { _onError("settings changed handler failed", ex); }
         }
@@ -267,7 +272,7 @@ namespace PowerPane.Services
             Save();
             // The copy reads settings.json from disk, so it waits for the write that Save just queued.
             // Copying early would back up the previous file and report success (#163). Throwing hands
-            // BackupPage a "Backup failed" message instead of a stale backup.
+            // BackupPage an "Export failed" message instead of a stale backup.
             if (!Flush()) throw new IOException("Settings are still being written. Try again in a moment.");
             bool failed;
             lock (_writeGate) failed = _lastWriteFailed;
@@ -283,7 +288,12 @@ namespace PowerPane.Services
         internal static bool CanImport(string path, out string error)
         {
             error = null;
-            try { if (ReadSettings(File.ReadAllBytes(path)) == null) error = NotSettingsMessage; }
+            try
+            {
+                var read = ReadSettings(File.ReadAllBytes(path));
+                if (read == null) error = NotSettingsMessage;
+                else read.Normalize();
+            }
             catch (Exception ex) { Log.Error("read a settings file to import", ex); error = UnreadableFileMessage; }
             return error == null;
         }
@@ -297,19 +307,28 @@ namespace PowerPane.Services
             {
                 var loaded = ReadSettings(File.ReadAllBytes(path));
                 if (loaded == null) return false;
+                // Before Current changes: a damaged file can throw here, and it used to leave the app
+                // running on it while the page said that the import had failed.
+                loaded.Normalize();
+                loaded.TurnOffCustomCommands();   // an imported file may not be the user's own (#190)
+                loaded.LoadActiveToTop();
                 Current = loaded;
-                Current.Normalize();
-                Current.TurnOffCustomCommands();   // a restored file may not be the user's own (#190)
-                Current.LoadActiveToTop();
                 // No Flush first. This Save bumps the generation and replaces the pending bytes, so a
                 // write still queued from an older save writes the restored settings instead, and a
                 // write already under way finishes before the follow-up job writes them, because the
                 // lane runs one write at a time (#163). The restore never waits on the disk.
                 Save();
-                ProfilesChanged?.Invoke(this, EventArgs.Empty);
-                return true;
             }
             catch (Exception ex) { Log.Error("settings import failed", ex); return false; }
+
+            // Outside, because the import has happened by now, and a failing handler must not deny it.
+            try
+            {
+                ProfilesChanged?.Invoke(this, EventArgs.Empty);
+                Replaced?.Invoke(this, EventArgs.Empty);
+            }
+            catch (Exception ex) { Log.Error("after a settings import", ex); }
+            return true;
         }
 
         /// <summary>Reads settings from the bytes of a file, skipping a UTF-8 byte-order mark, which the
@@ -361,8 +380,9 @@ namespace PowerPane.Services
 
         /// <summary>Makes a snapshot's settings the current ones, on the UI thread. Returns the names of
         /// the remote drives whose password has to be typed again. Custom commands stay as they were:
-        /// unlike an imported file, a snapshot never left PowerPane's own data folder.</summary>
-        internal System.Collections.Generic.List<string> ApplySnapshot(AppSettings restored)
+        /// unlike an imported file, a snapshot never left PowerPane's own data folder. With
+        /// <paramref name="quiet"/> no event is raised, for an exit, when the panes are already gone.</summary>
+        internal System.Collections.Generic.List<string> ApplySnapshot(AppSettings restored, bool quiet = false)
         {
             var before = Current;
             restored.Normalize();
@@ -383,8 +403,10 @@ namespace PowerPane.Services
 
             Current = restored;
             Current.LoadActiveToTop();
-            Save();
+            Save(false, quiet);
+            if (quiet) return missing;
             ProfilesChanged?.Invoke(this, EventArgs.Empty);
+            Replaced?.Invoke(this, EventArgs.Empty);
             return missing;
         }
 

@@ -637,7 +637,7 @@ namespace PowerPane.Models
             CustomCommands = cleaned;
         }
 
-        /// <summary>Turns every custom command off. A restored backup calls this, because a settings
+        /// <summary>Turns every custom command off. An imported file calls this, because a settings
         /// file can come from someone else, and its commands should not run until the user has read
         /// them on the Quick actions page.</summary>
         public void TurnOffCustomCommands()

@@ -236,7 +236,7 @@ namespace PowerPane.Services
         /// <summary>The quick action a click may run right now, or null with the reason in
         /// <paramref name="why"/>. Uses the same rules as a pinned row's Quick actions submenu: the
         /// Quick actions section is on, the action is on, and it applies to a pinned row. A custom
-        /// command that a restored backup turned off therefore does not run from a click either.
+        /// command that an import turned off therefore does not run from a click either.
         /// Whether the action's program is installed is the caller's check, because it needs the
         /// machine.</summary>
         public static QuickActionDefinition RunnableQuickAction(AppSettings settings, string actionId, out string why)

@@ -274,6 +274,12 @@ namespace PowerPane.UI.Settings
             UpdateNotifier.AvailabilityChanged += ApplyUpdateDot;
             Closed += (s, e) => UpdateNotifier.AvailabilityChanged -= ApplyUpdateDot;
 
+            // A page keeps the settings object it was built from, so an import or a restored snapshot that
+            // ends while another page is open would leave that page editing the discarded one (#402).
+            EventHandler replaced = (s, e) => ((ISettingsShell)this).Rebuild();
+            _settings.Replaced += replaced;
+            Closed += (s, e) => _settings.Replaced -= replaced;
+
             RenderCurrentPage();
         }
 

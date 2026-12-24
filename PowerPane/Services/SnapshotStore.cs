@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.Serialization.Json;
 using PowerPane.Models;
+using NM = PowerPane.Interop.NativeMethods;
 
 namespace PowerPane.Services
 {
@@ -32,6 +33,57 @@ namespace PowerPane.Services
         public AppSettings Settings;
         public SnapshotInfo Safety;                                  // null when none was asked for
         public List<string> LeftAlone = new List<string>();          // profiles whose groups were not in the snapshot
+        public List<string> NotRemoved = new List<string>();         // folders of replaced groups that are still on disk
+    }
+
+    /// <summary>Keeps an exit from cutting a restore in half (#402). The lanes are background threads, so
+    /// closing PowerPane, or the installer asking it to close, could otherwise stop the renames partway,
+    /// or leave the snapshot's groups on disk with the settings from before.</summary>
+    internal sealed class RestoreGate
+    {
+        /// <summary>The one the app uses. A test makes its own.</summary>
+        internal static readonly RestoreGate App = new RestoreGate();
+
+        private readonly object _lock = new object();
+        private bool _stopping, _moving;
+        private AppSettings _owed;
+
+        /// <summary>Before the first rename. False once the app is closing.</summary>
+        public bool TryBegin()
+        {
+            lock (_lock) { if (_stopping) return false; _moving = true; return true; }
+        }
+
+        /// <summary>After the last rename or its undo. <paramref name="settings"/> are the ones that belong
+        /// to the groups now on disk, or null when nothing changed.</summary>
+        public void End(AppSettings settings)
+        {
+            lock (_lock) { _moving = false; _owed = settings; System.Threading.Monitor.PulseAll(_lock); }
+        }
+
+        /// <summary>The settings still to be applied, once. The restore's own callback and an exit both
+        /// ask, and only the first gets them.</summary>
+        public AppSettings TakeOwed()
+        {
+            lock (_lock) { var owed = _owed; _owed = null; return owed; }
+        }
+
+        /// <summary>At exit: refuses a restore that has not started to move anything, waits for one that
+        /// has, and returns the settings it still owes.</summary>
+        public AppSettings Stop(TimeSpan timeout)
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            lock (_lock)
+            {
+                _stopping = true;
+                while (_moving)
+                {
+                    var left = timeout - clock.Elapsed;
+                    if (left <= TimeSpan.Zero || !System.Threading.Monitor.Wait(_lock, left)) break;
+                }
+                return TakeOwed();
+            }
+        }
     }
 
     /// <summary>
@@ -65,6 +117,7 @@ namespace PowerPane.Services
         internal Action<string, string> MoveFolder = (from, to) => Directory.Move(Long(from), Long(to));
         internal Func<string, FolderAnswer> Probe = ProbeFolder;
         internal Action<string, Exception> OnError = Log.Error;
+        internal RestoreGate Gate = RestoreGate.App;
 
         public SnapshotStore(string dir) { _dir = dir; }
 
@@ -179,14 +232,14 @@ namespace PowerPane.Services
             {
                 int groups = 0, pins = 0;
                 Directory.CreateDirectory(Long(dest));
+                // A linked folder is copied like any other: the scan shows it as a group, and two levels
+                // cannot loop. A restore refuses it, because it would replace the link with a folder.
                 foreach (var group in Folders(root))
                 {
-                    if (IsLink(group)) continue;
                     groups++;
                     var groupDest = Path.Combine(dest, Path.GetFileName(group));
                     pins += CopyOwned(group, groupDest);
-                    foreach (var tab in Folders(group))
-                        if (!IsLink(tab)) pins += CopyOwned(tab, Path.Combine(groupDest, Path.GetFileName(tab)));
+                    foreach (var tab in Folders(group)) pins += CopyOwned(tab, Path.Combine(groupDest, Path.GetFileName(tab)));
                 }
                 saved.Folder = folderName; saved.Groups = groups; saved.Pins = pins;
             }
@@ -200,7 +253,7 @@ namespace PowerPane.Services
 
         /// <summary>Copies the shortcuts and markers directly inside one folder, and returns how many
         /// shortcuts there were. The creation time is kept, because a tab sorted by Recent uses it.</summary>
-        private static int CopyOwned(string src, string dst)
+        private int CopyOwned(string src, string dst)
         {
             Directory.CreateDirectory(Long(dst));
             int pins = 0;
@@ -213,7 +266,9 @@ namespace PowerPane.Services
                 File.Copy(path, copy, true);
                 var attributes = File.GetAttributes(copy);
                 if ((attributes & FileAttributes.ReadOnly) != 0) File.SetAttributes(copy, attributes & ~FileAttributes.ReadOnly);
-                File.SetCreationTimeUtc(copy, File.GetCreationTimeUtc(path));
+                // Some shares refuse it, and the order of a Recent tab is not worth a failed copy.
+                try { File.SetCreationTimeUtc(copy, File.GetCreationTimeUtc(path)); }
+                catch (Exception ex) { OnError("keep creation time of a copied file", ex); }
             }
             return pins;
         }
@@ -268,8 +323,7 @@ namespace PowerPane.Services
                 {
                     var settings = SettingsStore.ReadSettings(settingsAsRead);
                     if (settings == null) return;
-                    Create(SettingsStore.SnapshotRequestFor(settings, null, SnapshotInfo.BeforeUpdate, version));
-                    Prune();
+                    Prune(Create(SettingsStore.SnapshotRequestFor(settings, null, SnapshotInfo.BeforeUpdate, version)));
                 }
                 Directory.CreateDirectory(_dir);
                 File.WriteAllText(marker, version);
@@ -287,6 +341,7 @@ namespace PowerPane.Services
             public string Staged;     // the replacements, ready beside Root
             public string SetAside;   // where Root's own group folders go
             public bool RootExists;
+            public int Groups;        // how many group folders Source has, so that a missing one is noticed
         }
 
         /// <summary>Puts a snapshot's groups back on disk and returns its settings, which the caller
@@ -302,29 +357,54 @@ namespace PowerPane.Services
             // Everything that can be known without writing.
             if (!IsOurs(info) || !Directory.Exists(info.Folder)) throw new SnapshotException("This snapshot is no longer there." + Unchanged);
             if (!info.CanRestore) throw new SnapshotException("This snapshot was made by a newer version of PowerPane." + Unchanged);
-            try { result.Settings = SettingsStore.ReadSettings(File.ReadAllBytes(Path.Combine(info.Folder, SettingsName))); }
+            try
+            {
+                var read = SettingsStore.ReadSettings(File.ReadAllBytes(Path.Combine(info.Folder, SettingsName)));
+                if (read != null) read.Normalize();   // a damaged file must fail here, before anything moves
+                result.Settings = read;
+            }
             catch (Exception ex) { OnError("read a snapshot's settings", ex); }
             if (result.Settings == null) throw new SnapshotException("The settings in this snapshot could not be read." + Unchanged);
 
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var p in info.Profiles)
             {
-                if (string.IsNullOrEmpty(p.Folder)) { if (!p.Extra) result.LeftAlone.Add(p.Name); continue; }
+                if (string.IsNullOrEmpty(p.Folder))
+                {
+                    // A profile that had no groups folder and still has none needs no mention.
+                    if (!p.Extra && Probe(Expand(p.GroupsPath)) != FolderAnswer.Missing) result.LeftAlone.Add(p.Name);
+                    continue;
+                }
                 if (!seen.Add(SettingsStore.FullForCompare(p.GroupsPath))) continue;
-                targets.Add(Plan(info, p, id, Unchanged));
+                // Each target has its own working folders. Two paths can be one folder under two names, such
+                // as a mapped drive, and shared working folders would then swap its groups for nothing.
+                targets.Add(Plan(info, p, id + "-" + targets.Count, Unchanged));
             }
+            foreach (var outer in targets)
+                foreach (var inner in targets)
+                    if (inner != outer && GroupStore.IsInsideOrSame(inner.Root, outer.Root))
+                        throw new SnapshotException("The groups folder of \"" + inner.Profile.Name + "\" is inside the groups folder of \"" + outer.Profile.Name + "\", so they cannot be restored together." + Unchanged);
 
-            if (safety != null)
+            try
             {
-                result.Safety = TakeSafety(safety, targets, Unchanged);
+                if (safety != null) result.Safety = TakeSafety(safety, targets, Unchanged);
+                Replace(targets, result, Unchanged);
             }
+            finally { Prune(info, result.Safety); }   // a failed try leaves a safety snapshot too
+            Log.Info("snapshot restored. groupsFolders=" + targets.Count + " leftAlone=" + result.LeftAlone.Count + " safety=" + (result.Safety != null));
+            return result;
+        }
 
+        private void Replace(List<Target> targets, SnapshotRestoreResult result, string unchanged)
+        {
             // The replacements, beside each groups folder, so that every move below is a rename.
             try
             {
                 foreach (var t in targets)
                 {
-                    foreach (var group in Folders(t.Source))
+                    var groups = Folders(t.Source);
+                    t.Groups = groups.Length;
+                    foreach (var group in groups)
                     {
                         var staged = Path.Combine(t.Staged, Path.GetFileName(group));
                         CopyOwned(group, staged);
@@ -336,22 +416,27 @@ namespace PowerPane.Services
             {
                 OnError("prepare a restore", ex);
                 foreach (var t in targets) TryDeleteTree(t.Staged);
-                throw new SnapshotException("The snapshot's groups could not be copied: " + ex.Message + Unchanged, ex);
+                throw new SnapshotException("The snapshot's groups could not be copied: " + ex.Message + unchanged, ex);
             }
 
-            Swap(targets);
+            if (!Gate.TryBegin())
+            {
+                foreach (var t in targets) TryDeleteTree(t.Staged);
+                throw new SnapshotException("PowerPane is closing. Start it again, then restore." + unchanged);
+            }
+            AppSettings done = null;
+            try { Swap(targets); done = result.Settings; }
+            finally { Gate.End(done); }
 
             foreach (var t in targets)
             {
                 TryDeleteTree(t.Staged);
                 if (!Directory.Exists(t.SetAside)) continue;
-                // With a safety snapshot these are a second copy. Without one they are the only copy.
-                if (result.Safety != null) TryDeleteTree(t.SetAside);
-                else Recycle(t.SetAside);
+                // Never deleted here, not even with a safety snapshot. Another program, such as a sync client
+                // or the "Add to PowerPane" picker, can add a pin after that snapshot read the folder.
+                Recycle(t.SetAside);
+                if (Directory.Exists(t.SetAside)) result.NotRemoved.Add(t.SetAside);
             }
-            Prune(info, result.Safety);
-            Log.Info("snapshot restored. groupsFolders=" + targets.Count + " leftAlone=" + result.LeftAlone.Count + " safety=" + (result.Safety != null));
-            return result;
         }
 
         private Target Plan(SnapshotInfo info, SnapshotProfile p, string id, string unchanged)
@@ -384,7 +469,7 @@ namespace PowerPane.Services
             return new Target
             {
                 Profile = p, Root = root, Source = source, RootExists = answer == FolderAnswer.There,
-                Staged = root + ".~new~" + id, SetAside = root + ".~old~" + id
+                Staged = root + ".~new~" + id, SetAside = root + SetAsideMark + id
             };
         }
 
@@ -427,8 +512,10 @@ namespace PowerPane.Services
                     var current = Folders(t.Root);
                     if (current.Length > 0) Directory.CreateDirectory(t.SetAside);
                     foreach (var group in current) move(group, Path.Combine(t.SetAside, Path.GetFileName(group)));
-                    // A snapshot of a profile with no groups stages nothing.
+                    // A snapshot of a profile with no groups stages nothing. Any other shortfall means that
+                    // something took the staged folders away, and going on would leave the profile without them.
                     var replacements = Directory.Exists(t.Staged) ? Folders(t.Staged) : new string[0];
+                    if (replacements.Length != t.Groups) throw new IOException("the prepared groups are gone.");
                     foreach (var group in replacements) move(group, Path.Combine(t.Root, Path.GetFileName(group)));
                 }
             }
@@ -450,8 +537,16 @@ namespace PowerPane.Services
                 }
                 if (undone) foreach (var made in madeRoots) { try { Directory.Delete(made); } catch (Exception left) { OnError("remove a new groups folder", left); } }
                 if (undone) throw new SnapshotException("A group folder could not be moved: " + ex.Message + " Every group was put back, and nothing was changed.", ex);
-                throw new SnapshotException("A group folder could not be moved, and some groups could not be put back. They are in the folder ending in \"" + targets[0].SetAside.Substring(targets[0].Root.Length) + "\" beside " + targets[0].Root + ".", ex);
+                var aside = targets.Select(t => t.SetAside).Where(HoldsFolders).ToList();
+                throw new SnapshotException("A group folder could not be moved, and some groups could not be put back. Look for them in: "
+                    + string.Join("; ", aside.Count > 0 ? aside : targets.Select(t => t.Root).ToList()) + ".", ex);
             }
+        }
+
+        private static bool HoldsFolders(string folder)
+        {
+            try { return Directory.Exists(folder) && Folders(folder).Length > 0; }
+            catch (Exception) { return true; }   // unreadable, so better named than left out
         }
 
         // ---- what belongs to PowerPane ---------------------------------------
@@ -464,11 +559,13 @@ namespace PowerPane.Services
                 || string.Equals(name, TabStyle.MarkerFileName, StringComparison.OrdinalIgnoreCase);
         }
 
-        // Files that Windows adds by itself to a folder someone has opened.
-        private static bool IsWindowsOwn(string name)
+        // Files that Windows adds by itself to a folder someone has opened, and what a crash in the middle
+        // of writing a style marker leaves behind.
+        private static bool IsIncidental(string name)
         {
             return string.Equals(name, "desktop.ini", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(name, "thumbs.db", StringComparison.OrdinalIgnoreCase);
+                || string.Equals(name, "thumbs.db", StringComparison.OrdinalIgnoreCase)
+                || (name.StartsWith(TabStyle.MarkerFileName + ".", StringComparison.OrdinalIgnoreCase) && name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase));
         }
 
         /// <summary>The first thing inside a group folder that PowerPane did not make, or null. Files
@@ -497,7 +594,7 @@ namespace PowerPane.Services
             foreach (var path in Directory.GetFiles(Long(folder)))
             {
                 var name = Path.GetFileName(path);
-                if (!IsPin(name) && !IsMarker(name) && !IsWindowsOwn(name)) return Path.Combine(folder, name);
+                if (!IsPin(name) && !IsMarker(name) && !IsIncidental(name)) return Path.Combine(folder, name);
             }
             return null;
         }
@@ -530,7 +627,31 @@ namespace PowerPane.Services
             return Directory.GetDirectories(Long(path)).Select(d => Path.Combine(path, Path.GetFileName(d))).ToArray();
         }
 
-        private static bool IsLink(string folder) { return (File.GetAttributes(Long(folder)) & FileAttributes.ReparsePoint) != 0; }
+        /// <summary>Whether a folder is a junction or a symbolic link. The attribute alone does not say so:
+        /// OneDrive sets it on every folder it syncs, and treating those as links left out every group.
+        /// Only a link's tag has the "name surrogate" bit. An answer that cannot be read counts as a link,
+        /// which is the careful reading everywhere this is used.</summary>
+        internal static bool IsLink(string folder)
+        {
+            if ((File.GetAttributes(Long(folder)) & FileAttributes.ReparsePoint) == 0) return false;
+            uint tag;
+            return !NM.TryGetReparseTag(Long(folder), out tag) || NM.IsNameSurrogate(tag);
+        }
+
+        private const string SetAsideMark = ".~old~";
+
+        /// <summary>Whether a restore that was cut short left a groups folder's own groups beside it. The
+        /// folder can then look empty, and must not be filled with the default groups.</summary>
+        internal static bool HasSetAside(string root)
+        {
+            try
+            {
+                root = root.TrimEnd('\\', '/');
+                var parent = Path.GetDirectoryName(root);
+                return !string.IsNullOrEmpty(parent) && Directory.GetDirectories(parent, Path.GetFileName(root) + SetAsideMark + "*").Length > 0;
+            }
+            catch (Exception ex) { Log.Error("look for groups that a restore set aside", ex); return false; }
+        }
 
         /// <summary>The form that lifts Windows' 260-character limit. A pin that just fits in its groups
         /// folder would not fit in the snapshot's longer path. Used only in the call to the file system.</summary>
@@ -545,13 +666,22 @@ namespace PowerPane.Services
         {
             try
             {
-                var path = Long(folder);
-                if (!Directory.Exists(path)) return;
-                foreach (var file in Directory.GetFiles(path, "*", SearchOption.AllDirectories))
-                    if ((File.GetAttributes(file) & FileAttributes.ReadOnly) != 0) File.SetAttributes(file, FileAttributes.Normal);
-                Directory.Delete(path, true);
+                if (Directory.Exists(Long(folder))) DeleteTree(Long(folder));
             }
             catch (Exception ex) { OnError("remove a snapshot's working folder", ex); }
+        }
+
+        // Directory.Delete does not go into a OneDrive folder, and refuses a read-only file or folder. A
+        // link is removed without touching what it points to.
+        private static void DeleteTree(string path)
+        {
+            if (!IsLink(path))
+            {
+                foreach (var file in Directory.GetFiles(path)) { File.SetAttributes(file, FileAttributes.Normal); File.Delete(file); }
+                foreach (var folder in Directory.GetDirectories(path)) DeleteTree(folder);
+                if ((File.GetAttributes(path) & FileAttributes.ReadOnly) != 0) File.SetAttributes(path, FileAttributes.Directory);
+            }
+            Directory.Delete(path, false);
         }
     }
 }

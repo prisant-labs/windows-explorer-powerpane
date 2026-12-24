@@ -288,7 +288,7 @@ To add your own row, give a command a name and a template on the same page. Thes
 
 The placeholders are `{path}`, `{paths}`, `{dir}`, and `{name}`. Write `{{` and `}}` for literal braces. PowerPane quotes each value, so a folder named `R&D notes` stays one argument.
 
-A placeholder is refused for a program that would read a folder name as code: `cmd`, `wsl`, `wt`, a batch file, PowerShell without `-File`, or `bash -c`. Those programs still work with no placeholder. Quoting cannot make every program safe, so use a placeholder only where the program treats it as a file name, and not after something like `python -c`. Commands in a restored backup arrive turned off.
+A placeholder is refused for a program that would read a folder name as code: `cmd`, `wsl`, `wt`, a batch file, PowerShell without `-File`, or `bash -c`. Those programs still work with no placeholder. Quoting cannot make every program safe, so use a placeholder only where the program treats it as a file name, and not after something like `python -c`. Commands in an imported settings file arrive turned off. Restoring a snapshot brings them back as they were.
 
 ### Choosing a mode
 
@@ -326,7 +326,7 @@ All data is stored locally under your user profile:
 
 Groups are stored as ordinary folders: a **group** is a folder under `Groups\`, a **tab** is a subfolder, and a **pin** is a `.lnk` shortcut. You can back up, edit, or rearrange the `Groups` tree directly and PowerPane reflects it.
 
-**Snapshots** under **Settings > Backup & restore** are copies of your settings and of every profile's groups and pins, in the `Snapshots` folder beside `Groups`. Restoring one replaces all of them, and saves your current setup first unless you clear the box. PowerPane also takes one by itself when a new version first starts and before you import a settings file, and keeps the newest ten of those. A snapshot leaves out the passwords of remote drives and the folders set with **Always start here**. It is on the same disk as your setup, so it is not a backup against a failed disk.
+**Snapshots** under **Settings > Backup & restore** are copies of your settings and of every profile's groups and pins, in the `Snapshots` folder beside `Groups`. Restoring one replaces all of them, and saves your current setup first unless you clear the box. The groups that were replaced also go to the Recycle Bin. PowerPane also takes a snapshot by itself when a new version first starts and before you import a settings file, and keeps the newest ten of those. A snapshot leaves out the passwords of remote drives and the folders set with **Always start here**. It is on the same disk as your setup, so it is not a backup against a failed disk.
 
 ### Privacy
 

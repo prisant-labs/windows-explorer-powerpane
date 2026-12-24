@@ -85,16 +85,21 @@ namespace PowerPane.Tests
         {
             var info = new SnapshotInfo { Profiles = new List<SnapshotProfile> { Profile("Work", "g0", 1, 1), Profile("New", null, 0, 0) } };
             Assert.That(BackupPage.UnreadableNote(info), Is.Null);
+            Assert.That(BackupPage.MissingNote(info), Is.EqualTo("New had no groups folder"));
             info.Profiles.Add(Profile("Team", null, 0, 0, unreadable: true));
             Assert.That(BackupPage.UnreadableNote(info), Is.EqualTo("The groups of Team could not be read, so they are not in it."));
+            Assert.That(BackupPage.MissingNote(info), Is.EqualTo("New had no groups folder"));
         }
 
         [Test]
         public void RestoredNote_SaysWhatStayedAndWhichPasswordsAreMissing()
         {
             var none = new List<string>();
-            Assert.That(BackupPage.RestoredNote(true, none, none), Is.EqualTo("Your earlier setup is in the list as \"Before a restore\"."));
-            Assert.That(BackupPage.RestoredNote(false, new List<string> { "Team" }, new List<string> { "Demo server" }),
+            Assert.That(BackupPage.RestoredNote(true, none, none, none), Is.EqualTo("Your earlier setup is in the list as \"Before a restore\"."));
+            Assert.That(BackupPage.RestoredNote(false, none, none, none), Does.Contain("went to the Recycle Bin"));
+            Assert.That(BackupPage.RestoredNote(false, none, new List<string> { @"C:\Demo\Groups.~old~1" }, none),
+                Does.Contain(@"are still in: C:\Demo\Groups.~old~1.").And.Not.Contain("went to the Recycle Bin"));
+            Assert.That(BackupPage.RestoredNote(false, new List<string> { "Team" }, none, new List<string> { "Demo server" }),
                 Does.Contain("The groups of Team were not in the snapshot").And.Contain("Type the password again for: Demo server."));
         }
     }

@@ -902,8 +902,9 @@ namespace PowerPane.UI.Settings
 
         // ---- info bar -------------------------------------------------
 
-        /// <summary>A status message card: an icon, a title, and a message, tinted by severity.</summary>
-        public Border InfoBar(string title, string message, InfoBarSeverity severity)
+        /// <summary>A status message card: an icon, a title, and a message, tinted by severity. With
+        /// <paramref name="announce"/> a screen reader reads the message when the card appears.</summary>
+        public Border InfoBar(string title, string message, InfoBarSeverity severity, bool announce = false)
         {
             string bgKey, iconKey, glyph;
             switch (severity)
@@ -922,6 +923,18 @@ namespace PowerPane.UI.Settings
             var text = new StackPanel();
             if (!string.IsNullOrEmpty(title)) text.Children.Add(TitleText(title));
             if (!string.IsNullOrEmpty(message)) text.Children.Add(DescriptionText(message));
+            if (announce && text.Children.Count > 0)
+            {
+                // The live region has to be a TextBlock: a Border has no automation peer to raise it on.
+                var block = (TextBlock)text.Children[text.Children.Count - 1];
+                AutomationProperties.SetName(block, title + ". " + message);
+                AutomationProperties.SetLiveSetting(block, AutomationLiveSetting.Polite);
+                block.Loaded += (s, e) =>
+                {
+                    var peer = System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(block);
+                    if (peer != null) peer.RaiseAutomationEvent(System.Windows.Automation.Peers.AutomationEvents.LiveRegionChanged);
+                };
+            }
 
             // A horizontal StackPanel gave the text unlimited width, so a long message was cut off at the
             // edge instead of wrapping, and a refused restore did not say which file was in the way (#402).

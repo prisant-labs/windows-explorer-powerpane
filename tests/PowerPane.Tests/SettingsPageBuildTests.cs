@@ -533,6 +533,37 @@ namespace PowerPane.Tests
             }
         }
 
+        [Test]
+        public void BackupPage_AJobOutlivesThePageThatStartedIt()
+        {
+            try
+            {
+                using (var f = new Fixture())
+                {
+                    var page = f.Page("backup");
+                    var first = f.Context();
+                    page.Build(first);
+                    var view = new BackupPage.View { Body = new StackPanel(), Status = new ContentControl(), List = new StackPanel() };
+                    Assert.That(BackupPage.Start(first, view, "Restoring the snapshot"), Is.True);
+                    Assert.That(view.Body.IsEnabled, Is.False);
+                    Assert.That(BackupPage.Start(first, view, "Taking a snapshot"), Is.False, "one at a time");
+
+                    // Left and came back, or closed Settings and opened it again.
+                    var back = (StackPanel)f.Page("backup").Build(f.Context());
+                    Assert.That(back.IsEnabled, Is.False);
+                    Assert.That(Texts(back), Has.Some.EqualTo("Restoring the snapshot"));
+
+                    int before = f.Shell.Rebuilds;
+                    BackupPage.End("The snapshot was not restored", "An invented reason.", InfoBarSeverity.Error);
+                    Assert.That(f.Shell.Rebuilds, Is.EqualTo(before + 1), "the page on screen is built again, although it was never laid out");
+                    var after = (StackPanel)f.Page("backup").Build(f.Context());
+                    Assert.That(after.IsEnabled, Is.True);
+                    Assert.That(Texts(after), Has.Some.EqualTo("An invented reason."));
+                }
+            }
+            finally { BackupPage.ResetJobs(); }
+        }
+
         // ---- tree walking ----------------------------------------------------
 
         private static IEnumerable<DependencyObject> Descendants(DependencyObject root)

@@ -224,6 +224,12 @@ namespace PowerPane.Services
                 // Only an empty list read from the current folder means an empty profile. After a switch
                 // the list is empty because it was dropped, and seeding would write into the new profile.
                 lock (_gate) { if (_groups.Count > 0 || !SameRoot(_publishedRoot, Root)) return; }
+                // Empty because a restore was cut short, not because the profile is new (#402).
+                if (SnapshotStore.HasSetAside(Root))
+                {
+                    Log.Event("snapshot", "the groups folder is empty and a restore left its groups beside it, so no default groups were added.");
+                    return;
+                }
                 var group = CreateGroup("Library");
                 if (group == null) return;
 

@@ -18,9 +18,11 @@ namespace PowerPane.UI.Settings.Pages
     ///
     /// The settings belong to the UI thread, so this page captures and applies them there. Everything
     /// that touches a groups folder or the Snapshots folder runs on the general work lane, in turn with
-    /// group edits and scans, and comes back through <see cref="WorkQueue.PostUI"/>. A restore finishes
-    /// even when the person has left the page meanwhile, because its groups are already back on disk by
-    /// then; only the message needs the page.
+    /// group edits and scans, and comes back through <see cref="WorkQueue.PostUI"/>.
+    ///
+    /// By then the person may have left the page, or closed Settings and opened it again. So a job never
+    /// belongs to the page that started it: it does its work whatever is on screen, and leaves its result
+    /// in <see cref="_outcome"/>, which the page that is showing, or the next one built, puts up.
     ///
     /// <see cref="SettingsStore.ExportTo"/> stays on the UI thread. It waits, with a bounded
     /// <see cref="SettingsStore.Flush()"/>, for settings.json to be written before it copies the file,
@@ -31,13 +33,25 @@ namespace PowerPane.UI.Settings.Pages
         private const string FileCardId = "backup-restore";
         private const string GlyphSnapshot = "\uE81C";   // Segoe Fluent Icons History
 
-        // One-shot: set just before ctx.Rebuild(), so the fresh Build() that follows can say what
-        // happened. Cleared as soon as it is read.
-        private Tuple<string, string, InfoBarSeverity> _pending;
+        /// <summary>What the last job has to say. Static, so that it outlives the page and the window.</summary>
+        private sealed class Outcome
+        {
+            public string Title, Message, KeepName;
+            public InfoBarSeverity Severity;
+        }
 
-        // True while a snapshot is taken, restored or deleted, across every rebuild of the page, so a
-        // second click cannot start a restore on top of a running one.
-        private static bool _busy;
+        private static Outcome _outcome;
+
+        // What the running job is doing, or null. Static for the same reason, and so that a second click
+        // cannot start a restore on top of a running one.
+        private static string _working;
+
+        // The page on screen, for a job that ends.
+        private static Tuple<SettingsPageContext, View> _shown;
+
+        // Set while End builds the page again: the control that started the job is gone with the old page,
+        // and the keyboard would otherwise start from nowhere.
+        private static bool _refocus;
 
         public override string Id => "backup";
         public override string Title => "Backup & restore";
@@ -65,6 +79,8 @@ namespace PowerPane.UI.Settings.Pages
             public StackPanel Body;
             public ContentControl Status;
             public StackPanel List;
+            public TextBox Name;
+            public Button Take;
         }
 
         public override UIElement Build(SettingsPageContext ctx)
@@ -75,15 +91,65 @@ namespace PowerPane.UI.Settings.Pages
                 Status = new ContentControl { Focusable = false },
                 List = new StackPanel()
             };
-            if (_pending != null) { Say(ctx, view, _pending.Item1, _pending.Item2, _pending.Item3); _pending = null; }
-
             view.Body.Children.Add(view.Status);
             view.Body.Children.Add(BuildTakeCard(ctx, view));
             view.Body.Children.Add(view.List);
             view.Body.Children.Add(BuildFileCard(ctx, view));
             LoadList(ctx, view);
+
+            var shown = Tuple.Create(ctx, view);
+            _shown = shown;
+            view.Body.Unloaded += (s, e) => { if (_shown == shown) _shown = null; };
+            bool refocus = _refocus;
+            var outcome = _outcome;
+            if (_working != null) ShowWorking(ctx, view);
+            else if (outcome != null)
+            {
+                Say(ctx, view, outcome.Title, outcome.Message, outcome.Severity);
+                view.Name.Text = outcome.KeepName ?? string.Empty;
+                // Kept until it has really been on screen. A job can end after its window was closed.
+                view.Body.Loaded += (s, e) =>
+                {
+                    if (_outcome == outcome) _outcome = null;
+                    if (refocus) view.Take.Focus();
+                };
+            }
             return view.Body;
         }
+
+        // ---- a job ------------------------------------------------------------
+
+        /// <summary>Marks a job as running. False when one already is.</summary>
+        internal static bool Start(SettingsPageContext ctx, View view, string working)
+        {
+            if (_working != null) return false;
+            _working = working;
+            ShowWorking(ctx, view);
+            return true;
+        }
+
+        private static void ShowWorking(SettingsPageContext ctx, View view)
+        {
+            Say(ctx, view, _working, "This can take a while when a groups folder is on a slow drive.", InfoBarSeverity.Informational);
+            view.Body.IsEnabled = false;
+        }
+
+        /// <summary>Ends a job on the UI thread. Builds the page again when it is the one on screen, and
+        /// otherwise leaves the message for the next time it is built. Whether the page is visible is not
+        /// asked: a page that was built a moment ago is not yet, and it would stay switched off.</summary>
+        internal static void End(string title, string message, InfoBarSeverity severity, string keepName = null)
+        {
+            _working = null;
+            _outcome = new Outcome { Title = title, Message = message, Severity = severity, KeepName = keepName };
+            var shown = _shown;
+            if (shown == null || !shown.Item1.IsCurrent) return;
+            _refocus = true;
+            try { shown.Item1.Rebuild(); }
+            finally { _refocus = false; }
+        }
+
+        /// <summary>Forgets the last job, for a test.</summary>
+        internal static void ResetJobs() { _working = null; _outcome = null; _shown = null; }
 
         // ---- snapshots -------------------------------------------------------
 
@@ -101,30 +167,27 @@ namespace PowerPane.UI.Settings.Pages
             var take = new Button { Content = "Take a snapshot" };
             AutomationProperties.SetName(take, "Take a snapshot");
 
+            view.Name = name;
+            view.Take = take;
+
             Action go = () =>
             {
-                if (_busy) return;
-                var request = ctx.Settings.CaptureForSnapshot(name.Text, SnapshotInfo.Manual, WhatsNew.Version);
-                _busy = true;
-                view.Body.IsEnabled = false;
+                if (_working != null) return;
+                string typed = name.Text;
+                var request = ctx.Settings.CaptureForSnapshot(typed, SnapshotInfo.Manual, WhatsNew.Version);
                 var store = StoreFor(ctx.Settings);
+                if (!Start(ctx, view, "Taking a snapshot")) return;
                 WorkQueue.Post("snapshot-take", () =>
                 {
                     SnapshotInfo taken = null;
                     string error = null;
                     try { taken = store.Create(request); }
                     catch (Exception ex) { error = MessageOf(ex); }
-                    Finish(ctx, view, () =>
+                    WorkQueue.PostUI(() =>
                     {
-                        if (error != null) Say(ctx, view, "No snapshot was taken", error, InfoBarSeverity.Error);
-                        else
-                        {
-                            name.Text = string.Empty;
-                            string gaps = UnreadableNote(taken);
-                            Say(ctx, view, "Snapshot taken", Contents(taken) + "." + (gaps == null ? "" : " " + gaps),
-                                gaps == null ? InfoBarSeverity.Success : InfoBarSeverity.Warning);
-                        }
-                        LoadList(ctx, view);
+                        if (error != null) { End("No snapshot was taken", error, InfoBarSeverity.Error, typed); return; }
+                        string gaps = UnreadableNote(taken);
+                        End("Snapshot taken", Contents(taken) + "." + (gaps == null ? "" : " " + gaps), gaps == null ? InfoBarSeverity.Success : InfoBarSeverity.Warning);
                     });
                 });
             };
@@ -166,14 +229,14 @@ namespace PowerPane.UI.Settings.Pages
 
         private FrameworkElement BuildRow(SettingsPageContext ctx, View view, SnapshotInfo info)
         {
-            string title = TitleOf(info), when = info.CreatedUtc.ToLocalTime().ToString("g");
-            string gaps = UnreadableNote(info);
+            string title = TitleOf(info), when = When(info);
+            string gaps = UnreadableNote(info), none = MissingNote(info);
             var restore = new Button { Content = "Restore…", IsEnabled = info.CanRestore };
             AutomationProperties.SetName(restore, "Restore " + title + ", " + when);
             var slot = new StackPanel();
             var delete = ctx.Cards.IconButton("\uE74D", "Delete " + title + ", " + when, () =>   // Delete
             {
-                if (_busy) return;
+                if (_working != null) return;
                 slot.Children.Clear();
                 slot.Children.Add(ctx.Cards.ConfirmRow("Delete this snapshot? It goes to the Recycle Bin.", "Delete",
                     () => Delete(ctx, view, info), () => slot.Children.Clear()));
@@ -181,7 +244,7 @@ namespace PowerPane.UI.Settings.Pages
             delete.Margin = new Thickness(8, 0, 0, 0);
             restore.Click += (s, e) =>
             {
-                if (_busy) return;
+                if (_working != null) return;
                 slot.Children.Clear();
                 slot.Children.Add(BuildRestoreRow(ctx, view, info, slot));
             };
@@ -189,7 +252,7 @@ namespace PowerPane.UI.Settings.Pages
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, Tag = restore };
             buttons.Children.Add(restore);
             buttons.Children.Add(delete);
-            var description = when + " - " + Contents(info) + (gaps == null ? "" : ". " + gaps)
+            var description = when + " - " + Contents(info) + (gaps == null ? "" : ". " + gaps) + (none == null ? "" : ". " + none)
                 + (info.CanRestore ? "" : ". Made by a newer version of PowerPane");
             var host = new StackPanel();
             host.Children.Add(ctx.Cards.Card(null, GlyphSnapshot, title, description, buttons, "Restore " + title + ", " + when));
@@ -213,13 +276,14 @@ namespace PowerPane.UI.Settings.Pages
         internal const string RestoreQuestion =
             "Replace your settings, groups and pins with the ones in this snapshot? The folders that your pins open are not changed.";
 
-        private void Restore(SettingsPageContext ctx, View view, SnapshotInfo info, bool saveFirst)
+        private static void Restore(SettingsPageContext ctx, View view, SnapshotInfo info, bool saveFirst)
         {
-            if (_busy) return;
-            var safety = saveFirst ? ctx.Settings.CaptureForSnapshot(null, SnapshotInfo.BeforeRestore, WhatsNew.Version) : null;
-            _busy = true;
-            view.Body.IsEnabled = false;
-            var store = StoreFor(ctx.Settings);
+            if (_working != null) return;
+            var settings = ctx.Settings;
+            var groups = ctx.Groups;
+            var safety = saveFirst ? settings.CaptureForSnapshot(null, SnapshotInfo.BeforeRestore, WhatsNew.Version) : null;
+            var store = StoreFor(settings);
+            if (!Start(ctx, view, "Restoring the snapshot")) return;
             WorkQueue.Post("snapshot-restore", () =>
             {
                 SnapshotRestoreResult result = null;
@@ -228,75 +292,65 @@ namespace PowerPane.UI.Settings.Pages
                 catch (Exception ex) { error = MessageOf(ex); }
                 WorkQueue.PostUI(() =>
                 {
-                    _busy = false;
-                    if (error != null)
+                    if (error != null) { End("The snapshot was not restored", error, InfoBarSeverity.Error); return; }
+                    // The groups are already back, and the settings must match them. Null when PowerPane is
+                    // closing and the exit has applied them.
+                    var owed = store.Gate.TakeOwed();
+                    if (owed == null) return;
+                    List<string> drives;
+                    try
                     {
-                        if (!ctx.IsCurrent) return;
-                        view.Body.IsEnabled = true;
-                        Say(ctx, view, "The snapshot was not restored", error, InfoBarSeverity.Error);
-                        LoadList(ctx, view);
+                        drives = settings.ApplySnapshot(owed);
+                        groups.Reload();
+                    }
+                    catch (Exception ex)
+                    {
+                        End("The snapshot was only partly restored", "The groups are back, but applying the settings failed: " + MessageOf(ex) + " Start PowerPane again to see what it kept.", InfoBarSeverity.Error);
                         return;
                     }
-                    // Not behind IsCurrent: the groups are already back, and the settings must match them.
-                    var drives = ctx.Settings.ApplySnapshot(result.Settings);
-                    ctx.Groups.Reload();
-                    string note = RestoredNote(result.Safety != null, result.LeftAlone, drives);
-                    if (!ctx.IsCurrent) return;
-                    _pending = Tuple.Create("Snapshot restored", note,
-                        result.LeftAlone.Count > 0 || drives.Count > 0 ? InfoBarSeverity.Warning : InfoBarSeverity.Success);
-                    ctx.Rebuild();
+                    bool careful = result.LeftAlone.Count > 0 || result.NotRemoved.Count > 0 || drives.Count > 0;
+                    End("Snapshot restored", RestoredNote(result.Safety != null, result.LeftAlone, result.NotRemoved, drives),
+                        careful ? InfoBarSeverity.Warning : InfoBarSeverity.Success);
                 });
             });
         }
 
-        private void Delete(SettingsPageContext ctx, View view, SnapshotInfo info)
+        private static void Delete(SettingsPageContext ctx, View view, SnapshotInfo info)
         {
-            if (_busy) return;
-            _busy = true;
-            view.Body.IsEnabled = false;
             var store = StoreFor(ctx.Settings);
+            if (!Start(ctx, view, "Deleting the snapshot")) return;
             WorkQueue.Post("snapshot-delete", () =>
             {
                 string error = null;
                 try { store.Delete(info); }
                 catch (Exception ex) { error = MessageOf(ex); }
-                Finish(ctx, view, () =>
+                WorkQueue.PostUI(() =>
                 {
-                    if (error != null) Say(ctx, view, "The snapshot was not deleted", error, InfoBarSeverity.Error);
-                    else view.Status.Content = null;
-                    LoadList(ctx, view);
+                    if (error != null) End("The snapshot was not deleted", error, InfoBarSeverity.Error);
+                    else End("Snapshot deleted", TitleOf(info) + ", " + When(info) + ".", InfoBarSeverity.Success);
                 });
             });
         }
 
-        // A SnapshotException is written for the person. Anything else is a surprise, so it is logged too.
-        // Every job catches everything, because one that threw would leave the page switched off.
+        // Always logged as well, because it may name the folder that a person's groups are in. Every job
+        // catches everything, because one that threw would leave the page switched off.
         private static string MessageOf(Exception ex)
         {
-            if (!(ex is SnapshotException)) Log.Error("snapshot job", ex);
+            Log.Error("snapshot job", ex);
             return ex.Message;
-        }
-
-        private static void Finish(SettingsPageContext ctx, View view, Action done)
-        {
-            WorkQueue.PostUI(() =>
-            {
-                _busy = false;
-                if (!ctx.IsCurrent) return;
-                view.Body.IsEnabled = true;
-                done();
-            });
         }
 
         private static void Say(SettingsPageContext ctx, View view, string title, string message, InfoBarSeverity severity)
         {
-            var bar = ctx.Cards.InfoBar(title, message, severity);
+            var bar = ctx.Cards.InfoBar(title, message, severity, announce: true);
             bar.Margin = new Thickness(0, 0, 0, 8);
             view.Status.Content = bar;
             bar.Loaded += (s, e) => bar.BringIntoView();
         }
 
         // ---- what a snapshot is called ---------------------------------------
+
+        private static string When(SnapshotInfo info) { return info.CreatedUtc.ToLocalTime().ToString("g"); }
 
         internal static string TitleOf(SnapshotInfo info)
         {
@@ -328,9 +382,20 @@ namespace PowerPane.UI.Settings.Pages
             return names.Count == 0 ? null : "The groups of " + string.Join(", ", names) + " could not be read, so they are not in it.";
         }
 
-        internal static string RestoredNote(bool savedFirst, List<string> leftAlone, List<string> drives)
+        /// <summary>Which profiles had no groups folder at all, or null. Said plainly and not as a warning,
+        /// because a profile that was never opened has none.</summary>
+        internal static string MissingNote(SnapshotInfo info)
         {
-            var note = savedFirst ? "Your earlier setup is in the list as \"Before a restore\"." : "Your settings, groups and pins are back.";
+            var names = info.Profiles.Where(p => p.Folder == null && !p.Unreadable && !p.Extra).Select(p => p.Name).ToList();
+            return names.Count == 0 ? null : string.Join(", ", names) + " had no groups folder";
+        }
+
+        internal static string RestoredNote(bool savedFirst, List<string> leftAlone, List<string> notRemoved, List<string> drives)
+        {
+            var note = savedFirst ? "Your earlier setup is in the list as \"Before a restore\"."
+                : notRemoved.Count == 0 ? "The groups that were replaced went to the Recycle Bin, if their drive has one."
+                : "Your settings, groups and pins are back.";
+            if (notRemoved.Count > 0) note += " The groups that were replaced could not be moved to the Recycle Bin and are still in: " + string.Join("; ", notRemoved) + ".";
             if (leftAlone.Count > 0) note += " The groups of " + string.Join(", ", leftAlone) + " were not in the snapshot and stay as they were.";
             if (drives.Count > 0) note += " Type the password again for: " + string.Join(", ", drives) + ".";
             return note;
@@ -360,7 +425,7 @@ namespace PowerPane.UI.Settings.Pages
 
             import.Click += (s, e) =>
             {
-                if (_busy) return;
+                if (_working != null) return;
                 var dlg = new OpenFileDialog { Filter = "JSON file (*.json)|*.json|All files (*.*)|*.*" };
                 PickerPlaces.AddTo(dlg);
                 if (dlg.ShowDialog() == true) Import(ctx, view, dlg.FileName);
@@ -376,32 +441,33 @@ namespace PowerPane.UI.Settings.Pages
             return card;
         }
 
-        // An import replaces every setting, so the current ones are kept first, without asking. If that
-        // fails, the import does not run.
-        private void Import(SettingsPageContext ctx, View view, string path)
+        private static void Import(SettingsPageContext ctx, View view, string path)
         {
-            var request = ctx.Settings.CaptureForSnapshot(null, SnapshotInfo.BeforeImport, WhatsNew.Version);
-            _busy = true;
-            view.Body.IsEnabled = false;
-            var store = StoreFor(ctx.Settings);
+            var settings = ctx.Settings;
+            var request = settings.CaptureForSnapshot(null, SnapshotInfo.BeforeImport, WhatsNew.Version);
+            var store = StoreFor(settings);
+            if (!Start(ctx, view, "Importing the file")) return;
             WorkQueue.Post("snapshot-before-import", () =>
             {
-                string error = null;
-                SnapshotInfo saved;
-                try
+                string error = SaveBeforeImport(store, path, request);
+                WorkQueue.PostUI(() =>
                 {
-                    // A file that cannot be imported should not leave a snapshot behind.
-                    if (SettingsStore.CanImport(path, out error)) { saved = store.Create(request); store.Prune(saved); }
-                }
-                catch (Exception ex) { error = "Your current setup could not be saved first. " + MessageOf(ex); }
-                Finish(ctx, view, () =>
-                {
-                    if (error == null && !ctx.Settings.ImportFrom(path)) error = SettingsStore.UnreadableFileMessage;
-                    if (error != null) { Say(ctx, view, "Import failed", error + " Nothing was changed.", InfoBarSeverity.Error); return; }
-                    _pending = Tuple.Create("Settings imported", ImportedMessageFor(ctx.Settings.Current), InfoBarSeverity.Success);
-                    ctx.Rebuild();
+                    if (error == null && !settings.ImportFrom(path)) error = SettingsStore.UnreadableFileMessage;
+                    if (error != null) End("Import failed", error + " Nothing was changed.", InfoBarSeverity.Error);
+                    else End("Settings imported", ImportedMessageFor(settings.Current), InfoBarSeverity.Success);
                 });
             });
+        }
+
+        /// <summary>An import replaces every setting, so the current ones are kept first, without asking.
+        /// Returns why the import must not run, or null. A file that cannot be imported leaves no snapshot
+        /// behind.</summary>
+        internal static string SaveBeforeImport(SnapshotStore store, string path, SnapshotRequest request)
+        {
+            string error;
+            if (!SettingsStore.CanImport(path, out error)) return error;
+            try { store.Prune(store.Create(request)); return null; }
+            catch (Exception ex) { return "Your current setup could not be saved first. " + MessageOf(ex); }
         }
 
         internal static string ExportedMessage(string path) => "Exported to " + path;

@@ -3,9 +3,13 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using NUnit.Framework;
+using PowerPane.Interop;
 using PowerPane.Models;
 using PowerPane.Services;
+using PowerPane.UI.Settings.Pages;
 
 namespace PowerPane.Tests
 {
@@ -48,7 +52,8 @@ namespace PowerPane.Tests
                 {
                     Clock = () => Now,
                     Recycle = f => { Recycled.Add(f); if (Directory.Exists(f)) Directory.Delete(f, true); },
-                    OnError = (m, ex) => Errors.Add(m)
+                    OnError = (m, ex) => Errors.Add(m),
+                    Gate = new RestoreGate()
                 };
             }
 
@@ -68,6 +73,16 @@ namespace PowerPane.Tests
             {
                 Now = Now.AddMinutes(1);
                 return Store.Create(Request(name, reason));
+            }
+
+            /// <summary>A junction, which needs no administrator, as a symbolic link would.</summary>
+            public static void Junction(string link, string target)
+            {
+                Directory.CreateDirectory(target);
+                Directory.CreateDirectory(Path.GetDirectoryName(link));
+                var start = new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c mklink /J \"" + link + "\" \"" + target + "\"") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
+                using (var p = System.Diagnostics.Process.Start(start)) { p.StandardOutput.ReadToEnd(); p.WaitForExit(); }
+                Assert.That((File.GetAttributes(link) & FileAttributes.ReparsePoint) != 0, "the junction was made");
             }
 
             public string[] Leftovers()
@@ -293,7 +308,7 @@ namespace PowerPane.Tests
                 Assert.That(x.Settings.Current.Profiles.Select(p => p.Name), Is.EqualTo(new[] { "Work", "Home" }));
                 Assert.That(missing, Is.Empty);
                 Assert.That(x.Leftovers(), Is.Empty);
-                Assert.That(x.Recycled, Is.Empty, "the safety snapshot holds the old groups");
+                Assert.That(x.Recycled.Count, Is.EqualTo(2), "the old groups are never simply deleted");
 
                 // Home belonged to no profile when the restore ran, and the safety snapshot still has it.
                 Assert.That(result.Safety.Profiles.Single(p => p.Extra).Name, Is.EqualTo("Home"));
@@ -407,6 +422,244 @@ namespace PowerPane.Tests
         }
 
         [Test]
+        public void Restore_RefusesALinkedFolder_AndTouchesNothing([Values(@"04_Link", @"01_Projects\09_Link")] string at)
+        {
+            using (var x = new Setup())
+            {
+                var info = x.Take();
+                var target = Path.Combine(x.Temp.Path, "Elsewhere");
+                Setup.Pin(target, "001_Far.lnk", "far");
+                Setup.Junction(Path.Combine(x.Work, at), target);
+                Assert.That(() => x.Store.Restore(info, x.Request(null, SnapshotInfo.BeforeRestore)),
+                    Throws.TypeOf<SnapshotException>().With.Message.Contains(Path.Combine(x.Work, at)).And.Message.Contains("Nothing was changed"));
+                Assert.That(File.Exists(Path.Combine(x.Work, at, "001_Far.lnk")), Is.True);
+                Assert.That(x.Store.List().Count, Is.EqualTo(1), "refused before the safety snapshot");
+
+                // A snapshot does hold what the pane shows, linked or not.
+                var with = x.Take();
+                Assert.That(with.Profiles[0].Pins, Is.EqualTo(4));
+            }
+        }
+
+        [Test]
+        public void IsLink_TellsAJunctionFromACloudFolder()
+        {
+            Assert.That(NativeMethods.IsNameSurrogate(0xA0000003), Is.True, "junction");
+            Assert.That(NativeMethods.IsNameSurrogate(0xA000000C), Is.True, "symbolic link");
+            Assert.That(NativeMethods.IsNameSurrogate(0x9000601A), Is.False, "a OneDrive folder");
+            Assert.That(NativeMethods.IsNameSurrogate(0x9000E01A), Is.False, "a OneDrive folder, another state");
+            using (var x = new Setup())
+            {
+                var link = Path.Combine(x.Temp.Path, "Link");
+                Setup.Junction(link, x.Work);
+                uint tag;
+                Assert.That(NativeMethods.TryGetReparseTag(link, out tag), Is.True);
+                Assert.That(tag, Is.EqualTo(0xA0000003));
+                Assert.That(SnapshotStore.IsLink(link), Is.True);
+                Assert.That(SnapshotStore.IsLink(x.Work), Is.False);
+            }
+        }
+
+        [Test]
+        public void Restore_OneFolderUnderTwoNames_EndsWithItsGroups()
+        {
+            using (var x = new Setup())
+            {
+                // As with a mapped drive: two profiles, two paths, one folder.
+                var alias = Path.Combine(x.Temp.Path, "Alias");
+                Setup.Junction(alias, Path.GetDirectoryName(x.Work));
+                x.Settings.Current.Profiles[1].GroupsPath = Path.Combine(alias, "Groups");
+                string work = Tree(x.Work);
+                var info = x.Take();
+                foreach (var group in Directory.GetDirectories(x.Work)) Directory.Delete(group, true);
+                x.Store.Restore(info, x.Request(null, SnapshotInfo.BeforeRestore));
+                Assert.That(Tree(x.Work), Is.EqualTo(work), "restored into an empty folder");
+                x.Store.Restore(info, x.Request(null, SnapshotInfo.BeforeRestore));
+                Assert.That(Tree(x.Work), Is.EqualTo(work), "restored over the same groups");
+                Assert.That(x.Leftovers(), Is.Empty);
+            }
+        }
+
+        [Test]
+        public void Restore_RefusesAGroupsFolderInsideAnother()
+        {
+            using (var x = new Setup())
+            {
+                x.Settings.Current.Profiles[1].GroupsPath = Path.Combine(x.Work, "Inner");
+                Setup.Pin(x.Work, @"Inner\01_House\001_Garden.lnk", "garden");
+                var info = x.Take();
+                // Everything lost is when somebody restores, and then no foreign folder gives it away.
+                foreach (var group in Directory.GetDirectories(x.Work)) Directory.Delete(group, true);
+                Assert.That(() => x.Store.Restore(info, x.Request(null, SnapshotInfo.BeforeRestore)),
+                    Throws.TypeOf<SnapshotException>().With.Message.Contains("is inside the groups folder of").And.Message.Contains("Nothing was changed"));
+                Assert.That(x.Store.List().Count, Is.EqualTo(1));
+            }
+        }
+
+        [Test]
+        public void Restore_TwoProfilesWithOneFolder_RestoresItOnce()
+        {
+            using (var x = new Setup())
+            {
+                x.Settings.Current.Profiles[1].GroupsPath = x.Work;
+                string work = Tree(x.Work);
+                var info = x.Take();
+                Directory.Delete(Path.Combine(x.Work, "01_Projects"), true);
+                x.Store.Restore(info, x.Request(null, SnapshotInfo.BeforeRestore));
+                Assert.That(Tree(x.Work), Is.EqualTo(work));
+                Assert.That(x.Recycled.Count, Is.EqualTo(1));
+            }
+        }
+
+        [Test]
+        public void Restore_APinAddedAfterTheSafetySnapshot_GoesToTheRecycleBin()
+        {
+            using (var x = new Setup())
+            {
+                var info = x.Take();
+                bool added = false, recycled = false;
+                x.Store.MoveFolder = (from, to) =>
+                {
+                    if (!added) { added = true; Setup.Pin(x.Work, @"02_Loose\002_Late.lnk", "late"); }
+                    Directory.Move(from, to);
+                };
+                x.Store.Recycle = f => { recycled |= Tree(f).Contains("late"); Directory.Delete(f, true); };
+                var result = x.Store.Restore(info, x.Request(null, SnapshotInfo.BeforeRestore));
+                Assert.That(recycled, Is.True);
+                Assert.That(result.NotRemoved, Is.Empty);
+            }
+        }
+
+        [Test]
+        public void Restore_NamesOldGroupsThatWouldNotGoToTheRecycleBin()
+        {
+            using (var x = new Setup())
+            {
+                var info = x.Take();
+                x.Store.Recycle = f => { };
+                var result = x.Store.Restore(info, null);
+                Assert.That(result.NotRemoved.Select(Path.GetDirectoryName), Is.EqualTo(new[] { Path.GetDirectoryName(x.Work), Path.GetDirectoryName(x.Home) }));
+                Assert.That(result.NotRemoved, Has.All.Matches<string>(Directory.Exists));
+            }
+        }
+
+        [Test]
+        public void Restore_WhenTheUndoFailsForTheSecondFolder_NamesThatOne()
+        {
+            using (var x = new Setup())
+            {
+                var info = x.Take();
+                // Work takes six moves. Home's group is set aside by the seventh, and the eighth fails.
+                int calls = 0;
+                x.Store.MoveFolder = (from, to) =>
+                {
+                    calls++;
+                    if (calls == 8 || calls == 9) throw new IOException("in use");
+                    Directory.Move(from, to);
+                };
+                Assert.That(() => x.Store.Restore(info, null), Throws.TypeOf<SnapshotException>()
+                    .With.Message.Contains(x.Home + ".~old~").And.Message.Not.Contains(x.Work + ".~old~"));
+                Assert.That(Tree(Directory.GetDirectories(Path.GetDirectoryName(x.Home), "*.~old~*").Single()), Does.Contain("garden"));
+            }
+        }
+
+        [Test]
+        public void Restore_WhenThePreparedGroupsVanish_PutsEverythingBack()
+        {
+            using (var x = new Setup())
+            {
+                var info = x.Take();
+                string work = Tree(x.Work), home = Tree(x.Home);
+                bool gone = false;
+                x.Store.MoveFolder = (from, to) =>
+                {
+                    if (!gone) { gone = true; Directory.Delete(Directory.GetDirectories(Path.GetDirectoryName(x.Work), "*.~new~*").Single(), true); }
+                    Directory.Move(from, to);
+                };
+                Assert.That(() => x.Store.Restore(info, null), Throws.TypeOf<SnapshotException>().With.Message.Contains("nothing was changed"));
+                Assert.That(Tree(x.Work), Is.EqualTo(work));
+                Assert.That(Tree(x.Home), Is.EqualTo(home));
+            }
+        }
+
+        [Test]
+        public void Restore_RefusesTheTopOfADrive_AndAFolderAroundTheSnapshots()
+        {
+            using (var x = new Setup())
+            {
+                var info = x.Take();
+                info.Profiles[1].GroupsPath = @"C:\";
+                Assert.That(() => x.Store.Restore(info, null), Throws.TypeOf<SnapshotException>().With.Message.Contains("top of a drive"));
+                foreach (var path in new[] { Path.Combine(x.Temp.Path, "Data"), Path.Combine(x.Temp.Path, "Data", "Snapshots", "Groups") })
+                {
+                    info.Profiles[1].GroupsPath = path;
+                    Assert.That(() => x.Store.Restore(info, null), Throws.TypeOf<SnapshotException>().With.Message.Contains("inside each other"), path);
+                }
+            }
+        }
+
+        [Test]
+        public void Restore_RefusesDamagedSettings_BeforeAnythingMoves()
+        {
+            using (var x = new Setup())
+            {
+                var info = x.Take();
+                string work = Tree(x.Work);
+                foreach (var bad in new[] { "{\"groupsPath\":\"C:\\\\Demo\",\"profiles\":[null]}", "{}", "not json" })
+                {
+                    File.WriteAllText(Path.Combine(info.Folder, "settings.json"), bad);
+                    Assert.That(() => x.Store.Restore(info, null), Throws.TypeOf<SnapshotException>().With.Message.Contains("could not be read"), bad);
+                }
+                Assert.That(Tree(x.Work), Is.EqualTo(work));
+            }
+        }
+
+        [Test]
+        public void Restore_IsRefusedOnceTheAppIsClosing()
+        {
+            using (var x = new Setup())
+            {
+                var info = x.Take();
+                string work = Tree(x.Work);
+                Assert.That(x.Store.Gate.Stop(TimeSpan.Zero), Is.Null);
+                Assert.That(() => x.Store.Restore(info, null), Throws.TypeOf<SnapshotException>().With.Message.Contains("closing"));
+                Assert.That(Tree(x.Work), Is.EqualTo(work));
+                Assert.That(x.Leftovers(), Is.Empty);
+            }
+        }
+
+        [Test]
+        public void RestoreGate_AnExitWaitsForTheMoves_AndTakesTheSettingsOnce()
+        {
+            using (var x = new Setup())
+            using (var moving = new ManualResetEventSlim())
+            {
+                var info = x.Take();
+                x.Store.MoveFolder = (from, to) => { moving.Set(); Thread.Sleep(20); Directory.Move(from, to); };
+                var restore = Task.Run(() => x.Store.Restore(info, null));
+                Assert.That(moving.Wait(5000), Is.True);
+                var owed = x.Store.Gate.Stop(TimeSpan.FromSeconds(10));
+                Assert.That(owed, Is.Not.Null, "the exit waited, and applies the settings itself");
+                restore.Wait(5000);
+                Assert.That(owed, Is.SameAs(restore.Result.Settings));
+                Assert.That(x.Store.Gate.TakeOwed(), Is.Null, "the restore's own callback gets nothing");
+            }
+        }
+
+        [Test]
+        public void HasSetAside_FindsWhatACutShortRestoreLeft()
+        {
+            using (var x = new Setup())
+            {
+                Assert.That(SnapshotStore.HasSetAside(x.Work), Is.False);
+                Directory.CreateDirectory(x.Work + ".~old~abc-0");
+                Assert.That(SnapshotStore.HasSetAside(x.Work + "\\"), Is.True);
+                Assert.That(SnapshotStore.HasSetAside(x.Home), Is.False);
+                Assert.That(SnapshotStore.HasSetAside(@"C:\"), Is.False);
+            }
+        }
+
+        [Test]
         public void Restore_LeavesAProfileAloneWhenItsGroupsWereNotSaved()
         {
             using (var x = new Setup())
@@ -454,10 +707,11 @@ namespace PowerPane.Tests
             using (var x = new Setup())
             {
                 var oldest = x.Take(null, SnapshotInfo.BeforeUpdate);
-                for (int i = 0; i < 9; i++) x.Take(null, SnapshotInfo.BeforeImport);
+                for (int i = 0; i < 12; i++) x.Take(null, SnapshotInfo.BeforeImport);
                 x.Now = x.Now.AddMinutes(1);
                 x.Store.Restore(oldest, x.Request(null, SnapshotInfo.BeforeRestore));
                 Assert.That(x.Store.List().Any(i => i.Folder == oldest.Folder), Is.True);
+                Assert.That(x.Store.List().Count, Is.EqualTo(11), "the newest ten, the safety one among them, and the restored one");
             }
         }
 
@@ -473,12 +727,111 @@ namespace PowerPane.Tests
                 var info = x.Take();
                 x.Settings.Current.SshProfiles.RemoveAt(1);
                 x.Settings.Current.RecentClearedTicks = 500;
+                x.Settings.Current.LastUpdateCheckUtc = "2026-12-24T10:00:00Z";
                 x.Settings.Current.UpdateNoticeVersion = "9.9.9";
                 var missing = x.Settings.ApplySnapshot(x.Store.Restore(info, null).Settings);
                 Assert.That(x.Settings.Current.SshProfiles.Select(d => d.Password), Is.EqualTo(new[] { "invented-1", "" }));
                 Assert.That(missing, Is.EqualTo(new[] { "two.example.com" }));
                 Assert.That(x.Settings.Current.RecentClearedTicks, Is.EqualTo(500), "cleared folders stay cleared");
                 Assert.That(x.Settings.Current.UpdateNoticeVersion, Is.EqualTo("9.9.9"));
+                Assert.That(x.Settings.Current.LastUpdateCheckUtc, Is.EqualTo("2026-12-24T10:00:00Z"));
+            }
+        }
+
+        [Test]
+        public void ApplySnapshot_NeverSendsAPasswordToAnotherPortOrUser()
+        {
+            using (var x = new Setup())
+            {
+                Func<string, int, string, SshProfile> drive = (name, port, user) => new SshProfile { Name = name, Hostname = "one.example.com", Port = port, Username = user, AuthMethod = "password", Password = "invented" };
+                x.Settings.Current.SshProfiles = new List<SshProfile> { drive("same", 22, "demo"), drive("port", 2222, "demo"), drive("user", 22, "other") };
+                var info = x.Take();
+                x.Settings.Current.SshProfiles.RemoveRange(1, 2);
+                var missing = x.Settings.ApplySnapshot(x.Store.Restore(info, null).Settings);
+                Assert.That(missing, Is.EqualTo(new[] { "port", "user" }));
+                Assert.That(x.Settings.Current.SshProfiles.Select(d => d.Password), Is.EqualTo(new[] { "invented", "", "" }));
+            }
+        }
+
+        [Test]
+        public void ApplySnapshot_KeepsCustomCommandsOn_AndAnImportTurnsThemOff()
+        {
+            using (var x = new Setup())
+            {
+                string id = CustomCommandTemplate.IdPrefix + "a";
+                var s = x.Settings.Current;
+                s.CustomCommands = new List<CustomCommand> { new CustomCommand { Id = id, Name = "A", Template = "calc" } };
+                s.Normalize();
+                s.QuickActions.Single(a => a.Id == id).Enabled = true;
+                var info = x.Take();
+                var file = Path.Combine(x.Temp.Path, "export.json");
+                x.Settings.ExportTo(file);
+                x.Settings.ApplySnapshot(x.Store.Restore(info, null).Settings);
+                Assert.That(x.Settings.Current.QuickActions.Single(a => a.Id == id).Enabled, Is.True);
+                Assert.That(x.Settings.ImportFrom(file), Is.True);
+                Assert.That(x.Settings.Current.QuickActions.Single(a => a.Id == id).Enabled, Is.False);
+            }
+        }
+
+        [Test]
+        public void ApplySnapshotAndImport_SayThatTheSettingsWereReplaced_UnlessQuiet()
+        {
+            using (var x = new Setup())
+            {
+                int replaced = 0, changed = 0;
+                x.Settings.Replaced += (s, e) => replaced++;
+                x.Settings.Changed += (s, e) => changed++;
+                var info = x.Take();
+                x.Settings.ApplySnapshot(x.Store.Restore(info, null).Settings);
+                Assert.That(new[] { replaced, changed }, Is.EqualTo(new[] { 1, 1 }));
+                x.Settings.Current.SidebarWidthPx = 210;
+                x.Settings.ApplySnapshot(x.Store.Restore(info, null).Settings, quiet: true);
+                Assert.That(new[] { replaced, changed }, Is.EqualTo(new[] { 1, 1 }));
+                x.Settings.Flush();
+                var again = new SettingsStore(Path.Combine(x.Temp.Path, "Data"));
+                again.Load();
+                Assert.That(again.Current.SidebarWidthPx, Is.EqualTo(300), "still written at an exit");
+                var file = Path.Combine(x.Temp.Path, "export.json");
+                x.Settings.ExportTo(file);
+                x.Settings.ProfilesChanged += (s, e) => { throw new InvalidOperationException("a handler"); };
+                Assert.That(x.Settings.ImportFrom(file), Is.True, "the import has happened by then");
+            }
+        }
+
+        [Test]
+        public void ImportFrom_ADamagedFile_ChangesNothing()
+        {
+            using (var x = new Setup())
+            {
+                var file = Path.Combine(x.Temp.Path, "import.json");
+                var before = x.Settings.Current;
+                string error;
+                File.WriteAllText(file, "{\"groupsPath\":\"C:\\\\Demo\",\"profiles\":[null]}");
+                Assert.That(SettingsStore.CanImport(file, out error), Is.False);
+                Assert.That(x.Settings.ImportFrom(file), Is.False);
+                Assert.That(x.Settings.Current, Is.SameAs(before));
+            }
+        }
+
+        [Test]
+        public void SaveBeforeImport_KeepsTheSetupFirst_AndStopsWhenItCannot()
+        {
+            using (var x = new Setup())
+            {
+                var file = Path.Combine(x.Temp.Path, "import.json");
+                File.WriteAllText(file, "{}");
+                Assert.That(BackupPage.SaveBeforeImport(x.Store, file, x.Request(null, SnapshotInfo.BeforeImport)), Is.EqualTo(SettingsStore.NotSettingsMessage));
+                Assert.That(x.Store.List(), Is.Empty, "a file that cannot be imported leaves no snapshot");
+
+                x.Settings.ExportTo(file);
+                for (int i = 0; i < 10; i++) x.Take(null, SnapshotInfo.BeforeImport);
+                x.Now = x.Now.AddMinutes(1);
+                Assert.That(BackupPage.SaveBeforeImport(x.Store, file, x.Request(null, SnapshotInfo.BeforeImport)), Is.Null);
+                Assert.That(x.Store.List().Count, Is.EqualTo(10), "and the oldest one went");
+                Assert.That(x.Store.List()[0].CreatedUtc, Is.EqualTo(x.Now));
+
+                x.Settings.Current.Profiles[1].GroupsPath = x.Temp.Path;   // the Snapshots folder is inside it
+                Assert.That(BackupPage.SaveBeforeImport(x.Store, file, x.Request(null, SnapshotInfo.BeforeImport)), Does.StartWith("Your current setup could not be saved first."));
             }
         }
 
@@ -530,6 +883,19 @@ namespace PowerPane.Tests
                 Assert.That(File.ReadAllText(Path.Combine(info.Folder, "settings.json")), Does.Not.Contain("invented-secret"));
                 x.Store.FirstStart(bytes, "4.11.0");
                 Assert.That(x.Store.List().Count, Is.EqualTo(2));
+            }
+        }
+
+        [Test]
+        public void FirstStart_KeepsTenAutomaticOnes()
+        {
+            using (var x = new Setup())
+            {
+                for (int i = 0; i < 10; i++) x.Take(null, SnapshotInfo.BeforeImport);
+                x.Now = x.Now.AddMinutes(1);
+                x.Store.FirstStart(File.ReadAllBytes(Path.Combine(x.Temp.Path, "Data", "settings.json")), "4.10.0");
+                Assert.That(x.Store.List().Count, Is.EqualTo(10));
+                Assert.That(x.Store.List()[0].Reason, Is.EqualTo(SnapshotInfo.BeforeUpdate));
             }
         }
 
