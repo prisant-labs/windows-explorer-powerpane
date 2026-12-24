@@ -1,8 +1,9 @@
 ﻿# Suite job: what a double-click on a tab or a group's name does (#368). The default is Expand or
 # collapse, a setting can choose Rename or Do nothing, a double-click on a multi-tab group's arrow toggles
 # it once, the group and tab menus can expand or collapse, a renamed group keeps its open state, and a
-# double press on a header's "+" button never renames.
-#   pwsh -File tests\ui\sandbox\job.ps1 -Name headerdc -File tests\ui\jobs\header-double-click.ps1 -TimeoutSec 400
+# double press on a header's "+" button never renames. Since 2026-12-23 every start waits up to 40 s for
+# the pane (Start-PaneReady), because a slow start failed the job.
+#   pwsh -File tests\ui\sandbox\job.ps1 -Name headerdc -File tests\ui\jobs\header-double-click.ps1 -TimeoutSec 600
 # pane.ps1 is loaded before suite-lib.ps1, so Check and Write-Result are the suite library's.
 . C:\PowerPaneKit\helpers.ps1
 . C:\PowerPaneIO\lib\pane.ps1
@@ -32,8 +33,9 @@ function Set-Choice([string]$Id) {
     [IO.File]::WriteAllText($settingsPath, ($s | ConvertTo-Json -Depth 12), (New-Object Text.UTF8Encoding $false))
 }
 # Starts the app and waits until the pane shows its tabs, for at most 40 s. Start-Pane alone waits a
-# fixed 10 s. On a busy PC the pane took 14.5 s, so the next step did not find its tab (2026-12-23). If
-# the tabs never come, the next check fails as it did before.
+# fixed 10 to 12 s. On a busy PC the pane took 14.5 s, so the next step did not find its tab (2026-12-23). If
+# the tabs never come, the next check fails as it did before. The runners repeat the note beside the
+# verdict, so a slow start that passes is still seen.
 function Start-PaneReady {
     Start-Pane
     $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -145,8 +147,9 @@ Check '  the rename prompt opens' (Prompt-Open 'New group name')
 [System.Windows.Forms.SendKeys]::SendWait('Partners{ENTER}'); Start-Sleep -Seconds 3
 Check '  the group folder is renamed' (Test-Path "$script:GroupsDir\02_Partners") ((Get-ChildItem $script:GroupsDir -Directory | ForEach-Object { $_.Name }) -join ' | ')
 Check '  the renamed group is still collapsed' (-not (Clients-Open))
-Stop-Pane; Start-Pane
-Check '  and still collapsed after a restart' (-not (Clients-Open))
+Stop-Pane; Start-PaneReady
+# The pane must be there, or "no Contract row" would also be true of a pane that never came.
+Check '  and still collapsed after a restart' ([bool](Find-InPane 'Borealis' 2) -and -not (Clients-Open))
 
 '== 8. Rename: a double press on the header''s "+" never renames =='
 $plus = Find-InPane 'Add to "Partners"' 3

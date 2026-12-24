@@ -2,6 +2,7 @@
 # made 2026-11-29. PowerPane runs as two processes, the app and its watchdog, and the original took
 # whichever was listed first. When that was the watchdog, which owns no pane, it found no pane and
 # read every dialog sample as hidden. This copy asks each PowerPane process in turn.
+# Since 2026-12-23 it also waits up to 40 s for each pane (Wait-PaneFor), because a slow start read as hidden.
 # Sandbox check for #235 part 1: with a beside pane, a right-edge drag keeps the pane visible and flush; left, top, bottom, corner and title-bar drags hide it and never show it misplaced. Explorer window and a beside Save dialog.
 . C:\PowerPaneKit\helpers.ps1
 $ErrorActionPreference = 'Continue'
@@ -52,10 +53,14 @@ function Wait-PaneFor([IntPtr]$Owner) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     do {
         $h = Find-PaneFor $Owner
-        if ($h -ne [IntPtr]::Zero -and [QpDrag]::IsWindowVisible($h)) { break }
+        $shown = $h -ne [IntPtr]::Zero -and [QpDrag]::IsWindowVisible($h)
+        if ($shown) { break }
         Start-Sleep -Milliseconds 250
     } while ($clock.Elapsed.TotalSeconds -lt 40)
-    Write-Host ("waited {0:N1} s more for the pane: {1}" -f $clock.Elapsed.TotalSeconds, $(if ($h -ne [IntPtr]::Zero) { 'found' } else { 'it never came' }))
+    $end = if ($shown) { 'found' } elseif ($h -ne [IntPtr]::Zero) { 'it exists but never showed' } else { 'it never came' }
+    # The runners repeat a NOTE line beside the verdict, so a slow start that passes is still seen.
+    $mark = if (-not $shown -or $clock.Elapsed.TotalSeconds -gt 2) { 'NOTE  ' } else { '' }
+    Write-Host ("{0}waited {1:N1} s more for the pane: {2}" -f $mark, $clock.Elapsed.TotalSeconds, $end)
     # Let a pane that has just appeared settle beside its window before the first sample.
     if ($clock.Elapsed.TotalSeconds -gt 0.5) { Start-Sleep -Milliseconds 1500 }
     return $h

@@ -6,7 +6,7 @@
 # It writes only to its own folder under the system temp folder.
 #
 # run-suite.ps1 and the UI workflows call it first, so a broken rule stops a run in a second instead of
-# after half an hour. It is not part of build-and-test, which gets no UI step.
+# after an hour. It is not part of build-and-test, which gets no UI step.
 #   pwsh -File tests\ui\common\selftest.ps1
 # Exits 1 and lists every case that failed.
 param()
@@ -41,6 +41,16 @@ try {
         'settings | jobs\settings.ps1 | 360',
         'edges    | jobs\edges.ps1    | 400 | - | - | left edge: one sample',
         'style    | jobs\style.ps1    | 200')
+
+    # The notes a runner repeats beside a verdict, and that they leave the verdict alone.
+    $noted = @('PASS  one', 'NOTE  the pointer was moved from outside during a drag: left at 1,2, found at 3,4',
+        '  NOTE  waited 14.5 s more for the pane: found', 'waited 0.1 s more for the pane: found', 'NOTE  something else', 'RESULT: PASS') -join "`r`n"
+    $notes = @(Get-RunNotes $noted)
+    Test-Case 'a runner repeats the pointer note and a long wait, and nothing else' ($notes.Count -eq 2 -and $notes[0] -like '*during a drag*' -and $notes[1] -like 'NOTE  waited 14.5 s*') ($notes -join ' / ')
+    Test-Case 'a log without notes, or an empty one, gives none' (@(Get-RunNotes 'PASS  one').Count -eq 0 -and @(Get-RunNotes '').Count -eq 0)
+    $plain = [pscustomobject]@{ FailPattern = ''; PassPattern = ''; KnownPattern = '' }
+    $v = Get-Verdict $noted $plain
+    Test-Case 'notes never change a verdict' ($v.Verdict -eq 'PASS' -and $v.Passes -eq 1 -and $v.Fails -eq 0) "$($v.Verdict) $($v.Passes)/$($v.Fails)"
 
     # The list reader.
     $all = Read-SuiteList $sampleCi $temp $null

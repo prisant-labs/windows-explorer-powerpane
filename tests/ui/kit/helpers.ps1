@@ -19,17 +19,23 @@ public static class QpIn {
     // that sent a click meant for the pane's gear to Explorer, and it looked like a click the app had
     // lost. So every job moves and presses through these two, and they say so when the pointer is not
     // where the job left it. They only report. Moving the pointer back would change what is tested.
-    // The note goes to the console, so that a function's output stays its own.
-    static POINT _left; static bool _known, _told;
+    // The note goes to the console, so that a function's output stays its own. The Sandbox's job loop
+    // puts the console in the job's log. The hosted runner does not, and nobody's mouse is there.
+    // A move while a button is held gets its own note, once for each press, because the drag has
+    // already followed the stray pointer by the time the next step puts it back.
+    static POINT _left; static bool _known, _told, _held, _heldTold;
     static bool Moved(out POINT now) {
         now = _left;
         return _known && GetCursorPos(out now) && (Math.Abs(now.X - _left.X) > 2 || Math.Abs(now.Y - _left.Y) > 2);
     }
     public static bool SetCursorPos(int x, int y) {
         POINT now;
-        if (!_told && Moved(out now)) {
-            _told = true;
-            Console.WriteLine("NOTE  the pointer was moved from outside between two actions: left at {0},{1}, found at {2},{3} (reported once per job)", _left.X, _left.Y, now.X, now.Y);
+        if ((_held ? !_heldTold : !_told) && Moved(out now)) {
+            if (_held) _heldTold = true; else _told = true;
+            Console.WriteLine(_held
+                ? "NOTE  the pointer was moved from outside during a drag: left at {0},{1}, found at {2},{3}, so the drag may have gone somewhere else (reported once per drag)"
+                : "NOTE  the pointer was moved from outside between two actions: left at {0},{1}, found at {2},{3} (reported once per job)",
+                _left.X, _left.Y, now.X, now.Y);
         }
         bool ok = SetCursorPosNative(x, y);
         // Read back, because Windows keeps the pointer on the screen.
@@ -43,6 +49,8 @@ public static class QpIn {
                 (flags & 0x002A) != 0 ? "down" : "up", _left.X, _left.Y, now.X, now.Y);
             _left = now;
         }
+        if ((flags & 0x002A) != 0) { _held = true; _heldTold = false; }
+        if ((flags & 0x0054) != 0) _held = false;
         MouseEventNative(flags, dx, dy, data, extra);
         // The job moved the pointer itself, and Windows applies that later.
         if ((flags & 0x0001) != 0) _known = false;

@@ -119,6 +119,9 @@ foreach ($step in $plan) {
     if (Test-Path $partial) { Copy-LogAsUtf8 $partial (Join-Path $OutDir "$tag.log") }
     $v = if ($null -eq $text) { New-TimeoutVerdict $job.Timeout } else { Get-Verdict $text $job }
     "  $($v.Verdict)  passes=$($v.Passes) fails=$($v.Fails) known=$($v.Known) errors=$($v.Errors) $($secs) s $(if ($v.FirstFail) { '| ' + $v.FirstFail })"
+    # A report only, as in the Sandbox runner.
+    $saved = Join-Path $OutDir "$tag.log"
+    if (Test-Path $saved) { Get-RunNotes (Get-Content $saved -Raw) | ForEach-Object { "  $_" } }
     $rows += [pscustomobject]@{ Job = $job.Name; Tag = $tag; Verdict = $v.Verdict; Passes = $v.Passes; Fails = $v.Fails; Known = $v.Known; Errors = $v.Errors; Seconds = $secs; FirstFail = $v.FirstFail }
     $part.Rows = $rows
     $part.Minutes = [Math]::Round(((Get-Date) - $started).TotalMinutes, 1)

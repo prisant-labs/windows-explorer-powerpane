@@ -174,6 +174,12 @@ function Get-Verdict([string]$Text, $Job) {
         FirstFail = $(if ($real.Count) { $real[0].Trim() } elseif ($known.Count) { 'known: ' + $known[0].Trim() } else { '' }) }
 }
 
+# The lines of a job's log that a runner repeats beside the verdict: the pointer was moved from outside,
+# or a job had to wait for the pane. They explain a result and never change it.
+function Get-RunNotes([string]$Text) {
+    @($Text -split "`r?`n" | Where-Object { $_ -cmatch '^\s*NOTE  (the pointer was moved from outside|waited [\d.,]+ s more for the pane)' } | ForEach-Object { $_.Trim() })
+}
+
 function New-TimeoutVerdict([int]$Seconds) {
     [pscustomobject]@{ Verdict = 'TIMEOUT'; Passes = 0; Fails = 0; Known = 0; Errors = 0; FirstFail = "no result within $Seconds s" }
 }

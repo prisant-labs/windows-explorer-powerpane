@@ -16,7 +16,7 @@ param([string]$Exe, [switch]$Dev, [string[]]$Only, [string]$Label, [switch]$Keep
 $ErrorActionPreference = 'Stop'
 $ui = Split-Path $PSScriptRoot -Parent
 $repo = Split-Path (Split-Path $ui -Parent) -Parent
-# The rules that read the lists and the logs are checked before a Sandbox opens for half an hour.
+# The rules that read the lists and the logs are checked before a Sandbox opens for about an hour.
 & (Join-Path $ui 'common\selftest.ps1')
 if ($LASTEXITCODE -ne 0) { throw 'The suite''s own rules failed their self-test; see the list above.' }
 . (Join-Path $ui 'common\suite-list.ps1')
@@ -141,8 +141,9 @@ foreach ($job in $jobs) {
         $fresh = $false
     }
     "  $($v.Verdict)  passes=$($v.Passes) fails=$($v.Fails) known=$($v.Known) errors=$($v.Errors) $($secs) s $(if ($v.FirstFail) { '| ' + $v.FirstFail })"
-    # A report only. It says that a real mouse crossed the Sandbox window, which can fail a job.
-    if ($text) { $text -split '\r?\n' | Where-Object { $_ -match '^\s*NOTE  the pointer was moved from outside' } | ForEach-Object { "  $($_.Trim())" } }
+    # A report only. Read from the saved log, because a job that timed out has no $text.
+    $saved = Join-Path $runDir "$tag.log"
+    if (Test-Path $saved) { Get-RunNotes (Get-Content $saved -Raw) | ForEach-Object { "  $_" } }
     $rows += [pscustomobject]@{ Job = $job.Name; Tag = $tag; Verdict = $v.Verdict; Passes = $v.Passes; Fails = $v.Fails; Known = $v.Known; Errors = $v.Errors; Seconds = $secs; FirstFail = $v.FirstFail }
 }
 # No reset follows the last job, so its logs are saved here. If that job timed out, its logs are already
