@@ -77,9 +77,10 @@ namespace PowerPane.Services
 
         /// <summary>At exit: refuses a restore that has not started to move anything, and waits for one
         /// that has. <paramref name="save"/> gets the settings it still owes, or null, and must write what
-        /// has to reach the disk. It runs once, between the two waits: Windows may end the app at a
-        /// sign-out while the Recycle Bin is still busy, and the groups would then be back without their
-        /// settings (#407). Both waits share <paramref name="timeout"/>.</summary>
+        /// has to reach the disk. It runs between the two waits: Windows may end the app at a sign-out
+        /// while the Recycle Bin is still busy, and the groups would then be back without their settings
+        /// (#407). It runs again if the moves outlast the first wait and end before this returns. Both
+        /// waits share <paramref name="timeout"/>.</summary>
         public void Finish(TimeSpan timeout, Action<AppSettings> save)
         {
             var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -91,7 +92,12 @@ namespace PowerPane.Services
                 owed = TakeOwed();
             }
             save(owed);   // outside the lock, because it writes to the disk
-            lock (_lock) WaitWhile(() => _tidying, clock, timeout);
+            lock (_lock)
+            {
+                WaitWhile(() => _tidying, clock, timeout);
+                owed = TakeOwed();
+            }
+            if (owed != null) save(owed);
         }
 
         // Call it with the lock held. End and Tidied pulse it.

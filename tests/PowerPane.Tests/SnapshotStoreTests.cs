@@ -663,6 +663,27 @@ namespace PowerPane.Tests
         }
 
         [Test]
+        public void RestoreGate_MovesThatEndDuringTheSave_StillGetTheirSettingsSaved()
+        {
+            using (var x = new Setup())
+            using (var moving = new ManualResetEventSlim())
+            using (var go = new ManualResetEventSlim())
+            {
+                var info = x.Take();
+                x.Store.MoveFolder = (from, to) => { moving.Set(); go.Wait(20000); Directory.Move(from, to); };
+                var restore = Task.Run(() => x.Store.Restore(info, null));
+                Assert.That(moving.Wait(5000), Is.True);
+
+                // The first save runs because the wait for the moves timed out. The moves end while it runs.
+                var saved = new List<AppSettings>();
+                x.Store.Gate.Finish(TimeSpan.FromMilliseconds(100), s => { saved.Add(s); go.Set(); restore.Wait(10000); });
+                Assert.That(saved.Count, Is.EqualTo(2));
+                Assert.That(saved[0], Is.Null);
+                Assert.That(saved[1], Is.Not.Null.And.SameAs(restore.Result.Settings));
+            }
+        }
+
+        [Test]
         public void RestoreGate_ARecyclingThatHangs_HoldsAnExitOnlyUntilTheTimeout()
         {
             using (var x = new Setup())
