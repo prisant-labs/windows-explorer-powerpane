@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- **Duplicate profile** and copying a group to another profile no longer leave out groups and tabs that are in OneDrive. Before, a duplicated profile could come out empty. The originals were never changed ([#406](https://github.com/prisant-labs/windows-explorer-powerpane/issues/406)).
+
 ## [4.10.0] - 2026-12-24
 
 ### Added

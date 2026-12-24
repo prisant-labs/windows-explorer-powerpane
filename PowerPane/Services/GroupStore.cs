@@ -1885,8 +1885,9 @@ namespace PowerPane.Services
             foreach (var d in Directory.GetDirectories(src))
             {
                 // A junction or link inside a groups folder can point back up the tree, and following
-                // it would copy the folder into itself until the path gets too long (#300 review).
-                if ((File.GetAttributes(d) & FileAttributes.ReparsePoint) != 0)
+                // it would copy the folder into itself until the path gets too long (#300 review). OneDrive
+                // marks its folders with the same attribute, so only the tag tells a link (#406).
+                if (SnapshotStore.IsLink(d))
                 {
                     Log.Info("copy a groups folder: skipped a linked folder");
                     continue;

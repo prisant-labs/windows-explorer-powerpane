@@ -75,16 +75,6 @@ namespace PowerPane.Tests
                 return Store.Create(Request(name, reason));
             }
 
-            /// <summary>A junction, which needs no administrator, as a symbolic link would.</summary>
-            public static void Junction(string link, string target)
-            {
-                Directory.CreateDirectory(target);
-                Directory.CreateDirectory(Path.GetDirectoryName(link));
-                var start = new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c mklink /J \"" + link + "\" \"" + target + "\"") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
-                using (var p = System.Diagnostics.Process.Start(start)) { p.StandardOutput.ReadToEnd(); p.WaitForExit(); }
-                Assert.That((File.GetAttributes(link) & FileAttributes.ReparsePoint) != 0, "the junction was made");
-            }
-
             public string[] Leftovers()
             {
                 return Directory.GetDirectories(Temp.Path, "*.~*", SearchOption.AllDirectories);
@@ -429,7 +419,7 @@ namespace PowerPane.Tests
                 var info = x.Take();
                 var target = Path.Combine(x.Temp.Path, "Elsewhere");
                 Setup.Pin(target, "001_Far.lnk", "far");
-                Setup.Junction(Path.Combine(x.Work, at), target);
+                ReparseFolders.Junction(Path.Combine(x.Work, at), target);
                 Assert.That(() => x.Store.Restore(info, x.Request(null, SnapshotInfo.BeforeRestore)),
                     Throws.TypeOf<SnapshotException>().With.Message.Contains(Path.Combine(x.Work, at)).And.Message.Contains("Nothing was changed"));
                 Assert.That(File.Exists(Path.Combine(x.Work, at, "001_Far.lnk")), Is.True);
@@ -451,7 +441,7 @@ namespace PowerPane.Tests
             using (var x = new Setup())
             {
                 var link = Path.Combine(x.Temp.Path, "Link");
-                Setup.Junction(link, x.Work);
+                ReparseFolders.Junction(link, x.Work);
                 uint tag;
                 Assert.That(NativeMethods.TryGetReparseTag(link, out tag), Is.True);
                 Assert.That(tag, Is.EqualTo(0xA0000003));
@@ -467,7 +457,7 @@ namespace PowerPane.Tests
             {
                 // As with a mapped drive: two profiles, two paths, one folder.
                 var alias = Path.Combine(x.Temp.Path, "Alias");
-                Setup.Junction(alias, Path.GetDirectoryName(x.Work));
+                ReparseFolders.Junction(alias, Path.GetDirectoryName(x.Work));
                 x.Settings.Current.Profiles[1].GroupsPath = Path.Combine(alias, "Groups");
                 string work = Tree(x.Work);
                 var info = x.Take();
