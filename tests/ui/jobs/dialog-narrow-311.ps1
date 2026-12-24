@@ -41,7 +41,7 @@ function Close-SaveDialog {
     Start-Sleep -Milliseconds 500
 }
 # Waits up to 40 s for $Test, and says so when it had to. On 2026-12-23 a start took 15 s on a busy PC,
-# and the job looked for the pane before the app had made any (4.9.0 full suite).
+# and the job looked for the pane before the app had made any (4.9.0 full suite). Returns whether it came.
 function Wait-For([string]$What, [scriptblock]$Test) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     do { $ok = [bool](& $Test); if ($ok) { break }; Start-Sleep -Milliseconds 250 } while ($clock.Elapsed.TotalSeconds -lt 40)
@@ -49,6 +49,7 @@ function Wait-For([string]$What, [scriptblock]$Test) {
         Write-Host ("NOTE  waited {0:N1} s more for {1}: {2}" -f $clock.Elapsed.TotalSeconds, $What, $(if ($ok) { 'found' } else { 'it never came' }))
         Start-Sleep -Milliseconds 1500
     }
+    return $ok
 }
 function Test-ExplorerHasPane {
     $w = [QpIn]::FindVisibleByClass('CabinetWClass')
@@ -76,9 +77,9 @@ Close-SaveDialog
 Start-Process $exe
 Start-Sleep -Seconds 8
 # The app must be up before the dialog opens, or it meets a dialog that already shows, which is not #311.
-Wait-For 'the pane in the Explorer window' { Test-ExplorerHasPane }
+Check 'the app was up before the dialog opened' (Wait-For 'the pane in the Explorer window' { Test-ExplorerHasPane })
 Open-SaveDialog
-Wait-For 'the pane in the dialog' { (Get-DialogPaneKind) -ne 'none' }
+[void](Wait-For 'the pane in the dialog' { (Get-DialogPaneKind) -ne 'none' })
 $dlg = [QpIn]::FindVisibleByClass('#32770')
 $kind = Get-DialogPaneKind
 $work = [QpN311]::Child($dlg, 'WorkerW')
