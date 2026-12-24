@@ -534,6 +534,26 @@ namespace PowerPane.Tests
         }
 
         [Test]
+        public void GroupsPage_AReplacedPageCannotWriteIntoTheNewSettings()
+        {
+            using (var f = new Fixture())
+            {
+                var ctx = f.Context();
+                Assert.That(GroupsPage.SetProfileFolder(ctx, 1, Path.Combine(f.Temp.Path, "Other")), Is.True, "before");
+                var file = Path.Combine(f.Temp.Path, "export.json");
+                f.Settings.Current.Profiles[1].GroupsPath = f.HomeRoot;
+                f.Settings.ExportTo(file);
+                Assert.That(f.Settings.ImportFrom(file), Is.True);
+                int width = f.Settings.Current.Profiles[1].SidebarWidthPx;
+                Assert.That(GroupsPage.SetProfileFolder(ctx, 1, Path.Combine(f.Temp.Path, "Other")), Is.False);
+                GroupsPage.SetProfileWidth(ctx, 1, width + 10);
+                Assert.That(f.Settings.Current.Profiles[1].GroupsPath, Is.EqualTo(f.HomeRoot));
+                Assert.That(f.Settings.Current.Profiles[1].SidebarWidthPx, Is.EqualTo(width));
+                Assert.That(GroupsPage.SetProfileFolder(f.Context(), 1, Path.Combine(f.Temp.Path, "Other")), Is.True, "the new page can");
+            }
+        }
+
+        [Test]
         public void BackupPage_AJobOutlivesThePageThatStartedIt()
         {
             try

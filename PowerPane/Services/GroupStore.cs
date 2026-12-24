@@ -1677,29 +1677,44 @@ namespace PowerPane.Services
         {
             try
             {
-                if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder)) return;
-
-                // SHFileOperation reads pFrom as a double-null-terminated list.
-                var from = folder + "\0\0";
-                IntPtr buffer = Marshal.StringToHGlobalUni(from);
-                try
-                {
-                    var op = new NM.SHFILEOPSTRUCT
-                    {
-                        wFunc = NM.FO_DELETE,
-                        pFrom = buffer,
-                        fFlags = (ushort)(NM.FOF_ALLOWUNDO | NM.FOF_NOCONFIRMATION | NM.FOF_NOERRORUI | NM.FOF_SILENT)
-                    };
-                    int rc = NM.SHFileOperation(ref op);
-                    if (rc != 0)
-                    {
-                        Log.Info("the shell refused to recycle \"" + folder + "\" (code " + rc + "); deleting it instead.");
-                        Directory.Delete(folder, true);
-                    }
-                }
-                finally { Marshal.FreeHGlobal(buffer); }
+                int rc = ShellRecycle(folder);
+                if (rc == 0) return;
+                Log.Info("the shell refused to recycle \"" + folder + "\" (code " + rc + "); deleting it instead.");
+                Directory.Delete(folder, true);
             }
             catch (Exception ex) { Log.Error("delete group folder '" + folder + "'", ex); }
+        }
+
+        /// <summary>The same, but a folder that the shell refuses stays whole. For a caller that has
+        /// promised the Recycle Bin: deleting instead would erase every file up to the first one in use
+        /// (#402).</summary>
+        internal static void RecycleOnly(string folder)
+        {
+            try
+            {
+                int rc = ShellRecycle(folder);
+                if (rc != 0) Log.Info("the shell refused to recycle \"" + folder + "\" (code " + rc + "); it was left where it is.");
+            }
+            catch (Exception ex) { Log.Error("recycle folder '" + folder + "'", ex); }
+        }
+
+        // The shell's answer, 0 when it did it or there was nothing to do.
+        private static int ShellRecycle(string folder)
+        {
+            if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder)) return 0;
+            // SHFileOperation reads pFrom as a double-null-terminated list.
+            IntPtr buffer = Marshal.StringToHGlobalUni(folder + "\0\0");
+            try
+            {
+                var op = new NM.SHFILEOPSTRUCT
+                {
+                    wFunc = NM.FO_DELETE,
+                    pFrom = buffer,
+                    fFlags = (ushort)(NM.FOF_ALLOWUNDO | NM.FOF_NOCONFIRMATION | NM.FOF_NOERRORUI | NM.FOF_SILENT)
+                };
+                return NM.SHFileOperation(ref op);
+            }
+            finally { Marshal.FreeHGlobal(buffer); }
         }
 
         /// <summary>Move a group folder into another profile's groups root (drag between columns).</summary>

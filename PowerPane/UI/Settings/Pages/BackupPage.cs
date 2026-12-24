@@ -100,6 +100,13 @@ namespace PowerPane.UI.Settings.Pages
             var shown = Tuple.Create(ctx, view);
             _shown = shown;
             view.Body.Unloaded += (s, e) => { if (_shown == shown) _shown = null; };
+            // A change of Windows theme unloads and loads the same page.
+            view.Body.Loaded += (s, e) =>
+            {
+                if (!ctx.IsCurrent) return;
+                _shown = shown;
+                if (_working == null && !view.Body.IsEnabled) ctx.Rebuild();   // a job ended in between
+            };
             bool refocus = _refocus;
             var outcome = _outcome;
             if (_working != null) ShowWorking(ctx, view);
@@ -111,7 +118,10 @@ namespace PowerPane.UI.Settings.Pages
                 view.Body.Loaded += (s, e) =>
                 {
                     if (_outcome == outcome) _outcome = null;
-                    if (refocus) view.Take.Focus();
+                    // Only in the window in front. The pane shares Explorer's input queue, and somebody who
+                    // went back to Explorer must keep the keyboard there.
+                    var window = Window.GetWindow(view.Take);
+                    if (refocus && window != null && window.IsActive) view.Take.Focus();
                 };
             }
             return view.Body;

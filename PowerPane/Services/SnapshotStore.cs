@@ -45,13 +45,13 @@ namespace PowerPane.Services
         internal static readonly RestoreGate App = new RestoreGate();
 
         private readonly object _lock = new object();
-        private bool _stopping, _moving;
+        private bool _stopping, _moving, _tidying;
         private AppSettings _owed;
 
         /// <summary>Before the first rename. False once the app is closing.</summary>
         public bool TryBegin()
         {
-            lock (_lock) { if (_stopping) return false; _moving = true; return true; }
+            lock (_lock) { if (_stopping) return false; _moving = _tidying = true; return true; }
         }
 
         /// <summary>After the last rename or its undo. <paramref name="settings"/> are the ones that belong
@@ -59,6 +59,13 @@ namespace PowerPane.Services
         public void End(AppSettings settings)
         {
             lock (_lock) { _moving = false; _owed = settings; System.Threading.Monitor.PulseAll(_lock); }
+        }
+
+        /// <summary>After the working folders are gone. An exit waits for this too, but not for long, and
+        /// the settings are not held back by it: only empty or replaced folders would be left behind.</summary>
+        public void Tidied()
+        {
+            lock (_lock) { _tidying = false; System.Threading.Monitor.PulseAll(_lock); }
         }
 
         /// <summary>The settings still to be applied, once. The restore's own callback and an exit both
@@ -76,7 +83,7 @@ namespace PowerPane.Services
             lock (_lock)
             {
                 _stopping = true;
-                while (_moving)
+                while (_moving || _tidying)
                 {
                     var left = timeout - clock.Elapsed;
                     if (left <= TimeSpan.Zero || !System.Threading.Monitor.Wait(_lock, left)) break;
@@ -113,7 +120,7 @@ namespace PowerPane.Services
 
         // Test seams.
         internal Func<DateTime> Clock = () => DateTime.UtcNow;
-        internal Action<string> Recycle = GroupStore.Recycle;
+        internal Action<string> Recycle = GroupStore.RecycleOnly;
         internal Action<string, string> MoveFolder = (from, to) => Directory.Move(Long(from), Long(to));
         internal Func<string, FolderAnswer> Probe = ProbeFolder;
         internal Action<string, Exception> OnError = Log.Error;
@@ -281,7 +288,7 @@ namespace PowerPane.Services
         {
             if (!IsOurs(info)) return;
             Recycle(info.Folder);
-            if (Directory.Exists(info.Folder)) throw new SnapshotException("The snapshot could not be deleted. Another program may be using it.");
+            if (Directory.Exists(info.Folder)) throw new SnapshotException("The snapshot could not be moved to the Recycle Bin. Another program may be using it. Its folder is " + info.Folder + ".");
         }
 
         /// <summary>Removes the automatic snapshots after the newest ten. A snapshot a person took is
@@ -424,19 +431,23 @@ namespace PowerPane.Services
                 foreach (var t in targets) TryDeleteTree(t.Staged);
                 throw new SnapshotException("PowerPane is closing. Start it again, then restore." + unchanged);
             }
-            AppSettings done = null;
-            try { Swap(targets); done = result.Settings; }
-            finally { Gate.End(done); }
-
-            foreach (var t in targets)
+            try
             {
-                TryDeleteTree(t.Staged);
-                if (!Directory.Exists(t.SetAside)) continue;
-                // Never deleted here, not even with a safety snapshot. Another program, such as a sync client
-                // or the "Add to PowerPane" picker, can add a pin after that snapshot read the folder.
-                Recycle(t.SetAside);
-                if (Directory.Exists(t.SetAside)) result.NotRemoved.Add(t.SetAside);
+                AppSettings done = null;
+                try { Swap(targets); done = result.Settings; }
+                finally { Gate.End(done); }
+
+                foreach (var t in targets)
+                {
+                    TryDeleteTree(t.Staged);
+                    if (!Directory.Exists(t.SetAside)) continue;
+                    // Never deleted here, not even with a safety snapshot. Another program, such as a sync client
+                    // or the "Add to PowerPane" picker, can add a pin after that snapshot read the folder.
+                    Recycle(t.SetAside);
+                    if (Directory.Exists(t.SetAside)) result.NotRemoved.Add(t.SetAside);
+                }
             }
+            finally { Gate.Tidied(); }
         }
 
         private Target Plan(SnapshotInfo info, SnapshotProfile p, string id, string unchanged)

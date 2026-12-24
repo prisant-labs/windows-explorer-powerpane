@@ -647,6 +647,38 @@ namespace PowerPane.Tests
         }
 
         [Test]
+        public void RestoreGate_WaitsForTheTidying_ButNeverKeepsTheSettingsBack()
+        {
+            using (var x = new Setup())
+            using (var tidying = new ManualResetEventSlim())
+            using (var go = new ManualResetEventSlim())
+            {
+                var info = x.Take();
+                x.Store.Recycle = f => { tidying.Set(); go.Wait(5000); Directory.Delete(f, true); };
+                var restore = Task.Run(() => x.Store.Restore(info, null));
+                Assert.That(tidying.Wait(5000), Is.True);
+                Assert.That(x.Store.Gate.Stop(TimeSpan.FromMilliseconds(100)), Is.Not.Null, "handed over although the tidying went on");
+                go.Set();
+                Assert.That(restore.Wait(5000), Is.True);
+                x.Store.Gate.Stop(TimeSpan.FromSeconds(5));
+                Assert.That(x.Leftovers(), Is.Empty);
+            }
+        }
+
+        [Test]
+        public void ASnapshotNeverFallsBackToDeleting()
+        {
+            using (var x = new Setup())
+            {
+                Assert.That(new SnapshotStore(x.Temp.Path).Recycle, Is.EqualTo((Action<string>)GroupStore.RecycleOnly));
+                var info = x.Take();
+                x.Store.Recycle = f => { };   // the shell refused
+                Assert.That(() => x.Store.Delete(info), Throws.TypeOf<SnapshotException>().With.Message.Contains(info.Folder));
+                Assert.That(x.Store.List().Count, Is.EqualTo(1));
+            }
+        }
+
+        [Test]
         public void HasSetAside_FindsWhatACutShortRestoreLeft()
         {
             using (var x = new Setup())

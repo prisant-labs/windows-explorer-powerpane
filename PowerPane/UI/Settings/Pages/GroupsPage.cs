@@ -606,8 +606,9 @@ namespace PowerPane.UI.Settings.Pages
         /// <summary>Returns true when the folder actually changed and was saved, so the caller
         /// knows whether to re-render the sub-page (its Groups expander must now read the new
         /// root). Mirrors 068301b lines 1235-1244, which always called BuildUI() after saving.</summary>
-        private static bool SetProfileFolder(SettingsPageContext ctx, int index, string value)
+        internal static bool SetProfileFolder(SettingsPageContext ctx, int index, string value)
         {
+            if (!ctx.ShowsCurrentSettings) return false;
             var s = ctx.Settings.Current;
             if (index < 0 || index >= s.Profiles.Count || string.IsNullOrWhiteSpace(value)) return false;
             if (string.Equals(s.Profiles[index].GroupsPath, value.Trim(), StringComparison.OrdinalIgnoreCase)) return false;
@@ -619,6 +620,7 @@ namespace PowerPane.UI.Settings.Pages
 
         private static void SetProfileRecents(SettingsPageContext ctx, int index, int v)
         {
+            if (!ctx.ShowsCurrentSettings) return;
             var s = ctx.Settings.Current;
             if (index < 0 || index >= s.Profiles.Count) return;
             s.Profiles[index].RecentsMaxCount = v;
@@ -626,8 +628,9 @@ namespace PowerPane.UI.Settings.Pages
             ctx.Settings.Save();
         }
 
-        private static void SetProfileWidth(SettingsPageContext ctx, int index, int v)
+        internal static void SetProfileWidth(SettingsPageContext ctx, int index, int v)
         {
+            if (!ctx.ShowsCurrentSettings) return;
             var s = ctx.Settings.Current;
             if (index < 0 || index >= s.Profiles.Count) return;
             s.Profiles[index].SidebarWidthPx = v;
