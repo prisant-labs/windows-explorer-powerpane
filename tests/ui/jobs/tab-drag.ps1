@@ -81,7 +81,7 @@ function Drag-OffTheRow([string]$Name, [int[]]$From, [int[]]$Along, [int[]]$Down
 
 Stop-Pane
 Build-World
-Start-Pane
+Start-Pane -Shows 'Alpha'
 Save-ExplorerWindow 'tabdrag-00-start'
 
 '== 1. start =='
@@ -140,7 +140,7 @@ if ($bv -and $al -and $pin) {
 } else { Check 'Bravo, Alpha and Cherry found' $false }
 
 '== 5. restart keeps the order =='
-Stop-Pane; Start-Pane
+Stop-Pane; Start-Pane -Shows 'Alpha'
 Check 'order after a restart' ((Shown-Order) -eq 'Charlie | Bravo | Alpha') (Shown-Order)
 Save-ExplorerWindow 'tabdrag-03-after-restart'
 

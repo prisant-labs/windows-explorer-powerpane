@@ -34,7 +34,7 @@ pin-hotkeys       | jobs\pin-hotkeys.ps1        | 600
 duplicate-profile | jobs\duplicate-profile.ps1  | 600
 profile-row       | jobs\profile-row.ps1        | 400
 click-actions     | jobs\click-actions.ps1      | 600
-quick-actions     | jobs\quick-actions.ps1      | 450
+quick-actions     | jobs\quick-actions.ps1      | 600
 theme-regress     | jobs\theme-regress.ps1      | 240
 # beside-edges: with the dialog sized above its minimum (#320), run 46415743995 showed the same one
 # sample 1 to 8 px off at the start of the dialog's left-edge drag that the Sandbox shows, so the

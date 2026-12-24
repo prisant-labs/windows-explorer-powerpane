@@ -59,7 +59,7 @@ function Enabled([string]$Name) {
 
 Stop-Pane
 Build-World
-Start-Pane
+Start-Pane -Shows 'Borealis'
 Save-ExplorerWindow 'tabstyle-00-start'
 
 '== 1. nothing is styled until someone chooses =='
@@ -114,7 +114,7 @@ $order = (@(Get-ChildItem $projects -Directory | Sort-Object Name | ForEach-Obje
 Check '  Borealis moved right' ($order -eq 'Apollo | Docs | Borealis') $order
 Check '  its marker moved with it' ((Marker-Of $projects 'Borealis') -match 'icon=cloud') (Marker-Of $projects 'Borealis')
 Stop-Pane
-Start-Pane
+Start-Pane -Shows 'Borealis'
 Check 'after a restart, Icon colour is enabled for Borealis' ((Open-TabMenu 'Borealis') -and ((Enabled 'Icon colour') -eq $true))
 Close-AllMenus
 

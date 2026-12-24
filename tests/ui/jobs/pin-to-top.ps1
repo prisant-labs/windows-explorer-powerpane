@@ -51,7 +51,7 @@ function Click-MenuItem([string]$Name, [int]$TimeoutSec = 4) {
 
 Stop-Pane
 Build-World
-Start-Pane
+Start-Pane -Shows 'Zephyr'
 Save-ExplorerWindow 'p301-00-start'
 
 '== 1. Pin to top on a Manual tab =='
@@ -148,7 +148,7 @@ Check 'no pin mark is left' ((Count-PaneName 'Pinned to top') -eq 0) ("marks: " 
 
 '== 9. restart keeps a flag =='
 Check 'choose Pin to top on Zephyr' (Pin-Menu 'Zephyr' 'Pin to top')
-Stop-Pane; Start-Pane
+Stop-Pane; Start-Pane -Shows 'Zephyr'
 Check 'Zephyr is still first after a restart (Delta, below, is in Elsewhere)' ((Order) -eq 'Zephyr | Bravo | Apollo | Kilo | Mango | Delta') (Order)
 Save-ExplorerWindow 'p301-05-after-restart'
 

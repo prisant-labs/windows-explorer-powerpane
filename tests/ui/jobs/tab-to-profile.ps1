@@ -84,7 +84,7 @@ function Send-Tab([string]$Tab, [string]$Submenu, [string]$ProfileName, [string]
 Stop-Pane
 Build-World
 Set-Profiles 0
-Start-Pane
+Start-Pane -Shows 'Alpha'
 Save-ExplorerWindow 'tab2prof-00-start'
 
 '== 1. start =='
@@ -108,7 +108,7 @@ Save-ExplorerWindow 'tab2prof-04-after-copy'
 '== 4. Labhome shows both groups =='
 Stop-Pane
 Set-Profiles 1
-Start-Pane
+Start-Pane -Shows 'Banana'
 foreach ($pin in 'Banana', 'Blueberry', 'Cherry') {
     Check "Labhome shows the pin $pin" ((Count-PaneName $pin) -gt 0) ''
 }

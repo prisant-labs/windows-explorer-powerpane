@@ -28,7 +28,8 @@ function Run-Case([string]$Label, [bool[]]$Hidden, [int]$Active, [string[]]$Expe
     "==== $Label"
     if (Get-Process PowerPane -ErrorAction SilentlyContinue) { Stop-Pane }
     Set-Profiles $Hidden $Active
-    Start-Pane 10
+    # With one profile left there is no row, so wait for the pane's gear instead of a chip.
+    Start-Pane 10 $(if ($Expect.Count) { $Expect[0] } else { 'Settings' })
     $chips = Get-Chips
     Check "$Label shows chips [$($Expect -join ', ')]" ((Join-Order $chips) -eq (Join-Order $Expect)) "saw [$($chips -join ', ')]"
     Save-Screen "prow-$($Label -replace '\W', '-')"

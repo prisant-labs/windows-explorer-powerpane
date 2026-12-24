@@ -142,7 +142,7 @@ try {
     $lnk = $script:Wsh.CreateShortcut((Join-Path $recentFolder 'pp-recent.ppdemo.lnk'))
     $lnk.TargetPath = $recentFile
     $lnk.Save()
-    Start-Pane
+    Start-Pane -Shows 'PP Pinned'
     $script:Cab = Get-ExplorerWindow
 
     Check 'the pane shows the pinned demo file' (Has-Pane 'PP Pinned' 15)

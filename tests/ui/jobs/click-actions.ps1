@@ -72,7 +72,7 @@ if (Test-Path $SettingsFile) {
     if ($s.PSObject.Properties['clickActions']) { $s.PSObject.Properties.Remove('clickActions') }
     [IO.File]::WriteAllText($SettingsFile, ($s | ConvertTo-Json -Depth 12), (New-Object Text.UTF8Encoding $false))
 }
-Start-Pane
+Start-Pane -Shows 'Apollo'
 Close-ExtraWindows 1
 Save-Screen 'c269-00-start'
 
@@ -106,7 +106,7 @@ Set-Prop $s 'clickActions' $clicks
 # #282: a folder Copy path click runs the Copy path quick action, which needs the Quick actions section on.
 foreach ($sec in @($s.sections)) { if ($sec.type -eq 'quickactions') { $sec.visible = $true } }
 [IO.File]::WriteAllText($SettingsFile, ($s | ConvertTo-Json -Depth 12), (New-Object Text.UTF8Encoding $false))
-Start-Pane
+Start-Pane -Shows 'Apollo'
 Close-ExtraWindows 1
 
 Reset-Explorer

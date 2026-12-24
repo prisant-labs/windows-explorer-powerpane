@@ -3,6 +3,7 @@
 # Dot-source this file from a job: . C:\PowerPaneKit\helpers.ps1
 # guard.ps1 throws anywhere else, so a job started on a developer's desktop stops here.
 . (Join-Path $PSScriptRoot 'guard.ps1')
+. (Join-Path $PSScriptRoot 'wait-pane.ps1')
 
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms, WindowsBase, UIAutomationClient, UIAutomationTypes
 if (-not ('QpIn' -as [type])) {

@@ -101,7 +101,7 @@ foreach ($n in 'Apollo', 'Borealis', 'Contoso', 'Start') { New-Item -ItemType Di
 [void](New-PinAt $tab 1 'Apollo' $t0)
 [void](New-PinAt $tab 2 'Borealis' $t0)
 [void](New-PinAt $tab 3 'Contoso' $t0)
-Start-Pane
+Start-Pane -Shows 'Apollo'
 Save-ExplorerWindow 'h299-00-start'
 
 '== 1. off by default: no menu entry, no key =='

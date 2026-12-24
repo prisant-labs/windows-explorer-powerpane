@@ -11,6 +11,7 @@ This page is for people who run, change or extend the UI suite. [README.md](READ
 | `kit/guard.ps1` | The check that stops every kit script outside Windows Sandbox or a GitHub-hosted runner | Everywhere the kit runs |
 | `kit/world.ps1` | The demo world: invented folders, two PowerPane groups, the running app, one Explorer window, and `Reset-DemoWorld` | Sandbox and runner |
 | `kit/inside.ps1` | The Sandbox's logon script: builds the world, then runs jobs from the inbox one at a time | Sandbox |
+| `kit/wait-pane.ps1` | `Wait-PaneShown`: waits up to 40 s until the pane shows a named element. The reset, `Start-Pane` and the jobs that start the app themselves use it | Sandbox and runner |
 | `kit/build-world.ps1`, `kit/reset-world.ps1` | Build the world once, or put it back between jobs | Sandbox and runner |
 | `kit/save-app-logs.ps1` | Closes the app and saves its logs after the last job, which no reset follows | Sandbox and runner |
 | `kit/helpers.ps1` | UI Automation and Win32 helpers: `Invoke-ClickName`, `Open-SaveDialog`, `Get-DialogPaneKind`, `Get-TabLayout`, `Save-Screen` and more | Inside jobs |

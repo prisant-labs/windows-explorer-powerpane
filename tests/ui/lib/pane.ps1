@@ -17,9 +17,12 @@ function Wait-Gone([string]$Process = 'PowerPane', [int]$Sec = 20) {
     while (@(Get-Process $Process -ErrorAction SilentlyContinue).Count -gt 0 -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
 }
 function Stop-Pane { Start-Process $script:Exe -ArgumentList '--exit' -Wait; Wait-Gone }
-function Start-Pane([int]$Settle = 8) {
+# Starts the app, waits the fixed time that a quiet PC needs, and then waits until the pane shows $Shows,
+# because a busy PC needs longer (kit\wait-pane.ps1).
+function Start-Pane([int]$Settle = 8, [string]$Shows = 'Settings') {
     Start-Process $script:Exe; Start-Sleep -Seconds $Settle
     Set-ExplorerMaximized; Start-Sleep -Seconds 2
+    Wait-PaneShown $Shows
 }
 
 # Find a UI Automation element owned by a PowerPane process (the pane, its menus, its prompts, the picker).
