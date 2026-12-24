@@ -6,6 +6,7 @@ using System.Runtime.Serialization.Json;
 using NUnit.Framework;
 using PowerPane.Models;
 using PowerPane.Services;
+using PowerPane.UI.Settings.Pages;
 
 namespace PowerPane.Tests
 {
@@ -153,6 +154,125 @@ namespace PowerPane.Tests
                 Assert.That(Directory.Exists(dst), Is.False);
                 Assert.That(Directory.GetFileSystemEntries(Path.Combine(temp.Path, "Copy")), Is.Empty, "no staging folder is left");
                 Assert.That(File.Exists(locked), Is.True);
+            }
+        }
+
+        // OneDrive sets the reparse attribute on every folder it syncs, and the copy took them all for
+        // links: the new profile came out empty and the copy said that it had worked (#406).
+        [Test]
+        public void CopyGroupsRoot_CopiesTheFoldersThatOneDriveMarks()
+        {
+            using (var temp = new TempDir())
+            {
+                var src = Path.Combine(temp.Path, "Work", "Groups");
+                var group = Path.Combine(src, "01_Projects");
+                var tab = Path.Combine(group, "01_Apollo");
+                Shortcut(tab, "001_Reports.lnk", DateTime.UtcNow);
+                Shortcut(Path.Combine(src, "02_Reference"), "001_Contoso.lnk", DateTime.UtcNow);
+                var before = Tree(src);
+                var dst = Path.Combine(temp.Path, "Copy", "Groups");
+
+                using (ReparseFolders.MarkAsCloud(src, group, tab, Path.Combine(src, "02_Reference")))
+                    Assert.That(GroupStore.CopyGroupsRoot(src, dst), Is.True);
+
+                Assert.That(Tree(dst), Is.EqualTo(before));
+            }
+        }
+
+        [Test]
+        public void CopyGroupFolder_CopiesATabThatOneDriveMarks()
+        {
+            using (var temp = new TempDir())
+            {
+                var group = Path.Combine(temp.Path, "Work", "01_Projects");
+                var tab = Path.Combine(group, "01_Apollo");
+                Shortcut(tab, "001_Reports.lnk", DateTime.UtcNow);
+                var destRoot = Path.Combine(temp.Path, "Home");
+
+                using (ReparseFolders.MarkAsCloud(group, tab)) GroupStore.CopyGroupFolder(group, destRoot);
+
+                Assert.That(Tree(destRoot), Is.EqualTo(new[] { @"\01_Projects", @"\01_Projects\01_Apollo", @"\01_Projects\01_Apollo\001_Reports.lnk" }));
+            }
+        }
+
+        // Skipping it would report success for a copy that is not whole, and a move to another drive
+        // would then remove the original.
+        [Test]
+        public void CopyDir_ThatCannotTellWhetherAFolderIsALink_Fails()
+        {
+            using (var temp = new TempDir())
+            {
+                var src = Path.Combine(temp.Path, "Work");
+                Directory.CreateDirectory(Path.Combine(src, "01_Projects"));
+                Assert.That(() => GroupStore.CopyDir(src, Path.Combine(temp.Path, "Copy"), d => null), Throws.InstanceOf<IOException>());
+            }
+        }
+
+        [Test]
+        public void CopyGroupFolder_AFailurePartWay_LeavesNothingAndSaysSo()
+        {
+            using (var temp = new TempDir())
+            {
+                var group = Path.Combine(temp.Path, "Work", "01_Projects");
+                Shortcut(Path.Combine(group, "01_Apollo"), "001_Reports.lnk", DateTime.UtcNow);
+                var locked = Shortcut(Path.Combine(group, "02_Borealis"), "001_Plans.lnk", DateTime.UtcNow);
+                var destRoot = Path.Combine(temp.Path, "Home");
+                Directory.CreateDirectory(Path.Combine(destRoot, "01_House"));
+
+                using (new FileStream(locked, FileMode.Open, FileAccess.Read, FileShare.None))
+                    Assert.That(GroupsPage.MoveOrCopy(group, destRoot, copy: true), Is.False);
+                Assert.That(Tree(destRoot), Is.EqualTo(new[] { @"\01_House" }));
+
+                Assert.That(GroupsPage.MoveOrCopy(group, destRoot, copy: true), Is.True, "and a second try works");
+                Assert.That(Directory.GetDirectories(destRoot).Length, Is.EqualTo(2));
+            }
+        }
+
+        [Test]
+        public void CopyGroupFolder_IntoAFolderInsideTheGroup_IsRefused()
+        {
+            using (var temp = new TempDir())
+            {
+                var group = Path.Combine(temp.Path, "Work", "01_Projects");
+                var tab = Path.Combine(group, "01_Apollo");
+                Shortcut(tab, "001_Reports.lnk", DateTime.UtcNow);
+                var before = Tree(group);
+                using (ReparseFolders.MarkAsCloud(tab))
+                {
+                    Assert.That(GroupStore.CopyGroupFolder(group, tab), Is.False);
+                    Assert.That(GroupStore.CopyGroupFolder(group, group), Is.False);
+                    Assert.That(GroupStore.TabToRoot(group, tab, "Apollo", Path.Combine(tab, "Inner"), copy: true, sameVolume: null, removeSource: null), Is.Null);
+                }
+                Assert.That(Tree(group), Is.EqualTo(before));
+            }
+        }
+
+        [Test]
+        public void MoveGroupFolder_ThatFails_SaysSoAndKeepsTheGroup()
+        {
+            using (var temp = new TempDir())
+            {
+                var group = Path.Combine(temp.Path, "Work", "01_Projects");
+                var held = Shortcut(group, "001_Reports.lnk", DateTime.UtcNow);
+                using (new FileStream(held, FileMode.Open, FileAccess.Read, FileShare.None))
+                    Assert.That(GroupsPage.MoveOrCopy(group, Path.Combine(temp.Path, "Home"), copy: false), Is.False);
+                Assert.That(File.Exists(held), Is.True);
+            }
+        }
+
+        [Test]
+        public void CopyGroupsRoot_StillSkipsAJunctionThatPointsBackUpTheTree()
+        {
+            using (var temp = new TempDir())
+            {
+                var src = Path.Combine(temp.Path, "Work", "Groups");
+                Shortcut(Path.Combine(src, "01_Projects"), "001_Apollo.lnk", DateTime.UtcNow);
+                ReparseFolders.Junction(Path.Combine(src, "01_Projects", "01_Loop"), src);
+                var dst = Path.Combine(temp.Path, "Copy", "Groups");
+
+                Assert.That(GroupStore.CopyGroupsRoot(src, dst), Is.True);
+
+                Assert.That(Tree(dst), Is.EqualTo(new[] { @"\01_Projects", @"\01_Projects\001_Apollo.lnk" }));
             }
         }
 

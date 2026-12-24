@@ -75,16 +75,6 @@ namespace PowerPane.Tests
                 return Store.Create(Request(name, reason));
             }
 
-            /// <summary>A junction, which needs no administrator, as a symbolic link would.</summary>
-            public static void Junction(string link, string target)
-            {
-                Directory.CreateDirectory(target);
-                Directory.CreateDirectory(Path.GetDirectoryName(link));
-                var start = new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c mklink /J \"" + link + "\" \"" + target + "\"") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
-                using (var p = System.Diagnostics.Process.Start(start)) { p.StandardOutput.ReadToEnd(); p.WaitForExit(); }
-                Assert.That((File.GetAttributes(link) & FileAttributes.ReparsePoint) != 0, "the junction was made");
-            }
-
             public string[] Leftovers()
             {
                 return Directory.GetDirectories(Temp.Path, "*.~*", SearchOption.AllDirectories);
@@ -429,7 +419,7 @@ namespace PowerPane.Tests
                 var info = x.Take();
                 var target = Path.Combine(x.Temp.Path, "Elsewhere");
                 Setup.Pin(target, "001_Far.lnk", "far");
-                Setup.Junction(Path.Combine(x.Work, at), target);
+                ReparseFolders.Junction(Path.Combine(x.Work, at), target);
                 Assert.That(() => x.Store.Restore(info, x.Request(null, SnapshotInfo.BeforeRestore)),
                     Throws.TypeOf<SnapshotException>().With.Message.Contains(Path.Combine(x.Work, at)).And.Message.Contains("Nothing was changed"));
                 Assert.That(File.Exists(Path.Combine(x.Work, at, "001_Far.lnk")), Is.True);
@@ -451,7 +441,7 @@ namespace PowerPane.Tests
             using (var x = new Setup())
             {
                 var link = Path.Combine(x.Temp.Path, "Link");
-                Setup.Junction(link, x.Work);
+                ReparseFolders.Junction(link, x.Work);
                 uint tag;
                 Assert.That(NativeMethods.TryGetReparseTag(link, out tag), Is.True);
                 Assert.That(tag, Is.EqualTo(0xA0000003));
@@ -467,7 +457,7 @@ namespace PowerPane.Tests
             {
                 // As with a mapped drive: two profiles, two paths, one folder.
                 var alias = Path.Combine(x.Temp.Path, "Alias");
-                Setup.Junction(alias, Path.GetDirectoryName(x.Work));
+                ReparseFolders.Junction(alias, Path.GetDirectoryName(x.Work));
                 x.Settings.Current.Profiles[1].GroupsPath = Path.Combine(alias, "Groups");
                 string work = Tree(x.Work);
                 var info = x.Take();
@@ -621,7 +611,7 @@ namespace PowerPane.Tests
             {
                 var info = x.Take();
                 string work = Tree(x.Work);
-                Assert.That(x.Store.Gate.Stop(TimeSpan.Zero), Is.Null);
+                x.Store.Gate.Finish(TimeSpan.Zero, owed => Assert.That(owed, Is.Null));
                 Assert.That(() => x.Store.Restore(info, null), Throws.TypeOf<SnapshotException>().With.Message.Contains("closing"));
                 Assert.That(Tree(x.Work), Is.EqualTo(work));
                 Assert.That(x.Leftovers(), Is.Empty);
@@ -638,7 +628,8 @@ namespace PowerPane.Tests
                 x.Store.MoveFolder = (from, to) => { moving.Set(); Thread.Sleep(20); Directory.Move(from, to); };
                 var restore = Task.Run(() => x.Store.Restore(info, null));
                 Assert.That(moving.Wait(5000), Is.True);
-                var owed = x.Store.Gate.Stop(TimeSpan.FromSeconds(10));
+                AppSettings owed = null;
+                x.Store.Gate.Finish(TimeSpan.FromSeconds(10), s => owed = s);
                 Assert.That(owed, Is.Not.Null, "the exit waited, and applies the settings itself");
                 restore.Wait(5000);
                 Assert.That(owed, Is.SameAs(restore.Result.Settings));
@@ -647,21 +638,69 @@ namespace PowerPane.Tests
         }
 
         [Test]
-        public void RestoreGate_WaitsForTheTidying_ButNeverKeepsTheSettingsBack()
+        public void RestoreGate_SavesTheSettingsBeforeItWaitsForTheTidying()
         {
             using (var x = new Setup())
             using (var tidying = new ManualResetEventSlim())
             using (var go = new ManualResetEventSlim())
             {
                 var info = x.Take();
-                x.Store.Recycle = f => { tidying.Set(); go.Wait(5000); Directory.Delete(f, true); };
+                // Only the save lets the recycling go on. An exit that waits for the recycling first leaves
+                // it waiting in vain, for 3 seconds each time (#407).
+                int recycled = 0, inVain = 0;
+                x.Store.Recycle = f => { tidying.Set(); if (!go.Wait(3000)) inVain++; recycled++; Directory.Delete(f, true); };
                 var restore = Task.Run(() => x.Store.Restore(info, null));
                 Assert.That(tidying.Wait(5000), Is.True);
-                Assert.That(x.Store.Gate.Stop(TimeSpan.FromMilliseconds(100)), Is.Not.Null, "handed over although the tidying went on");
+
+                AppSettings saved = null;
+                x.Store.Gate.Finish(TimeSpan.FromSeconds(30), s => { saved = s; go.Set(); });
+                Assert.That(saved, Is.Not.Null);
+                Assert.That(recycled, Is.EqualTo(2), "the exit then waited for the recycling");
+                Assert.That(inVain, Is.EqualTo(0), "the settings were saved while the recycling went on");
+                Assert.That(x.Leftovers(), Is.Empty);
+                Assert.That(restore.Wait(5000), Is.True);
+            }
+        }
+
+        [Test]
+        public void RestoreGate_MovesThatEndDuringTheSave_StillGetTheirSettingsSaved()
+        {
+            using (var x = new Setup())
+            using (var moving = new ManualResetEventSlim())
+            using (var go = new ManualResetEventSlim())
+            {
+                var info = x.Take();
+                x.Store.MoveFolder = (from, to) => { moving.Set(); go.Wait(20000); Directory.Move(from, to); };
+                var restore = Task.Run(() => x.Store.Restore(info, null));
+                Assert.That(moving.Wait(5000), Is.True);
+
+                // The first save runs because the wait for the moves timed out. The moves end while it runs.
+                var saved = new List<AppSettings>();
+                x.Store.Gate.Finish(TimeSpan.FromMilliseconds(100), s => { saved.Add(s); go.Set(); restore.Wait(10000); });
+                Assert.That(saved.Count, Is.EqualTo(2));
+                Assert.That(saved[0], Is.Null);
+                Assert.That(saved[1], Is.Not.Null.And.SameAs(restore.Result.Settings));
+            }
+        }
+
+        [Test]
+        public void RestoreGate_ARecyclingThatHangs_HoldsAnExitOnlyUntilTheTimeout()
+        {
+            using (var x = new Setup())
+            using (var tidying = new ManualResetEventSlim())
+            using (var go = new ManualResetEventSlim())
+            {
+                var info = x.Take();
+                x.Store.Recycle = f => { tidying.Set(); go.Wait(20000); Directory.Delete(f, true); };
+                var restore = Task.Run(() => x.Store.Restore(info, null));
+                Assert.That(tidying.Wait(5000), Is.True);
+                int saves = 0;
+                x.Store.Gate.Finish(TimeSpan.FromMilliseconds(200), s => { if (s != null) saves++; });
+                x.Store.Gate.Finish(TimeSpan.Zero, s => { if (s != null) saves++; });
+                Assert.That(saves, Is.EqualTo(1), "a sign-out and the exit after it save the restored settings once");
+                Assert.That(x.Leftovers(), Is.Not.Empty, "the exit did not wait for the end");
                 go.Set();
                 Assert.That(restore.Wait(5000), Is.True);
-                x.Store.Gate.Stop(TimeSpan.FromSeconds(5));
-                Assert.That(x.Leftovers(), Is.Empty);
             }
         }
 

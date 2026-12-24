@@ -62,7 +62,7 @@ namespace PowerPane.Services
         }
 
         /// <summary>After the working folders are gone. An exit waits for this too, but not for long, and
-        /// the settings are not held back by it: only empty or replaced folders would be left behind.</summary>
+        /// saves the settings first: only empty or replaced folders would be left behind.</summary>
         public void Tidied()
         {
             lock (_lock) { _tidying = false; System.Threading.Monitor.PulseAll(_lock); }
@@ -75,20 +75,38 @@ namespace PowerPane.Services
             lock (_lock) { var owed = _owed; _owed = null; return owed; }
         }
 
-        /// <summary>At exit: refuses a restore that has not started to move anything, waits for one that
-        /// has, and returns the settings it still owes.</summary>
-        public AppSettings Stop(TimeSpan timeout)
+        /// <summary>At exit: refuses a restore that has not started to move anything, and waits for one
+        /// that has. <paramref name="save"/> gets the settings it still owes, or null, and must write what
+        /// has to reach the disk. It runs between the two waits: Windows may end the app at a sign-out
+        /// while the Recycle Bin is still busy, and the groups would then be back without their settings
+        /// (#407). It runs again if the moves outlast the first wait and end before this returns. Both
+        /// waits share <paramref name="timeout"/>.</summary>
+        public void Finish(TimeSpan timeout, Action<AppSettings> save)
         {
             var clock = System.Diagnostics.Stopwatch.StartNew();
+            AppSettings owed;
             lock (_lock)
             {
                 _stopping = true;
-                while (_moving || _tidying)
-                {
-                    var left = timeout - clock.Elapsed;
-                    if (left <= TimeSpan.Zero || !System.Threading.Monitor.Wait(_lock, left)) break;
-                }
-                return TakeOwed();
+                WaitWhile(() => _moving, clock, timeout);
+                owed = TakeOwed();
+            }
+            save(owed);   // outside the lock, because it writes to the disk
+            lock (_lock)
+            {
+                WaitWhile(() => _tidying, clock, timeout);
+                owed = TakeOwed();
+            }
+            if (owed != null) save(owed);
+        }
+
+        // Call it with the lock held. End and Tidied pulse it.
+        private void WaitWhile(Func<bool> busy, System.Diagnostics.Stopwatch clock, TimeSpan timeout)
+        {
+            while (busy())
+            {
+                var left = timeout - clock.Elapsed;
+                if (left <= TimeSpan.Zero || !System.Threading.Monitor.Wait(_lock, left)) return;
             }
         }
     }
@@ -642,11 +660,16 @@ namespace PowerPane.Services
         /// OneDrive sets it on every folder it syncs, and treating those as links left out every group.
         /// Only a link's tag has the "name surrogate" bit. An answer that cannot be read counts as a link,
         /// which is the careful reading everywhere this is used.</summary>
-        internal static bool IsLink(string folder)
+        internal static bool IsLink(string folder) { return IsLinkIfKnown(folder) ?? true; }
+
+        /// <summary>As <see cref="IsLink"/>, but null when the answer cannot be read, for a caller that
+        /// would otherwise leave a folder out without a word.</summary>
+        internal static bool? IsLinkIfKnown(string folder)
         {
             if ((File.GetAttributes(Long(folder)) & FileAttributes.ReparsePoint) == 0) return false;
             uint tag;
-            return !NM.TryGetReparseTag(Long(folder), out tag) || NM.IsNameSurrogate(tag);
+            if (!NM.TryGetReparseTag(Long(folder), out tag)) return null;
+            return NM.IsNameSurrogate(tag);
         }
 
         private const string SetAsideMark = ".~old~";
@@ -684,7 +707,7 @@ namespace PowerPane.Services
 
         // Directory.Delete does not go into a OneDrive folder, and refuses a read-only file or folder. A
         // link is removed without touching what it points to.
-        private static void DeleteTree(string path)
+        internal static void DeleteTree(string path)
         {
             if (!IsLink(path))
             {
