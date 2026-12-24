@@ -62,7 +62,7 @@ namespace PowerPane.Services
         }
 
         /// <summary>After the working folders are gone. An exit waits for this too, but not for long, and
-        /// the settings are not held back by it: only empty or replaced folders would be left behind.</summary>
+        /// saves the settings first: only empty or replaced folders would be left behind.</summary>
         public void Tidied()
         {
             lock (_lock) { _tidying = false; System.Threading.Monitor.PulseAll(_lock); }
@@ -75,20 +75,32 @@ namespace PowerPane.Services
             lock (_lock) { var owed = _owed; _owed = null; return owed; }
         }
 
-        /// <summary>At exit: refuses a restore that has not started to move anything, waits for one that
-        /// has, and returns the settings it still owes.</summary>
-        public AppSettings Stop(TimeSpan timeout)
+        /// <summary>At exit: refuses a restore that has not started to move anything, and waits for one
+        /// that has. <paramref name="save"/> gets the settings it still owes, or null, and must write what
+        /// has to reach the disk. It runs once, between the two waits: Windows may end the app at a
+        /// sign-out while the Recycle Bin is still busy, and the groups would then be back without their
+        /// settings (#407). Both waits share <paramref name="timeout"/>.</summary>
+        public void Finish(TimeSpan timeout, Action<AppSettings> save)
         {
             var clock = System.Diagnostics.Stopwatch.StartNew();
+            AppSettings owed;
             lock (_lock)
             {
                 _stopping = true;
-                while (_moving || _tidying)
-                {
-                    var left = timeout - clock.Elapsed;
-                    if (left <= TimeSpan.Zero || !System.Threading.Monitor.Wait(_lock, left)) break;
-                }
-                return TakeOwed();
+                WaitWhile(() => _moving, clock, timeout);
+                owed = TakeOwed();
+            }
+            save(owed);   // outside the lock, because it writes to the disk
+            lock (_lock) WaitWhile(() => _tidying, clock, timeout);
+        }
+
+        // Call it with the lock held. End and Tidied pulse it.
+        private void WaitWhile(Func<bool> busy, System.Diagnostics.Stopwatch clock, TimeSpan timeout)
+        {
+            while (busy())
+            {
+                var left = timeout - clock.Elapsed;
+                if (left <= TimeSpan.Zero || !System.Threading.Monitor.Wait(_lock, left)) return;
             }
         }
     }

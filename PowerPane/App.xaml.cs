@@ -759,22 +759,23 @@ namespace PowerPane
         /// settings write is flushed now. The Flush in OnExit is then a no-op (#163).</summary>
         protected override void OnSessionEnding(SessionEndingCancelEventArgs e)
         {
-            FinishRestore();
-            try { Settings?.Flush(); } catch (Exception ex) { Log.Error("settings flush on session end", ex); }
-            try { UiState.Flush(); } catch (Exception ex) { Log.Error("uistate flush on session end", ex); }
+            FinishRestoreAndSave("session end");
             base.OnSessionEnding(e);
         }
 
-        /// <summary>Lets a snapshot restore that is moving groups finish, and applies the settings that
-        /// belong to them if its own callback can no longer run (#402). The installer waits 15 seconds.</summary>
-        private static void FinishRestore()
+        /// <summary>Lets a snapshot restore that is moving groups finish, applies the settings that belong
+        /// to them if its own callback can no longer run (#402), and writes everything that is waiting to
+        /// be saved. The writes come before the wait for the restore's Recycle Bin work (#407). The
+        /// installer waits 15 seconds.</summary>
+        private static void FinishRestoreAndSave(string when)
         {
-            try
+            RestoreGate.App.Finish(TimeSpan.FromSeconds(5), owed =>
             {
-                var owed = RestoreGate.App.Stop(TimeSpan.FromSeconds(5));
-                if (owed != null && Settings != null) Settings.ApplySnapshot(owed, quiet: true);
-            }
-            catch (Exception ex) { Log.Error("finish a restore on exit", ex); }
+                try { if (owed != null && Settings != null) Settings.ApplySnapshot(owed, quiet: true); }
+                catch (Exception ex) { Log.Error("finish a restore on " + when, ex); }
+                try { Settings?.Flush(); } catch (Exception ex) { Log.Error("settings flush on " + when, ex); }
+                try { UiState.Flush(); } catch (Exception ex) { Log.Error("uistate flush on " + when, ex); }
+            });
         }
 
         protected override void OnExit(ExitEventArgs e)
@@ -803,13 +804,10 @@ namespace PowerPane
             try { Theme?.Dispose(); } catch (Exception ex) { Log.Error("theme dispose", ex); }
             try { _staleSources?.Dispose(); } catch (Exception ex) { Log.Error("stale source guard dispose", ex); }
 
-            FinishRestore();
-
             // After the teardown above, which can still save (a pane persisting its width), and before
             // the process ends: the settings lane is a background thread, so a write still queued
             // there would be dropped with it (#163).
-            try { Settings?.Flush(); } catch (Exception ex) { Log.Error("settings flush on exit", ex); }
-            try { UiState.Flush(); } catch (Exception ex) { Log.Error("uistate flush on exit", ex); }
+            FinishRestoreAndSave("exit");
 
             if (_tray != null)
             {
