@@ -923,7 +923,10 @@ namespace PowerPane.UI.Settings
             if (!string.IsNullOrEmpty(title)) text.Children.Add(TitleText(title));
             if (!string.IsNullOrEmpty(message)) text.Children.Add(DescriptionText(message));
 
-            var row = new StackPanel { Orientation = Orientation.Horizontal };
+            // A horizontal StackPanel gave the text unlimited width, so a long message was cut off at the
+            // edge instead of wrapping, and a refused restore did not say which file was in the way (#402).
+            var row = new DockPanel { LastChildFill = true };
+            DockPanel.SetDock(icon, Dock.Left);
             row.Children.Add(icon);
             row.Children.Add(text);
 

@@ -89,9 +89,15 @@ namespace PowerPane.UI.Settings.Pages
 
         private FrameworkElement BuildTakeCard(SettingsPageContext ctx, View view)
         {
-            var name = new TextBox { Width = 180, MaxLength = 60, Margin = new Thickness(0, 0, 8, 0) };
+            var name = new TextBox { Width = 180, MaxLength = 60 };
             AutomationProperties.SetName(name, "Name for the snapshot, optional");
-            name.ToolTip = "A name, if you like";
+            // WPF's TextBox has no placeholder, so a hint sits over the empty box, as in the search box.
+            var hint = new TextBlock { Text = "Name (optional)", IsHitTestVisible = false, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(11, 0, 11, 0) };
+            hint.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorTertiaryBrush");
+            name.TextChanged += (s, e) => hint.Visibility = name.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+            var nameHost = new Grid { Margin = new Thickness(0, 0, 8, 0) };
+            nameHost.Children.Add(name);
+            nameHost.Children.Add(hint);
             var take = new Button { Content = "Take a snapshot" };
             AutomationProperties.SetName(take, "Take a snapshot");
 
@@ -126,7 +132,7 @@ namespace PowerPane.UI.Settings.Pages
             name.KeyDown += (s, e) => { if (e.Key == Key.Enter) { e.Handled = true; go(); } };
 
             var row = new StackPanel { Orientation = Orientation.Horizontal, Tag = take };
-            row.Children.Add(name);
+            row.Children.Add(nameHost);
             row.Children.Add(take);
             return ctx.Cards.Card(SnapshotsCardId, GlyphSnapshot, "Snapshots",
                 "Save your settings, groups and pins here, and go back to them later. Snapshots stay on this PC, so they do not replace a backup of your disk.",
