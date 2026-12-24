@@ -2,6 +2,7 @@
 # made 2026-11-29. PowerPane runs as two processes, the app and its watchdog, and the original took
 # whichever was listed first. When that was the watchdog, which owns no pane, it found no pane and
 # read every dialog sample as hidden. This copy asks each PowerPane process in turn.
+# Since 2026-12-23 it also waits up to 40 s for each pane (Wait-PaneFor), because a slow start read as hidden.
 # Sandbox check for #235 part 1: with a beside pane, a right-edge drag keeps the pane visible and flush; left, top, bottom, corner and title-bar drags hide it and never show it misplaced. Explorer window and a beside Save dialog.
 . C:\PowerPaneKit\helpers.ps1
 $ErrorActionPreference = 'Continue'
@@ -24,8 +25,6 @@ public static class QpDrag {
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint flags);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
-    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
-    [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e);
     public static RECT Visible(IntPtr h) { RECT r; if (DwmGetWindowAttribute(h, 9, out r, 16) != 0) GetWindowRect(h, out r); return r; }
     public static RECT Rect(IntPtr h) { RECT r; GetWindowRect(h, out r); return r; }
     // The pane: a top-level window owned by the Explorer window and belonging to PowerPane.
@@ -35,8 +34,6 @@ public static class QpDrag {
             if (p == qpPid && GetWindow(h, 4) == owner) { found = h; return false; } return true; }, IntPtr.Zero);
         return found;
     }
-    public static void Down() { mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero); }
-    public static void Up() { mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero); }
 }
 "@
 
@@ -47,6 +44,26 @@ function Find-PaneFor([IntPtr]$Owner) {
         if ($h -ne [IntPtr]::Zero) { $script:qp = $p.Id; return $h }
     }
     return [IntPtr]::Zero
+}
+# Waits until the owner's pane exists and is on screen, for at most 40 s, and returns it, or zero. The
+# job used to look once, about 7 s after starting the app. On a busy PC the app needs longer, and every
+# sample then read hidden (2026-12-23: found in 7 runs with a start of 5.4 s or less, missed at 6.2 s
+# and 8.5 s). If the pane never comes, the checks fail as they did before.
+function Wait-PaneFor([IntPtr]$Owner) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $h = Find-PaneFor $Owner
+        $shown = $h -ne [IntPtr]::Zero -and [QpDrag]::IsWindowVisible($h)
+        if ($shown) { break }
+        Start-Sleep -Milliseconds 250
+    } while ($clock.Elapsed.TotalSeconds -lt 40)
+    $end = if ($shown) { 'found' } elseif ($h -ne [IntPtr]::Zero) { 'it exists but never showed' } else { 'it never came' }
+    # The runners repeat a NOTE line beside the verdict, so a slow start that passes is still seen.
+    $mark = if (-not $shown -or $clock.Elapsed.TotalSeconds -gt 2) { 'NOTE  ' } else { '' }
+    Write-Host ("{0}waited {1:N1} s more for the pane: {2}" -f $mark, $clock.Elapsed.TotalSeconds, $end)
+    # Let a pane that has just appeared settle beside its window before the first sample.
+    if ($clock.Elapsed.TotalSeconds -gt 0.5) { Start-Sleep -Milliseconds 1500 }
+    return $h
 }
 function Stop-PowerPane {
     if (Get-Process PowerPane -ErrorAction SilentlyContinue) {
@@ -78,12 +95,13 @@ function State([IntPtr]$Cab, [IntPtr]$Pane) {
 # Drag one edge (or the title bar) of $Win from ($x,$y) by ($dx,$dy) in 30 steps; returns the samples.
 function Drag-Edge([IntPtr]$Win, [IntPtr]$Pane, [int]$x, [int]$y, [int]$dx, [int]$dy) {
     [QpDrag]::SetForegroundWindow($Win) | Out-Null; Start-Sleep -Milliseconds 300
-    [QpDrag]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 250
-    [QpDrag]::Down(); Start-Sleep -Milliseconds 100
+    # Through QpIn, which says when something else moved the pointer.
+    [QpIn]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 250
+    [QpIn]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 100
     $s = @()
     $script:firstMis = ''
     foreach ($i in 1..30) {
-        [QpDrag]::SetCursorPos($x + [int]($dx * $i / 30), $y + [int]($dy * $i / 30)) | Out-Null
+        [QpIn]::SetCursorPos($x + [int]($dx * $i / 30), $y + [int]($dy * $i / 30)) | Out-Null
         Start-Sleep -Milliseconds 20
         $one = State $Win $Pane
         # Evidence for #336, never part of a verdict: which step the first misplaced sample was, and
@@ -94,7 +112,7 @@ function Drag-Edge([IntPtr]$Win, [IntPtr]$Pane, [int]$x, [int]$y, [int]$dx, [int
         }
         $s += $one
     }
-    [QpDrag]::Up(); Start-Sleep -Milliseconds 900
+    [QpIn]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 900
     return ,$s
 }
 
@@ -175,7 +193,7 @@ $qp = (Get-Process PowerPane | Select-Object -First 1).Id
 $cab = Get-ExplorerWindow
 $resetCab = { [QpDrag]::ShowWindow($cab, 9) | Out-Null; [QpDrag]::SetWindowPos($cab, [IntPtr]::Zero, $cabRect[0], $cabRect[1], $cabRect[2], $cabRect[3], 0x0004) | Out-Null; Start-Sleep -Milliseconds 1200 }
 & $resetCab
-$pane = Find-PaneFor $cab
+$pane = Wait-PaneFor $cab
 Test-Edges 'explorer' $cab $pane $resetCab
 
 # Save dialog with a beside pane (dialogMode=beside).
@@ -187,6 +205,7 @@ Start-Process 'C:\PowerPane\PowerPane.exe'; Start-Sleep -Seconds 6
 $qp = (Get-Process PowerPane | Select-Object -First 1).Id
 Open-SaveDialog
 $dlg = [QpIn]::FindVisibleByClass('#32770')
+[void](Wait-PaneFor $dlg)
 "dialog pane kind: $(Get-DialogPaneKind)"
 $resetDlg = { [QpDrag]::SetWindowPos($dlg, [IntPtr]::Zero, $dlgRect[0], $dlgRect[1], $dlgRect[2], $dlgRect[3], 0x0004) | Out-Null; Start-Sleep -Milliseconds 1500 }
 & $resetDlg
