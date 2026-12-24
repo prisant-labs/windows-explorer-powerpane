@@ -660,11 +660,16 @@ namespace PowerPane.Services
         /// OneDrive sets it on every folder it syncs, and treating those as links left out every group.
         /// Only a link's tag has the "name surrogate" bit. An answer that cannot be read counts as a link,
         /// which is the careful reading everywhere this is used.</summary>
-        internal static bool IsLink(string folder)
+        internal static bool IsLink(string folder) { return IsLinkIfKnown(folder) ?? true; }
+
+        /// <summary>As <see cref="IsLink"/>, but null when the answer cannot be read, for a caller that
+        /// would otherwise leave a folder out without a word.</summary>
+        internal static bool? IsLinkIfKnown(string folder)
         {
             if ((File.GetAttributes(Long(folder)) & FileAttributes.ReparsePoint) == 0) return false;
             uint tag;
-            return !NM.TryGetReparseTag(Long(folder), out tag) || NM.IsNameSurrogate(tag);
+            if (!NM.TryGetReparseTag(Long(folder), out tag)) return null;
+            return NM.IsNameSurrogate(tag);
         }
 
         private const string SetAsideMark = ".~old~";
@@ -702,7 +707,7 @@ namespace PowerPane.Services
 
         // Directory.Delete does not go into a OneDrive folder, and refuses a read-only file or folder. A
         // link is removed without touching what it points to.
-        private static void DeleteTree(string path)
+        internal static void DeleteTree(string path)
         {
             if (!IsLink(path))
             {

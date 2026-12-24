@@ -566,9 +566,13 @@ namespace PowerPane.UI.Settings.Pages
             // The button says what it will do, so a checked box never reads as a move.
             copy.Checked += (s, e) => { go.Content = "Copy"; sayScope(true); };
             copy.Unchecked += (s, e) => { go.Content = "Move"; sayScope(false); };
+            var status = new TextBlock { Margin = new Thickness(16, 0, 0, 8), TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+            status.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
             go.Click += (s, e) =>
             {
                 var dest = others[combo.SelectedIndex];
+                go.IsEnabled = false;
+                status.Visibility = Visibility.Collapsed;
                 bool doCopy = copy.IsChecked == true;
                 string destRoot = ctx.Settings.ExpandedGroupsPathFor(dest.Item1);
                 WorkQueue.Post("group-move", () =>
@@ -579,7 +583,12 @@ namespace PowerPane.UI.Settings.Pages
                         // Unconditional reload, like the old OnProfileDrop (068301b line 1173): either
                         // side of the move/copy may be the active profile's groups folder.
                         if (did) ReloadGroupsUnconditionally(ctx);
-                        if (ctx.IsCurrent) ctx.OpenSubPage(srcProfile.Name, c => BuildProfile(c, srcIndex));
+                        if (!ctx.IsCurrent) return;
+                        if (did) { ctx.OpenSubPage(srcProfile.Name, c => BuildProfile(c, srcIndex)); return; }
+                        go.IsEnabled = true;
+                        status.Text = "The group could not be " + (doCopy ? "copied" : "moved") + ". It is still in " + srcProfile.Name + ", unchanged.";
+                        AutomationProperties_SetName(status, status.Text);
+                        status.Visibility = Visibility.Visible;
                     });
                 });
             };
@@ -598,6 +607,7 @@ namespace PowerPane.UI.Settings.Pages
             var form = new StackPanel();
             form.Children.Add(scope);
             form.Children.Add(row);
+            form.Children.Add(status);
             return form;
         }
 
@@ -728,9 +738,7 @@ namespace PowerPane.UI.Settings.Pages
             if (!copy && string.Equals(srcRoot, destExpandedRoot.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
                 return false; // same profile, plain move is a no-op here
 
-            if (copy) GroupStore.CopyGroupFolder(srcFolder, destExpandedRoot);
-            else GroupStore.MoveGroupFolder(srcFolder, destExpandedRoot);
-            return true;
+            return copy ? GroupStore.CopyGroupFolder(srcFolder, destExpandedRoot) : GroupStore.MoveGroupFolder(srcFolder, destExpandedRoot);
         }
 
         private static void LoadOnWorker<T>(SettingsPageContext ctx, Func<T> read, Action<T> onLoaded)

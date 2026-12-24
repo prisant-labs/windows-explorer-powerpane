@@ -1136,7 +1136,7 @@ namespace PowerPane.Services
         /// group folder, as deleting a group's last tab drops the group. A failure removes the half-made
         /// group and leaves the original tab alone. Returns the new group folder, or null when nothing
         /// was done: an empty path, a missing tab, or a destination that is the tab's own groups
-        /// folder. <paramref name="sameVolume"/> and <paramref name="removeSource"/> are for tests.</summary>
+        /// folder or lies inside the tab. <paramref name="sameVolume"/> and <paramref name="removeSource"/> are for tests.</summary>
         internal static string TabToRoot(string groupFolder, string tabFolder, string tabName, string destRoot, bool copy,
             Func<string, string, bool> sameVolume, Action<string> removeSource)
         {
@@ -1150,6 +1150,11 @@ namespace PowerPane.Services
             bool implicitTab = string.Equals(tabFolder.TrimEnd('\\'), groupFolder.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
             string name = Sanitize(tabName);
             if (string.IsNullOrWhiteSpace(name)) name = "Tab";
+            if (!implicitTab && IsInsideOrSame(destRoot, tabFolder))
+            {
+                Log.Info("send a tab to a profile: that profile's groups folder is inside the tab; nothing done");
+                return null;
+            }
 
             Directory.CreateDirectory(destRoot);
             var newGroup = UniqueDir(destRoot, NextOrderInRoot(destRoot), name);
@@ -1169,8 +1174,7 @@ namespace PowerPane.Services
                 // threw did not happen, and a copy leaves the original where it was.
                 if (!moved)
                 {
-                    try { if (Directory.Exists(newGroup)) Directory.Delete(newGroup, true); }
-                    catch (Exception cleanup) { Log.Error("remove a half-made group", cleanup); }
+                    RemovePartialCopy(newGroup);
                 }
                 throw;
             }
@@ -1738,33 +1742,57 @@ namespace PowerPane.Services
             finally { Marshal.FreeHGlobal(buffer); }
         }
 
-        /// <summary>Move a group folder into another profile's groups root (drag between columns).</summary>
-        public static void MoveGroupFolder(string groupFolder, string destExpandedRoot)
+        /// <summary>Move a group folder into another profile's groups root (drag between columns). False
+        /// when it did not move, with the reason logged if something went wrong.</summary>
+        public static bool MoveGroupFolder(string groupFolder, string destExpandedRoot)
         {
             try
             {
-                if (string.IsNullOrEmpty(groupFolder) || !Directory.Exists(groupFolder)) return;
+                if (string.IsNullOrEmpty(groupFolder) || !Directory.Exists(groupFolder)) return false;
                 Directory.CreateDirectory(destExpandedRoot);
-                if (string.Equals(Path.GetDirectoryName(groupFolder), destExpandedRoot.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) return;
+                if (string.Equals(Path.GetDirectoryName(groupFolder), destExpandedRoot.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) return false;
                 int o; string name; Split(Path.GetFileName(groupFolder), out o, out name);
                 var dest = UniqueDir(destExpandedRoot, NextOrderInRoot(destExpandedRoot), name);
                 Directory.Move(groupFolder, dest);
+                return true;
             }
-            catch (Exception ex) { Log.Error("MoveGroupFolder failed", ex); }
+            catch (Exception ex) { Log.Error("MoveGroupFolder failed", ex); return false; }
         }
 
-        /// <summary>Copy a group folder into another profile's groups root (Ctrl-drag between columns).</summary>
-        public static void CopyGroupFolder(string groupFolder, string destExpandedRoot)
+        /// <summary>Copy a group folder into another profile's groups root (Ctrl-drag between columns).
+        /// The whole group arrives or none of it: a copy that fails partway is removed. False when
+        /// nothing was copied, with the reason logged.</summary>
+        public static bool CopyGroupFolder(string groupFolder, string destExpandedRoot)
         {
+            string dest = null;
             try
             {
-                if (string.IsNullOrEmpty(groupFolder) || !Directory.Exists(groupFolder)) return;
+                if (string.IsNullOrEmpty(groupFolder) || !Directory.Exists(groupFolder)) return false;
+                if (IsInsideOrSame(destExpandedRoot, groupFolder))
+                {
+                    Log.Info("copy a group: the other profile's groups folder is inside it; nothing copied");
+                    return false;
+                }
                 Directory.CreateDirectory(destExpandedRoot);
                 int o; string name; Split(Path.GetFileName(groupFolder), out o, out name);
-                var dest = UniqueDir(destExpandedRoot, NextOrderInRoot(destExpandedRoot), name);
+                dest = UniqueDir(destExpandedRoot, NextOrderInRoot(destExpandedRoot), name);
                 CopyDir(groupFolder, dest);
+                return true;
             }
-            catch (Exception ex) { Log.Error("CopyGroupFolder failed", ex); }
+            catch (Exception ex)
+            {
+                Log.Error("CopyGroupFolder failed", ex);
+                if (dest != null) RemovePartialCopy(dest);
+                return false;
+            }
+        }
+
+        // Directory.Delete does not go into a folder that OneDrive has marked, which it can do to a copy
+        // that is only seconds old.
+        private static void RemovePartialCopy(string folder)
+        {
+            try { if (Directory.Exists(folder)) SnapshotStore.DeleteTree(SnapshotStore.Long(folder)); }
+            catch (Exception ex) { Log.Error("remove a partial copy", ex); }
         }
 
         /// <summary>Reorder the group folders under one profile's expanded root (drag-to-reorder within a
@@ -1850,11 +1878,7 @@ namespace PowerPane.Services
             }
             finally
             {
-                if (staging != null)
-                {
-                    try { if (Directory.Exists(staging)) Directory.Delete(staging, true); }
-                    catch (Exception cleanup) { Log.Error("remove a partial groups copy", cleanup); }
-                }
+                if (staging != null) RemovePartialCopy(staging);
             }
         }
 
@@ -1871,7 +1895,9 @@ namespace PowerPane.Services
                 || c.StartsWith(r + @"\", StringComparison.OrdinalIgnoreCase);
         }
 
-        private static void CopyDir(string src, string dst)
+        // Throws rather than leave out a folder that may not be a link, because every caller reports
+        // success when this returns, and a move then removes the original. isLink is for tests.
+        internal static void CopyDir(string src, string dst, Func<string, bool?> isLink = null)
         {
             Directory.CreateDirectory(dst);
             foreach (var f in Directory.GetFiles(src))
@@ -1887,12 +1913,14 @@ namespace PowerPane.Services
                 // A junction or link inside a groups folder can point back up the tree, and following
                 // it would copy the folder into itself until the path gets too long (#300 review). OneDrive
                 // marks its folders with the same attribute, so only the tag tells a link (#406).
-                if (SnapshotStore.IsLink(d))
+                bool? link = (isLink ?? SnapshotStore.IsLinkIfKnown)(d);
+                if (link == null) throw new IOException("Windows did not say whether a folder is a link.");
+                if (link.Value)
                 {
                     Log.Info("copy a groups folder: skipped a linked folder");
                     continue;
                 }
-                CopyDir(d, Path.Combine(dst, Path.GetFileName(d)));
+                CopyDir(d, Path.Combine(dst, Path.GetFileName(d)), isLink);
             }
         }
 
