@@ -46,6 +46,7 @@ PowerPane puts your folders one click away inside Explorer itself, with:
 - 👤 **Profiles**: independent workspaces, each with its own groups, recents count, and width
 - 🎨 **Native feel**: dark and light themes that blend into the Windows shell
 - 🔒 **Local storage**: groups are folders of shortcuts and settings are a JSON file you can back up
+- ⏪ **Snapshots**: save your settings, groups and pins under **Settings > Backup & restore**, and go back to them from a list
 
 ## Features
 
@@ -318,11 +319,14 @@ All data is stored locally under your user profile:
 %APPDATA%\PowerPane\
 ├── settings.json        # All settings, sections, dock options, and profiles
 ├── Groups\              # Groups, tabs, and pinned shortcuts on disk
+├── Snapshots\           # Copies of the settings, groups and pins, from Backup & restore
 ├── uistate.txt          # Remembered open/closed state of sections, groups, and trees
 └── Logs\                # debug.log and events.log, for diagnosis
 ```
 
 Groups are stored as ordinary folders: a **group** is a folder under `Groups\`, a **tab** is a subfolder, and a **pin** is a `.lnk` shortcut. You can back up, edit, or rearrange the `Groups` tree directly and PowerPane reflects it.
+
+**Snapshots** under **Settings > Backup & restore** are copies of your settings and of every profile's groups and pins, in the `Snapshots` folder beside `Groups`. Restoring one replaces all of them, and saves your current setup first unless you clear the box. PowerPane also takes one by itself when a new version first starts and before you import a settings file, and keeps the newest ten of those. A snapshot leaves out the passwords of remote drives and the folders set with **Always start here**. It is on the same disk as your setup, so it is not a backup against a failed disk.
 
 ### Privacy
 
