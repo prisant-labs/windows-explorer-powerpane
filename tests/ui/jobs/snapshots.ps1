@@ -126,14 +126,39 @@ Save-Screen 's402-03-restored'
 
 '== 3b. restore with the box cleared =='
 Remove-Item "$work\02_Reference" -Recurse -Force
-$count = @(Get-Snapshots).Count
+$count = @(Get-Snapshots).Count; $bin = Get-RecycleCount
 Check 'press Restore on the row once more' (Press (Find-Starts 'Restore Before tidying, '))
 $first = Find-InPane 'Save a snapshot of my current setup first' 5
 if ($first) { $first.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle() }
 Check 'press Restore with the box cleared' (Press-Name 'Restore')
 Check 'the groups are back again' (Wait-Until { (Tree $work) -eq $workBefore }) (Tree $work)
 Check 'the page says where the old groups went' (Has-Pane 'Snapshot restored. The groups that were replaced went to the Recycle Bin, if their drive has one.' 10)
+Check 'and they are in it' ((Get-RecycleCount) -gt $bin) "$bin, then $(Get-RecycleCount)"
 Check 'no snapshot was added this time' (@(Get-Snapshots).Count -eq $count)
+
+'== 3c. export to a file, and import it with a change =='
+$file = 'C:\Demo\s402-settings.json'
+Remove-Item $file -Force -ErrorAction SilentlyContinue
+Check 'press Export' (Press-Name 'Export settings to a file')
+Check 'a dialog opens' (Wait-Until { [bool](Get-DialogTitle) } 15)
+Start-Sleep -Seconds 2
+Send-DialogKeys "$file{ENTER}"
+Check 'the file is there' (Wait-Until { Test-Path $file } 15)
+$s = Get-Content $file -Raw | ConvertFrom-Json
+$s.profiles[1].name = 'Cottage'
+[IO.File]::WriteAllText($file, ($s | ConvertTo-Json -Depth 12), (New-Object Text.UTF8Encoding $true))
+Check 'press Import' (Press-Name 'Import settings from a file')
+Check 'a dialog opens for it' (Wait-Until { [bool](Get-DialogTitle) } 15)
+Start-Sleep -Seconds 2
+Send-DialogKeys "$file{ENTER}"
+Check 'the page says it was imported' (Has-Pane 'Settings imported' 20)
+Check 'the settings are the file''s' (Wait-Until { (@((Saved).profiles | ForEach-Object { $_.name }) -join ',') -eq 'Work,Cottage' } 10)
+Check 'the pane shows the imported profile' (Has-Pane 'Cottage' 10)
+Check 'the setup before it was saved first' (@(Get-Snapshots | Where-Object { $_.Reason -eq 'before-import' }).Count -eq 1)
+Check 'the groups were left alone' ((Tree $work) -eq $workBefore)
+$take = Find-InPane 'Take a snapshot' 5
+Check 'the page can be used again' ([bool]($take -and $take.Current.IsEnabled))
+Save-Screen 's402-06-imported'
 
 '== 4. a file that is not PowerPane''s stops a restore =='
 [IO.File]::WriteAllText("$work\02_Reference\notes.txt", 'invented')

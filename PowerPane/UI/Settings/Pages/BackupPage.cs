@@ -81,6 +81,7 @@ namespace PowerPane.UI.Settings.Pages
             public StackPanel List;
             public TextBox Name;
             public Button Take;
+            public bool Off;   // switched off for a job; IsEnabled would also be false for a parent's sake
         }
 
         public override UIElement Build(SettingsPageContext ctx)
@@ -105,7 +106,7 @@ namespace PowerPane.UI.Settings.Pages
             {
                 if (!ctx.IsCurrent) return;
                 _shown = shown;
-                if (_working == null && !view.Body.IsEnabled) ctx.Rebuild();   // a job ended in between
+                if (_working == null && view.Off) ctx.Rebuild();   // a job ended in between
             };
             bool refocus = _refocus;
             var outcome = _outcome;
@@ -142,6 +143,7 @@ namespace PowerPane.UI.Settings.Pages
         {
             Say(ctx, view, _working, "This can take a while when a groups folder is on a slow drive.", InfoBarSeverity.Informational);
             view.Body.IsEnabled = false;
+            view.Off = true;
         }
 
         /// <summary>Ends a job on the UI thread. Builds the page again when it is the one on screen, and
