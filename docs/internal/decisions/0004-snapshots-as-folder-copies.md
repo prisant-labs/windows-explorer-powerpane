@@ -34,8 +34,9 @@ Chosen option: **option 1, a folder per snapshot in `%APPDATA%\PowerPane\Snapsho
 - **Only PowerPane's own files are copied**: shortcuts, `.pane-sort` and `.pane-style`, at the two levels that a scan reads.
 - **A groups folder that is missing or does not answer is recorded, never saved as empty.** An unplugged drive looks like a deleted folder, and restoring an empty copy would wipe the real groups. A restore leaves such a profile's groups alone.
 - **A restore moves group folders, never the groups folder.** The file watcher keeps its handle, and loose files beside the groups stay.
-- **A restore stops before it changes anything** if a group folder holds a file that is not PowerPane's, a third level of folders, or a link.
-- **Every replacement is staged beside its groups folder first**, so each move is a rename on one volume. Each move is recorded, and a failure undoes them in reverse order. The settings are applied only after every move worked.
+- **A restore stops before it changes anything** if a group folder holds a file that is not PowerPane's, a third level of folders, or a link. The link attribute alone does not decide that, because OneDrive sets it on every folder it syncs: only a tag with the name-surrogate bit is a link. A restore also stops if one groups folder is inside another.
+- **Every replacement is staged beside its groups folder first**, so each move is a rename on one volume. Each move is recorded, and a failure undoes them in reverse order. The settings are applied only after every move worked. An exit waits up to five seconds for a restore that is moving groups, and applies the settings itself.
+- **The replaced groups go to the Recycle Bin, with or without a safety snapshot.** Another program, such as a sync client or the "Add to PowerPane" picker, can add a pin after that snapshot was taken.
 - **The current setup is saved first** unless the person clears the box. If that fails, or misses a folder about to be replaced, nothing is restored.
 - **All of it runs on the general work lane**, in turn with group edits and scans. Only capturing and applying the settings run on the UI thread, which owns them.
 - **PowerPane removes only the snapshots it took by itself**, after the newest ten.
@@ -46,12 +47,12 @@ Chosen option: **option 1, a folder per snapshot in `%APPDATA%\PowerPane\Snapsho
 - Good, because an older version ignores the folder.
 - Bad, because a snapshot is on the same disk as the setup it protects. The page says so, and exporting a file stays.
 - Bad, because a person must type a remote drive's password again if the drive was removed since the snapshot.
-- Bad, because a power cut between two renames leaves the old groups in a folder that ends in `.~old~` and a number, beside the groups folder. Nothing puts them back by itself. The safety snapshot covers this.
+- Bad, because a power cut between two renames leaves the old groups in a folder beside the groups folder, with `.~old~` and an id after its name. Nothing puts them back by itself, but PowerPane does not add its default groups while such a folder is there. The safety snapshot covers this.
 - Bad, because a groups folder that is the top of a drive or share cannot be restored: there is no folder beside it to stage in.
 
 ### Confirmation
 
-`SnapshotStoreTests` breaks every move of a two-profile restore in turn and compares the whole tree afterwards. It also covers the missing and silent folders, the foreign file, the password, a path longer than 260 characters and the pruning. The UI suite's `snapshots` job runs the page.
+`SnapshotStoreTests` breaks every move of a two-profile restore in turn and compares the whole tree afterwards. It also covers the missing and silent folders, the foreign file, links, one folder under two names, an exit in the middle, the password, a path longer than 260 characters and the pruning. The UI suite's `snapshots` job runs the page.
 
 ## Pros and Cons of the Other Options
 

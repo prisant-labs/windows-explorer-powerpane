@@ -216,7 +216,7 @@ The two lists are calibrated separately. The runner is Windows Server 2025 with 
 | pin-hotkeys | Pin shortcuts Ctrl+Alt+1 to 9 (#299) |
 | duplicate-profile | Duplicate a profile (#300) |
 | profile-row | Hiding a profile from the profile row (#296) |
-| snapshots | Snapshots in Settings (#402): the one a new version takes at its first start, taking one by name, restoring two profiles after groups were deleted, the snapshot saved first, a restore refused because a group folder holds another file, deleting one, and no second snapshot at the next start |
+| snapshots | Snapshots in Settings (#402): the one a new version takes at its first start, taking one by name, restoring two profiles after groups were deleted and a profile was renamed, the snapshot saved first, a restore with the box cleared, a restore refused because a group folder holds another file, deleting one, and no second snapshot at the next start |
 | click-actions | The click actions chosen in Settings (#269) |
 | open-from-pane | What the pane opens comes to the front (#379): a file opened by a click on its pin, by the pin's **Open file** and by a Recent row's **Open file** is in front within 5 s with no Windows prompt, and **Open in new window** on a folder pin and on This PC opens one new window, in front. The files have an invented extension whose command opens a console with a known title. It is a baseline and a guard, so it should pass on the build before the change too, and it cannot show that a freeze is gone. Sandbox only until it passes on the runner |
 | quick-actions | Quick actions, custom commands and selection actions (#189 to #191) |

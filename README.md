@@ -326,7 +326,7 @@ All data is stored locally under your user profile:
 
 Groups are stored as ordinary folders: a **group** is a folder under `Groups\`, a **tab** is a subfolder, and a **pin** is a `.lnk` shortcut. You can back up, edit, or rearrange the `Groups` tree directly and PowerPane reflects it.
 
-**Snapshots** under **Settings > Backup & restore** are copies of your settings and of every profile's groups and pins, in the `Snapshots` folder beside `Groups`. Restoring one replaces all of them, and saves your current setup first unless you clear the box. The groups that were replaced also go to the Recycle Bin. PowerPane also takes a snapshot by itself when a new version first starts and before you import a settings file, and keeps the newest ten of those. A snapshot leaves out the passwords of remote drives and the folders set with **Always start here**. It is on the same disk as your setup, so it is not a backup against a failed disk.
+**Snapshots** under **Settings > Backup & restore** are copies of your settings and of every profile's groups and pins, in the `Snapshots` folder beside `Groups`. Restoring one replaces all of them, and saves your current setup first unless you clear the box. The groups that were replaced go to the Recycle Bin, if their drive has one. PowerPane also takes a snapshot by itself when a new version first starts and before you import a settings file, and keeps the newest ten of those. A snapshot leaves out the passwords of remote drives and the folders set with **Always start here**. It is on the same disk as your setup, so it is not a backup against a failed disk.
 
 ### Privacy
 

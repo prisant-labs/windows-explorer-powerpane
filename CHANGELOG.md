@@ -3,7 +3,7 @@
 ## [Unreleased]
 
 ### Added
-- **Snapshots**, in **Settings > Backup & restore**. **Take a snapshot** saves your settings and every profile's groups, tabs, pins, sort modes, icons and colours inside PowerPane, with a name if you like. Each one in the list can be restored or deleted. A restore saves your current setup first, unless you clear the box. Either everything is restored or nothing changes, and it stops if a group folder holds a file that is not PowerPane's. A snapshot leaves out the passwords of remote drives, and a restore keeps the password of a drive you still have ([#402](https://github.com/prisant-labs/windows-explorer-powerpane/issues/402)).
+- **Snapshots**, in **Settings > Backup & restore**. **Take a snapshot** saves your settings and every profile's groups, tabs, pins, sort modes, icons and colours inside PowerPane, with a name if you like. Each one in the list can be restored or deleted. A restore saves your current setup first, unless you clear the box. The groups that were replaced go to the Recycle Bin. Either everything is restored or nothing changes, and it stops if a group folder holds a file that is not PowerPane's. A snapshot leaves out the passwords of remote drives, and a restore keeps the password of a drive you still have ([#402](https://github.com/prisant-labs/windows-explorer-powerpane/issues/402)).
 - PowerPane takes a snapshot by itself when a new version first starts on an existing setup, and before you import a settings file. It keeps the newest ten of its own and never removes one that you took ([#402](https://github.com/prisant-labs/windows-explorer-powerpane/issues/402)).
 
 ### Changed
@@ -11,6 +11,8 @@
 
 ### Fixed
 - Importing a file that is not PowerPane's settings no longer replaces every setting with a default. Before, any JSON object was accepted, such as another program's `package.json` ([#402](https://github.com/prisant-labs/windows-explorer-powerpane/issues/402)).
+- A damaged settings file no longer changes the running settings when its import fails ([#402](https://github.com/prisant-labs/windows-explorer-powerpane/issues/402)).
+- A long message in Settings wraps instead of being cut off at the edge ([#402](https://github.com/prisant-labs/windows-explorer-powerpane/issues/402)).
 - A settings file that starts with a byte-order mark, which some editors add, can now be imported ([#402](https://github.com/prisant-labs/windows-explorer-powerpane/issues/402)).
 
 ## [4.9.0] - 2026-12-23
