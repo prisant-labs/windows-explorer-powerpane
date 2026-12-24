@@ -160,6 +160,12 @@ namespace PowerPane
             Groups = new GroupStore(Settings);
             Groups.Start();          // initial scan + FileSystemWatcher on the groups folder, on the worker
 
+            // The first time a version starts, it keeps a copy of the setup it found (#402). After the
+            // scan above, so that an offline share in another profile never holds up the pane's groups.
+            var settingsAsRead = Settings.TakeLoadedBytes();
+            var snapshots = UI.Settings.Pages.BackupPage.StoreFor(Settings);
+            WorkQueue.Post("snapshot-first-start", () => snapshots.FirstStart(settingsAsRead, WhatsNew.Version));
+
             // If the groups path or mode changes in settings, react. Reload groups only when the
             // groups folder actually changed: reloading on every save also ran on width release and
             // section renames, re-creating the FileSystemWatcher and rescanning for nothing.
@@ -753,9 +759,22 @@ namespace PowerPane
         /// settings write is flushed now. The Flush in OnExit is then a no-op (#163).</summary>
         protected override void OnSessionEnding(SessionEndingCancelEventArgs e)
         {
+            FinishRestore();
             try { Settings?.Flush(); } catch (Exception ex) { Log.Error("settings flush on session end", ex); }
             try { UiState.Flush(); } catch (Exception ex) { Log.Error("uistate flush on session end", ex); }
             base.OnSessionEnding(e);
+        }
+
+        /// <summary>Lets a snapshot restore that is moving groups finish, and applies the settings that
+        /// belong to them if its own callback can no longer run (#402). The installer waits 15 seconds.</summary>
+        private static void FinishRestore()
+        {
+            try
+            {
+                var owed = RestoreGate.App.Stop(TimeSpan.FromSeconds(5));
+                if (owed != null && Settings != null) Settings.ApplySnapshot(owed, quiet: true);
+            }
+            catch (Exception ex) { Log.Error("finish a restore on exit", ex); }
         }
 
         protected override void OnExit(ExitEventArgs e)
@@ -783,6 +802,8 @@ namespace PowerPane
             try { Groups?.Dispose(); } catch (Exception ex) { Log.Error("groups dispose", ex); }
             try { Theme?.Dispose(); } catch (Exception ex) { Log.Error("theme dispose", ex); }
             try { _staleSources?.Dispose(); } catch (Exception ex) { Log.Error("stale source guard dispose", ex); }
+
+            FinishRestore();
 
             // After the teardown above, which can still save (a pane persisting its width), and before
             // the process ends: the settings lane is a background thread, so a write still queued

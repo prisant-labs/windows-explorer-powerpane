@@ -92,6 +92,7 @@ namespace PowerPane.UI.Settings
 
         private readonly ISettingsShell _shell;
         private readonly int _generation;
+        private readonly PowerPane.Models.AppSettings _builtFrom;
 
         public SettingsPageContext(SettingsStore settings, GroupStore groups, SettingsCards cards, ISettingsShell shell, int generation)
         {
@@ -100,7 +101,13 @@ namespace PowerPane.UI.Settings
             Cards = cards;
             _shell = shell;
             _generation = generation;
+            _builtFrom = settings.Current;
         }
+
+        /// <summary>False once an import or a restored snapshot has replaced the settings this page shows.
+        /// A handler that finds its profile by position asks this first: removing the old page takes the
+        /// focus from its text boxes, which commit then, and the position can mean another profile (#402).</summary>
+        public bool ShowsCurrentSettings { get { return ReferenceEquals(_builtFrom, Settings.Current); } }
 
         /// <summary>True while this context's render is still the one on screen. A WorkQueue
         /// callback can return after the user has navigated away (e.g. SshPage's
@@ -273,6 +280,12 @@ namespace PowerPane.UI.Settings
 
             UpdateNotifier.AvailabilityChanged += ApplyUpdateDot;
             Closed += (s, e) => UpdateNotifier.AvailabilityChanged -= ApplyUpdateDot;
+
+            // A page keeps the settings object it was built from, so an import or a restored snapshot that
+            // ends while another page is open would leave that page editing the discarded one (#402).
+            EventHandler replaced = (s, e) => ((ISettingsShell)this).Rebuild();
+            _settings.Replaced += replaced;
+            Closed += (s, e) => _settings.Replaced -= replaced;
 
             RenderCurrentPage();
         }

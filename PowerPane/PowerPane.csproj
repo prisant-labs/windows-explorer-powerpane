@@ -83,6 +83,7 @@
     <Compile Include="Interop\VirtualDesktop.cs" />
     <Compile Include="Interop\ResizeBorder.cs" />
     <Compile Include="Models\Models.cs" />
+    <Compile Include="Models\SnapshotInfo.cs" />
     <Compile Include="Services\Log.cs" />
     <Compile Include="Services\CrashGuard.cs" />
     <Compile Include="Services\Watchdog.cs" />
@@ -99,6 +100,7 @@
     <Compile Include="Services\LruCache.cs" />
     <Compile Include="Services\SettingsStore.cs" />
     <Compile Include="Services\GroupStore.cs" />
+    <Compile Include="Services\SnapshotStore.cs" />
     <Compile Include="Services\PinSorter.cs" />
     <Compile Include="Services\TabStyle.cs" />
     <Compile Include="Services\RecentFoldersService.cs" />

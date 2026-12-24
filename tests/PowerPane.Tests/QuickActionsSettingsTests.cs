@@ -256,13 +256,13 @@ namespace PowerPane.Tests
         }
 
         [Test]
-        public void RestoredMessageFor_MentionsCommandsOnlyWhenThereAreSome()
+        public void ImportedMessageFor_MentionsCommandsOnlyWhenThereAreSome()
         {
             string id;
             var s = WithCommand(out id);
-            Assert.That(BackupPage.RestoredMessageFor(s), Does.Contain("turned off"));
+            Assert.That(BackupPage.ImportedMessageFor(s), Does.Contain("turned off"));
             s.CustomCommands.Clear();
-            Assert.That(BackupPage.RestoredMessageFor(s), Is.EqualTo(BackupPage.RestoredMessage));
+            Assert.That(BackupPage.ImportedMessageFor(s), Is.EqualTo(BackupPage.ImportedMessage));
         }
 
         [Test]

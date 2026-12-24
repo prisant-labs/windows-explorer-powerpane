@@ -503,6 +503,87 @@ namespace PowerPane.Tests
             }
         }
 
+        // ---- the snapshot list (#402) ----------------------------------------
+
+        [Test]
+        public void BackupPage_ListsSnapshots_AndTicksSaveFirstEachTime()
+        {
+            using (var f = new Fixture())
+            {
+                var page = (BackupPage)f.Page("backup");
+                var ctx = f.Context();
+                page.Build(ctx);
+                var store = BackupPage.StoreFor(f.Settings);
+                store.Create(f.Settings.CaptureForSnapshot("Before tidying", SnapshotInfo.Manual, "4.10.0"));
+                var newer = store.Create(f.Settings.CaptureForSnapshot(null, SnapshotInfo.BeforeUpdate, "4.10.0"));
+                newer.Format = SnapshotInfo.CurrentFormat + 1;
+
+                var view = new BackupPage.View { Body = new StackPanel(), Status = new ContentControl(), List = new StackPanel() };
+                page.ShowList(ctx, view, new List<SnapshotInfo> { newer, store.List().Single(i => i.Name != null) });
+                Func<string, Button> button = name => Descendants(view.List).OfType<Button>().Single(b => AutomationProperties.GetName(b).StartsWith(name));
+                Assert.That(button("Restore Before tidying, ").IsEnabled, Is.True);
+                Assert.That(button("Restore Before version 4.10.0 first ran, ").IsEnabled, Is.False, "a newer format cannot be restored");
+                Assert.That(button("Delete Before version 4.10.0 first ran, ").IsEnabled, Is.True);
+
+                var row = page.BuildRestoreRow(ctx, view, newer, new StackPanel());
+                Assert.That(Descendants(row).OfType<CheckBox>().Single().IsChecked, Is.True);
+
+                page.ShowList(ctx, view, null);
+                Assert.That(view.List.Children.Count, Is.EqualTo(1), "a list that failed says so");
+            }
+        }
+
+        [Test]
+        public void GroupsPage_AReplacedPageCannotWriteIntoTheNewSettings()
+        {
+            using (var f = new Fixture())
+            {
+                var ctx = f.Context();
+                Assert.That(GroupsPage.SetProfileFolder(ctx, 1, Path.Combine(f.Temp.Path, "Other")), Is.True, "before");
+                var file = Path.Combine(f.Temp.Path, "export.json");
+                f.Settings.Current.Profiles[1].GroupsPath = f.HomeRoot;
+                f.Settings.ExportTo(file);
+                Assert.That(f.Settings.ImportFrom(file), Is.True);
+                int width = f.Settings.Current.Profiles[1].SidebarWidthPx;
+                Assert.That(GroupsPage.SetProfileFolder(ctx, 1, Path.Combine(f.Temp.Path, "Other")), Is.False);
+                GroupsPage.SetProfileWidth(ctx, 1, width + 10);
+                Assert.That(f.Settings.Current.Profiles[1].GroupsPath, Is.EqualTo(f.HomeRoot));
+                Assert.That(f.Settings.Current.Profiles[1].SidebarWidthPx, Is.EqualTo(width));
+                Assert.That(GroupsPage.SetProfileFolder(f.Context(), 1, Path.Combine(f.Temp.Path, "Other")), Is.True, "the new page can");
+            }
+        }
+
+        [Test]
+        public void BackupPage_AJobOutlivesThePageThatStartedIt()
+        {
+            try
+            {
+                using (var f = new Fixture())
+                {
+                    var page = f.Page("backup");
+                    var first = f.Context();
+                    page.Build(first);
+                    var view = new BackupPage.View { Body = new StackPanel(), Status = new ContentControl(), List = new StackPanel() };
+                    Assert.That(BackupPage.Start(first, view, "Restoring the snapshot"), Is.True);
+                    Assert.That(view.Body.IsEnabled, Is.False);
+                    Assert.That(BackupPage.Start(first, view, "Taking a snapshot"), Is.False, "one at a time");
+
+                    // Left and came back, or closed Settings and opened it again.
+                    var back = (StackPanel)f.Page("backup").Build(f.Context());
+                    Assert.That(back.IsEnabled, Is.False);
+                    Assert.That(Texts(back), Has.Some.EqualTo("Restoring the snapshot"));
+
+                    int before = f.Shell.Rebuilds;
+                    BackupPage.End("The snapshot was not restored", "An invented reason.", InfoBarSeverity.Error);
+                    Assert.That(f.Shell.Rebuilds, Is.EqualTo(before + 1), "the page on screen is built again, although it was never laid out");
+                    var after = (StackPanel)f.Page("backup").Build(f.Context());
+                    Assert.That(after.IsEnabled, Is.True);
+                    Assert.That(Texts(after), Has.Some.EqualTo("An invented reason."));
+                }
+            }
+            finally { BackupPage.ResetJobs(); }
+        }
+
         // ---- tree walking ----------------------------------------------------
 
         private static IEnumerable<DependencyObject> Descendants(DependencyObject root)

@@ -39,6 +39,17 @@ namespace PowerPane.Tests
         }
 
         [Test]
+        public void InfoBar_WrapsALongMessage()
+        {
+            // #402: the message ran past the edge, so a refused restore did not say which file was in the way.
+            var cards = new SettingsCards();
+            var brief = cards.InfoBar("Title", "Short.", InfoBarSeverity.Error);
+            var wordy = cards.InfoBar("Title", string.Join(" ", System.Linq.Enumerable.Repeat("invented words", 60)), InfoBarSeverity.Error);
+            foreach (var bar in new[] { brief, wordy }) SettingsWindow.PinToTop(bar);
+            Assert.That(ArrangedHeight(wordy), Is.GreaterThan(ArrangedHeight(brief) + 40));
+        }
+
+        [Test]
         public void PinToTop_AcceptsANullBody()
         {
             Assert.DoesNotThrow(() => SettingsWindow.PinToTop(null));

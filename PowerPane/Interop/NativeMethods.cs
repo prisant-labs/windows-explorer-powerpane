@@ -704,5 +704,40 @@ namespace PowerPane.Interop
             finally { ReleaseDC(IntPtr.Zero, dc); }
         }
 
+        // ---- reparse tags (#402) ---------------------------------------------
+
+        // Pack 4, because each FILETIME is two 32-bit halves: with a long in its place the default packing
+        // moves every later field, and the tag reads as 0.
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode, Pack = 4)]
+        private struct FIND_DATA
+        {
+            public uint Attributes;
+            public long Created, Accessed, Written;
+            public uint SizeHigh, SizeLow, ReparseTag, Reserved;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string Name;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 14)] public string ShortName;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "FindFirstFileW")]
+        private static extern IntPtr FindFirstFileForTag(string path, out FIND_DATA data);
+
+        [DllImport("kernel32.dll")]
+        private static extern bool FindClose(IntPtr find);
+
+        /// <summary>The reparse tag of a file or folder that has the reparse attribute. The path must not
+        /// end in a separator. False when it cannot be read.</summary>
+        public static bool TryGetReparseTag(string path, out uint tag)
+        {
+            FIND_DATA data;
+            var find = FindFirstFileForTag(path, out data);
+            tag = data.ReparseTag;
+            if (find == new IntPtr(-1)) return false;
+            FindClose(find);
+            return (data.Attributes & 0x400) != 0;   // FILE_ATTRIBUTE_REPARSE_POINT
+        }
+
+        /// <summary>Whether a tag stands for another place, as a junction's and a symbolic link's do, and
+        /// a OneDrive folder's does not. This is Windows' IsReparseTagNameSurrogate.</summary>
+        public static bool IsNameSurrogate(uint tag) { return (tag & 0x20000000) != 0; }
     }
 }

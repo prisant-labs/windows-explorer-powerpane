@@ -224,6 +224,12 @@ namespace PowerPane.Services
                 // Only an empty list read from the current folder means an empty profile. After a switch
                 // the list is empty because it was dropped, and seeding would write into the new profile.
                 lock (_gate) { if (_groups.Count > 0 || !SameRoot(_publishedRoot, Root)) return; }
+                // Empty because a restore was cut short, not because the profile is new (#402).
+                if (SnapshotStore.HasSetAside(Root))
+                {
+                    Log.Event("snapshot", "the groups folder is empty and a restore left its groups beside it, so no default groups were added.");
+                    return;
+                }
                 var group = CreateGroup("Library");
                 if (group == null) return;
 
@@ -1671,29 +1677,65 @@ namespace PowerPane.Services
         {
             try
             {
-                if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder)) return;
-
-                // SHFileOperation reads pFrom as a double-null-terminated list.
-                var from = folder + "\0\0";
-                IntPtr buffer = Marshal.StringToHGlobalUni(from);
-                try
-                {
-                    var op = new NM.SHFILEOPSTRUCT
-                    {
-                        wFunc = NM.FO_DELETE,
-                        pFrom = buffer,
-                        fFlags = (ushort)(NM.FOF_ALLOWUNDO | NM.FOF_NOCONFIRMATION | NM.FOF_NOERRORUI | NM.FOF_SILENT)
-                    };
-                    int rc = NM.SHFileOperation(ref op);
-                    if (rc != 0)
-                    {
-                        Log.Info("the shell refused to recycle \"" + folder + "\" (code " + rc + "); deleting it instead.");
-                        Directory.Delete(folder, true);
-                    }
-                }
-                finally { Marshal.FreeHGlobal(buffer); }
+                int rc = ShellRecycle(folder);
+                if (rc == 0) return;
+                Log.Info("the shell refused to recycle \"" + folder + "\" (code " + rc + "); deleting it instead.");
+                Directory.Delete(folder, true);
             }
             catch (Exception ex) { Log.Error("delete group folder '" + folder + "'", ex); }
+        }
+
+        /// <summary>The same, but a folder that the shell refuses stays whole. For a caller that has
+        /// promised the Recycle Bin: deleting instead would erase every file up to the first one in use
+        /// (#402).
+        ///
+        /// It also refuses a folder with a path that is too long for the Recycle Bin. The shell deletes such
+        /// a folder for good and still answers that all went well, as a Sandbox probe showed.</summary>
+        internal static void RecycleOnly(string folder)
+        {
+            try
+            {
+                if (HasPathTooLongToRecycle(folder))
+                {
+                    Log.Info("a path in \"" + folder + "\" is too long for the Recycle Bin; it was left where it is.");
+                    return;
+                }
+                int rc = ShellRecycle(folder);
+                if (rc != 0) Log.Info("the shell refused to recycle \"" + folder + "\" (code " + rc + "); it was left where it is.");
+            }
+            catch (Exception ex) { Log.Error("recycle folder '" + folder + "'", ex); }
+        }
+
+        /// <summary>Whether a folder, or anything in it, has a path past the limits that the shell keeps:
+        /// 259 characters for a file and 247 for a folder.</summary>
+        internal static bool HasPathTooLongToRecycle(string folder)
+        {
+            if (string.IsNullOrEmpty(folder)) return false;
+            if (folder.Length > 247) return true;
+            var path = SnapshotStore.Long(folder);
+            if (!Directory.Exists(path)) return false;
+            // Counted without the prefix that Long adds, which differs between a drive and a share.
+            if (Directory.GetFiles(path).Any(f => Path.Combine(folder, Path.GetFileName(f)).Length > 259)) return true;
+            return Directory.GetDirectories(path).Any(d => HasPathTooLongToRecycle(folder.TrimEnd('\\') + "\\" + Path.GetFileName(d)));
+        }
+
+        // The shell's answer, 0 when it did it or there was nothing to do.
+        private static int ShellRecycle(string folder)
+        {
+            if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder)) return 0;
+            // SHFileOperation reads pFrom as a double-null-terminated list.
+            IntPtr buffer = Marshal.StringToHGlobalUni(folder + "\0\0");
+            try
+            {
+                var op = new NM.SHFILEOPSTRUCT
+                {
+                    wFunc = NM.FO_DELETE,
+                    pFrom = buffer,
+                    fFlags = (ushort)(NM.FOF_ALLOWUNDO | NM.FOF_NOCONFIRMATION | NM.FOF_NOERRORUI | NM.FOF_SILENT)
+                };
+                return NM.SHFileOperation(ref op);
+            }
+            finally { Marshal.FreeHGlobal(buffer); }
         }
 
         /// <summary>Move a group folder into another profile's groups root (drag between columns).</summary>
