@@ -666,6 +666,27 @@ namespace PowerPane.Tests
         }
 
         [Test]
+        public void RecycleOnly_LeavesAFolderThatTheShellWouldDeleteForGood()
+        {
+            using (var x = new Setup())
+            {
+                // Nothing here reaches the shell: the long one is refused first, and the short one is only asked about.
+                Assert.That(GroupStore.HasPathTooLongToRecycle(x.Work), Is.False);
+                Assert.That(GroupStore.HasPathTooLongToRecycle(Path.Combine(x.Temp.Path, "missing")), Is.False);
+                var folder = Path.Combine(x.Temp.Path, "Long");
+                var tab = Path.Combine(folder, "01_" + new string('t', 100));
+                var pin = Path.Combine(tab, new string('p', 260 - tab.Length - 1 - 4) + ".lnk");
+                Assert.That(pin.Length, Is.EqualTo(260));
+                Directory.CreateDirectory(tab);
+                File.WriteAllText(SnapshotStore.Long(pin), "far");
+                Assert.That(GroupStore.HasPathTooLongToRecycle(folder), Is.True);
+                GroupStore.RecycleOnly(folder);
+                Assert.That(File.Exists(SnapshotStore.Long(pin)), Is.True);
+                File.Delete(SnapshotStore.Long(pin));
+            }
+        }
+
+        [Test]
         public void ASnapshotNeverFallsBackToDeleting()
         {
             using (var x = new Setup())

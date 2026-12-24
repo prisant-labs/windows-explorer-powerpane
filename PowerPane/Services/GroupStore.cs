@@ -1687,15 +1687,36 @@ namespace PowerPane.Services
 
         /// <summary>The same, but a folder that the shell refuses stays whole. For a caller that has
         /// promised the Recycle Bin: deleting instead would erase every file up to the first one in use
-        /// (#402).</summary>
+        /// (#402).
+        ///
+        /// It also refuses a folder with a path that is too long for the Recycle Bin. The shell deletes such
+        /// a folder for good and still answers that all went well, as a Sandbox probe showed.</summary>
         internal static void RecycleOnly(string folder)
         {
             try
             {
+                if (HasPathTooLongToRecycle(folder))
+                {
+                    Log.Info("a path in \"" + folder + "\" is too long for the Recycle Bin; it was left where it is.");
+                    return;
+                }
                 int rc = ShellRecycle(folder);
                 if (rc != 0) Log.Info("the shell refused to recycle \"" + folder + "\" (code " + rc + "); it was left where it is.");
             }
             catch (Exception ex) { Log.Error("recycle folder '" + folder + "'", ex); }
+        }
+
+        /// <summary>Whether a folder, or anything in it, has a path past the limits that the shell keeps:
+        /// 259 characters for a file and 247 for a folder.</summary>
+        internal static bool HasPathTooLongToRecycle(string folder)
+        {
+            if (string.IsNullOrEmpty(folder)) return false;
+            if (folder.Length > 247) return true;
+            var path = SnapshotStore.Long(folder);
+            if (!Directory.Exists(path)) return false;
+            // Counted without the prefix that Long adds, which differs between a drive and a share.
+            if (Directory.GetFiles(path).Any(f => Path.Combine(folder, Path.GetFileName(f)).Length > 259)) return true;
+            return Directory.GetDirectories(path).Any(d => HasPathTooLongToRecycle(folder.TrimEnd('\\') + "\\" + Path.GetFileName(d)));
         }
 
         // The shell's answer, 0 when it did it or there was nothing to do.

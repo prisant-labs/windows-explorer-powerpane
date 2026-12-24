@@ -288,7 +288,7 @@ namespace PowerPane.Services
         {
             if (!IsOurs(info)) return;
             Recycle(info.Folder);
-            if (Directory.Exists(info.Folder)) throw new SnapshotException("The snapshot could not be moved to the Recycle Bin. Another program may be using it. Its folder is " + info.Folder + ".");
+            if (Directory.Exists(info.Folder)) throw new SnapshotException("The snapshot could not be moved to the Recycle Bin. Another program may be using it, or a path in it may be too long. Its folder is " + info.Folder + ".");
         }
 
         /// <summary>Removes the automatic snapshots after the newest ten. A snapshot a person took is
