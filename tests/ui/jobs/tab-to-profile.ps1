@@ -58,13 +58,27 @@ function Click-MenuItem([string]$Name, [int]$TimeoutSec = 4) {
     return $false
 }
 # Opens a submenu through UI Automation, because a click on a submenu header does not always open it.
-function Expand-MenuItem([string]$Name) {
+# It keeps looking until the submenu opens, because on a busy PC the tab's menu can come late: in the full
+# run of 2026-12-24 PowerPane was busy for 1.5 s, and one look 0.7 s after the right-click found no menu.
+function Expand-MenuItem([string]$Name, [int]$TimeoutSec = 10) {
     $c = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty), $Name
-    foreach ($el in [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Descendants, $c)) {
-        if ($el.Current.ControlType.ProgrammaticName -ne 'ControlType.MenuItem') { continue }
-        try { $el.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand(); Start-Sleep -Milliseconds 800; return $true }
-        catch { Note "expand failed: $_" }
-    }
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $why = 'not found'
+    do {
+        foreach ($el in [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Descendants, $c)) {
+            try {
+                if ($el.Current.ControlType.ProgrammaticName -ne 'ControlType.MenuItem') { continue }
+                $waited = $clock.Elapsed.TotalSeconds
+                $el.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+                if ($waited -gt 2) { Note ("waited {0:N1} s more for the menu item: {1}" -f $waited, $Name) }
+                Start-Sleep -Milliseconds 800
+                return $true
+            }
+            catch { $why = "expand failed: $_" }   # The menu was still opening, or went away. Look again.
+        }
+        Start-Sleep -Milliseconds 300
+    } while ($clock.Elapsed.TotalSeconds -lt $TimeoutSec)
+    Note "menu item '$Name' did not open in $TimeoutSec s: $why"
     return $false
 }
 # Right-click a tab, open one of the two profile submenus, and choose a profile. Returns exactly one
