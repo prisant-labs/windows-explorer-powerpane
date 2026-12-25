@@ -44,6 +44,7 @@ pin-hotkeys       | jobs\pin-hotkeys.ps1        | 600
 duplicate-profile | jobs\duplicate-profile.ps1  | 600
 profile-row       | jobs\profile-row.ps1        | 400
 snapshots         | jobs\snapshots.ps1          | 400
+settings-unreadable | jobs\settings-unreadable.ps1 | 240
 click-actions     | jobs\click-actions.ps1      | 600
 open-from-pane    | jobs\open-from-pane.ps1     | 300
 quick-actions     | jobs\quick-actions.ps1      | 600

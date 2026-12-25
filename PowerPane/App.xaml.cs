@@ -236,6 +236,7 @@ namespace PowerPane
             UpdateNotifier.Start(ShowUpdateNotice);
 
             ApplyHosts();            // starts the in-window pane and/or the desktop dock per settings
+            if (Settings.LoadFailed) ShowLoadFailedNotice();
 
             Log.Info("PowerPane running.");
 
@@ -438,7 +439,7 @@ namespace PowerPane
             };
             _tray.ContextMenuStrip = menu;
             _tray.DoubleClick += (s, a) => Dispatcher.Invoke(ShowSettingsWindow);
-            _tray.BalloonTipClicked += (s, a) => UpdateService.OpenReleasePage();
+            _tray.BalloonTipClicked += (s, a) => _balloonClicked?.Invoke();
         }
 
         /// <summary>The tray's "Mark a glitch" command (#361): a few cheap lines in the log, so a glitch the
@@ -458,6 +459,24 @@ namespace PowerPane
             catch (Exception ex) { Log.Error("mark a glitch", ex); }
         }
 
+        // What a click on the balloon shown last does. The tray icon has one click event for all of them.
+        private Action _balloonClicked;
+
+        /// <summary>Says that settings.json could not be read, so that a pane on default settings does not
+        /// look like lost work (#385). A click opens Settings, which can restore a snapshot.</summary>
+        private void ShowLoadFailedNotice()
+        {
+            try
+            {
+                if (_tray == null) return;
+                Log.Info("settings notice: the settings file could not be read, and is kept.");
+                _balloonClicked = ShowSettingsWindow;
+                _tray.ShowBalloonTip(10000, SettingsStore.LoadFailedTitle, SettingsStore.LoadFailedText,
+                    WinForms.ToolTipIcon.Warning);
+            }
+            catch (Exception ex) { Log.Error("show the settings notice", ex); }
+        }
+
         /// <summary>The one-time notice for a newly found version (#176): a tray balloon, which Windows
         /// shows as a notification and holds back while the user is in a full-screen app or Do Not
         /// Disturb. The balloon's only action is opening the release page.</summary>
@@ -466,10 +485,11 @@ namespace PowerPane
             try
             {
                 Log.Info("update notice: " + UpdateService.Display(latest) + " is available.");
-                if (_tray != null)
-                    _tray.ShowBalloonTip(10000, UpdateNotifier.NoticeTitle(latest),
-                        "Click to open the release page. Nothing is downloaded until you choose to.",
-                        WinForms.ToolTipIcon.Info);
+                if (_tray == null) return;
+                _balloonClicked = UpdateService.OpenReleasePage;
+                _tray.ShowBalloonTip(10000, UpdateNotifier.NoticeTitle(latest),
+                    "Click to open the release page. Nothing is downloaded until you choose to.",
+                    WinForms.ToolTipIcon.Info);
             }
             catch (Exception ex) { Log.Error("show the update notice", ex); }
         }
