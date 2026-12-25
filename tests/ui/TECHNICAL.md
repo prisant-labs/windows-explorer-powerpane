@@ -67,7 +67,7 @@ sequenceDiagram
     H->>H: summary.md with the app-log table, then SUITE: PASS or FAIL
 ```
 
-The Sandbox maps two folders. `C:\PowerPaneKit` is read-only and holds the kit scripts and the app. `C:\PowerPaneIO` is writable and holds `inbox`, `out` and `lib`. The host drops a job into `inbox`, and the Sandbox's loop moves it to `out`, runs it, and writes `<name>.done` when it ends.
+The Sandbox maps two folders. `C:\PowerPaneKit` is read-only and holds the kit scripts and the app. `C:\PowerPaneIO` is writable and holds `inbox`, `out` and `lib`. The host drops a job into `inbox`, and the Sandbox's loop moves it to `out`, runs it, and writes `<name>.done` when it ends. When the host still holds the file and the move fails, the loop leaves the job in `inbox` and tries again half a second later, and the job's log starts with a note that says so.
 
 The loop runs one job at a time, so a hung job would block every job after it. When a job passes its timeout, the runner records `TIMEOUT`, stops the Sandbox, starts a fresh one and goes on. `start.ps1` retries three times, ten seconds apart, because Windows can hold the staged folder for a few seconds after a Sandbox closes.
 
@@ -358,5 +358,6 @@ gh workflow run ui-probe.yml --ref <branch> -f jobs=tab-style,tabs -f repeat=3
 | "stayed open after Escape" | Escape did not close a file dialog. Without a "was not sent" note, the dialog was in front and ignored the key, so suspect the app. With one, suspect the Sandbox. |
 | "the pointer was moved from outside" | A real mouse crossed the Sandbox window, and that moves the pointer inside it. "just before a button went down" and "during a drag" mean that the click or drag may have hit something else, so a failure of that action, or of a check that depends on it, says nothing about the app. Report it, and run the job again with the mouse kept off the window. "between two actions" is weaker, because no button was down and the next action put the pointer back. It is printed only once per job. The note never changes a verdict, and only Sandbox runs have it: the hosted runner does not log it. |
 | "waited N s more for the pane" | The app started slowly, and the job waited for its pane, for at most 40 s. The job can still pass, so this line is the only sign of the slow start. Expect it on a busy PC. On a quiet one, or in several runs, treat it as a slowdown in the app and look at the start times in its log. |
+| "the job file was still in use" | Another program held the job's file when the Sandbox first tried to take it, so the job started a little late. It then ran in full, so the note is harmless. The late start counts toward the job's timeout. |
 | A job scores `ERRORS` | The job's script hit a PowerShell error. The error records are in its log, usually near the end. |
 | A scored run needs a second look with a changed pattern | `pwsh -File tests/ui/sandbox/run-suite.ps1 -Rescore tests/ui/out/runs/<run folder>` re-reads the logs without starting a Sandbox. |

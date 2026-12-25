@@ -175,9 +175,10 @@ function Get-Verdict([string]$Text, $Job) {
 }
 
 # The lines of a job's log that a runner repeats beside the verdict: the pointer was moved from outside,
-# or a job had to wait for the pane. They explain a result and never change it.
+# a job had to wait for the pane, or the Sandbox could not take the job's file at once. They explain a
+# result and never change it.
 function Get-RunNotes([string]$Text) {
-    @($Text -split "`r?`n" | Where-Object { $_ -cmatch '^\s*NOTE  (the pointer was moved from outside|waited [\d.,]+ s more for the pane)' } | ForEach-Object { $_.Trim() })
+    @($Text -split "`r?`n" | Where-Object { $_ -cmatch '^\s*NOTE  (the pointer was moved from outside|the job file was still in use|waited [\d.,]+ s more for the pane)' } | ForEach-Object { $_.Trim() })
 }
 
 function New-TimeoutVerdict([int]$Seconds) {
