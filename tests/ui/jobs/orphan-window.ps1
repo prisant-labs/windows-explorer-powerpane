@@ -5,6 +5,9 @@
 #   pwsh -File tests\ui\sandbox\job.ps1 -Name orphan -File tests\ui\jobs\orphan-window.ps1 -TimeoutSec 300
 # THIS JOB RESTARTS EXPLORER, so it runs last. A plain restart cannot show the bug, because it closes the
 # folder windows too. The job closes the unlisted window itself, and its last check counts what is left.
+# On 2026-12-25 the click in section 1 did nothing, and neither this log nor PowerPane's could say whether it
+# had reached the pin. So that step now notes what was under the click, and a failure saves a screenshot, the
+# pin's position after the click and PowerPane's log lines. The click and the waits are unchanged.
 . C:\PowerPaneKit\suite-lib.ps1
 
 if (-not ('OrphanWin' -as [type])) {
@@ -172,6 +175,17 @@ function Get-PinPoint([IntPtr]$Window, [string]$Name) {
     return @([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2))
 }
 
+# What a click at this point would meet: the element there, and the window in front. Read only.
+function Get-PointFacts($At) {
+    $hit = 'nothing'
+    try {
+        $c = [System.Windows.Automation.AutomationElement]::FromPoint((New-Object System.Windows.Point $At[0], $At[1])).Current
+        $hit = "$($c.ControlType.ProgrammaticName) '$($c.Name)' of process $($c.ProcessId)"
+    } catch { $hit = "unreadable: $($_.Exception.Message)" }
+    $front = [QpIn]::GetForegroundWindow()
+    return "point $($At[0]),$($At[1]) is over $hit; in front: $(Hex $front) '$([QpIn]::Txt($front))'"
+}
+
 # Two presses 100 ms apart. Invoke-Click waits longer than that after each one.
 function Invoke-DoubleClick([int]$X, [int]$Y) {
     [void][QpIn]::SetCursorPos($X, $Y); Start-Sleep -Milliseconds 120
@@ -250,13 +264,26 @@ try {
         # The same click while the window is listed. It shows that the clicks below reach the pane.
         $before = @(Get-Folders).Count
         $at = @(Get-PinPoint $window 'Apollo')
-        if ($at.Count -eq 2) { Invoke-Click $at[0] $at[1] }
+        $from = @(Read-Events).Count
+        if ($at.Count -eq 2) { Note "before the click, $(Get-PointFacts $at)"; Invoke-Click $at[0] $at[1] }
+        else { Note 'the pin Apollo was not clicked, because it has no position' }
         $clock = [Diagnostics.Stopwatch]::StartNew()
         while ([QpIn]::Txt($window) -notlike 'Apollo*' -and $clock.ElapsedMilliseconds -lt 10000) { Start-Sleep -Milliseconds 50 }
         Start-Sleep -Seconds 2
         $after = @(Get-Folders).Count
         $ready = [QpIn]::Txt($window) -like 'Apollo*'
-        Check 'while the window is listed, a pin click opens in it and opens no window' ($ready -and $after -eq $before) "title '$([QpIn]::Txt($window))', windows $before then $after"
+        $ok = $ready -and $after -eq $before
+        Check 'while the window is listed, a pin click opens in it and opens no window' $ok "title '$([QpIn]::Txt($window))', windows $before then $after"
+        if (-not $ok) {
+            # The screen first, because the second look for the pin can move the window or the pane's view.
+            Save-Screen 'orphan-00-listed-click'
+            if ($at.Count -eq 2) { Note "after the click, $(Get-PointFacts $at)" }
+            $again = @(Get-PinPoint $window 'Apollo')
+            Note "the pin Apollo was at $($at -join ','), and is now at $($again -join ',')"
+            $lines = @(Read-Events | Select-Object -Skip $from)
+            Note "$($lines.Count) lines in PowerPane's event log since the click"
+            foreach ($line in $lines) { Note "log: $line" }
+        }
     }
 
     if ($ready) {

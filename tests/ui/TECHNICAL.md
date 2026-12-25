@@ -67,7 +67,7 @@ sequenceDiagram
     H->>H: summary.md with the app-log table, then SUITE: PASS or FAIL
 ```
 
-The Sandbox maps two folders. `C:\PowerPaneKit` is read-only and holds the kit scripts and the app. `C:\PowerPaneIO` is writable and holds `inbox`, `out` and `lib`. The host drops a job into `inbox`, and the Sandbox's loop moves it to `out`, runs it, and writes `<name>.done` when it ends.
+The Sandbox maps two folders. `C:\PowerPaneKit` is read-only and holds the kit scripts and the app. `C:\PowerPaneIO` is writable and holds `inbox`, `out` and `lib`. The host drops a job into `inbox`, and the Sandbox's loop moves it to `out`, runs it, and writes `<name>.done` when it ends. When the host still holds the file and the move fails, the loop leaves the job in `inbox`, notes that once in `out\inside.log`, and tries again half a second later.
 
 The loop runs one job at a time, so a hung job would block every job after it. When a job passes its timeout, the runner records `TIMEOUT`, stops the Sandbox, starts a fresh one and goes on. `start.ps1` retries three times, ten seconds apart, because Windows can hold the staged folder for a few seconds after a Sandbox closes.
 

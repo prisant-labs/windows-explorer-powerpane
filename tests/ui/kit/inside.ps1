@@ -20,11 +20,23 @@ $info = "ready $(Get-Date -Format s)`r`n$app running: " + [bool](Get-Process $ap
 $info | Set-Content (Join-Path $out 'ready.txt')
 
 # 5. Job loop. Each job is a .ps1 file; its output goes to out\<name>.log, then out\<name>.done appears.
+# The host may still hold a file that has just appeared in the inbox, and the move then fails. Such a job
+# stays in the inbox for the next pass, without a .done file. On 2026-12-25 the loop went on after a failed
+# move and wrote .done for a job that had not run, so the suite recorded a failure 2 seconds after it sent
+# the job, and the job then ran and passed too late to count.
+$waiting = @{}
 while ($true) {
     foreach ($job in Get-ChildItem $inbox -Filter *.ps1 | Sort-Object Name) {
         $name = $job.BaseName
         $run = Join-Path $out "$name.ps1"
-        Move-Item $job.FullName $run -Force
+        try { Move-Item $job.FullName $run -Force -ErrorAction Stop }
+        catch {
+            # Once for each job, because the loop comes back every half second.
+            if (-not $waiting[$name]) { "job $name is not ready, trying again: $($_.Exception.Message)" }
+            $waiting[$name] = $true
+            continue
+        }
+        if ($waiting[$name]) { "job $name was ready on a later try"; $waiting.Remove($name) }
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $run *> (Join-Path $out "$name.log")
         Get-Date -Format s | Set-Content (Join-Path $out "$name.done")
     }
