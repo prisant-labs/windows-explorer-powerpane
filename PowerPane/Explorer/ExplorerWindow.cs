@@ -238,9 +238,9 @@ namespace PowerPane.Explorer
         private const int SilentAnswerLimitMs = 100;
 
         /// <summary>The least time between two questions to a window that did not answer. Location events
-        /// come in runs, and each one would otherwise wait out its own limit. Just under the sweep's
-        /// second, so that every sweep asks.</summary>
-        private const int SilentAskEveryMs = 900;
+        /// come in runs, and each one would otherwise wait out its own limit. This is only the fallback:
+        /// AskForAnswer hears at once when the window answers, but never from a tab that closed.</summary>
+        private const int SilentAskEveryMs = 5000;
 
         // Set while the window does not answer. The enforcer thread reads it and keeps away too.
         private volatile bool _silent;
@@ -273,12 +273,44 @@ namespace PowerPane.Explorer
                     if (!_silent) Log.Info("layout held: a tab of window " + _cabinet.ToString("X") + " does not answer.");
                     _silent = true;
                     _askedTick = Environment.TickCount;
+                    AskForAnswer(c);
                     return false;
                 }
             }
             finally { UiStep.Leave(step); }
             SetAnswering();
             return true;
+        }
+
+        // Windows calls OnAnswer on the UI thread once the tab's thread has taken the message, however long
+        // that is, and nothing waits meanwhile. A window that is busy and not hung, such as one still
+        // opening on a loaded PC, is so laid out as soon as it can be. The callback can come after the pane
+        // is gone, so it is static and finds the window by number.
+        private static readonly NM.SendAsyncProc AnswerProc = OnAnswer;
+        private static readonly Dictionary<long, ExplorerWindow> Asked = new Dictionary<long, ExplorerWindow>();
+        private static long _lastQuestion;
+        private long _question;   // this window's open question, 0 for none
+
+        private void AskForAnswer(IntPtr tab)
+        {
+            Asked.Remove(_question);   // an answer to an older question no longer matters
+            _question = ++_lastQuestion;
+            Asked[_question] = this;
+            if (!NM.SendMessageCallback(tab, NM.WM_NULL, IntPtr.Zero, IntPtr.Zero, AnswerProc, new IntPtr(_question)))
+                Asked.Remove(_question);
+        }
+
+        private static void OnAnswer(IntPtr hwnd, uint msg, IntPtr question, IntPtr result)
+        {
+            ExplorerWindow win;
+            if (!Asked.TryGetValue(question.ToInt64(), out win)) return;
+            Asked.Remove(question.ToInt64());
+            try
+            {
+                win.SetAnswering();
+                win.ApplyLayout();
+            }
+            catch (Exception ex) { Log.Error("layout after an answer", ex); } // it must not reach Windows
         }
 
         private void SetAnswering()
@@ -921,6 +953,7 @@ namespace PowerPane.Explorer
         {
             if (_disposed) return;
             _disposed = true;
+            Asked.Remove(_question);
 
             if (App.Settings != null)
             {

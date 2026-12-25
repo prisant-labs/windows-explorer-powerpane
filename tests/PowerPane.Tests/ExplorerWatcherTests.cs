@@ -304,12 +304,11 @@ namespace PowerPane.Tests
         }
 
         [Test]
-        public void AskDue_LeavesASilentWindowAlone_UntilTheNextSweep()
+        public void AskDue_LeavesASilentWindowAlone_ForFiveSeconds()
         {
             Assert.That(ExplorerWindow.AskDue(true, 1000, 1000), Is.False);
-            Assert.That(ExplorerWindow.AskDue(true, 1899, 1000), Is.False);
-            Assert.That(ExplorerWindow.AskDue(true, 1900, 1000), Is.True);
-            Assert.That(ExplorerWindow.AskDue(true, 2000, 1000), Is.True, "the sweep runs every second");
+            Assert.That(ExplorerWindow.AskDue(true, 5999, 1000), Is.False);
+            Assert.That(ExplorerWindow.AskDue(true, 6000, 1000), Is.True);
         }
 
         [Test]
@@ -317,7 +316,7 @@ namespace PowerPane.Tests
         {
             int asked = int.MaxValue - 100;
             Assert.That(ExplorerWindow.AskDue(true, unchecked(asked + 200), asked), Is.False);
-            Assert.That(ExplorerWindow.AskDue(true, unchecked(asked + 1000), asked), Is.True);
+            Assert.That(ExplorerWindow.AskDue(true, unchecked(asked + 5000), asked), Is.True);
         }
 
         [Test]
