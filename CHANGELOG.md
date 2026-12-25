@@ -5,6 +5,7 @@
 ### Fixed
 - A settings file that starts with a byte-order mark, which some editors and scripts add, is now read when PowerPane starts. Before, PowerPane started with the default settings instead, and the next change in Settings replaced the file ([#385](https://github.com/prisant-labs/windows-explorer-powerpane/issues/385)).
 - A settings file that PowerPane cannot read is no longer lost. PowerPane still starts with the default settings, but it now says so, and it keeps the old file as `settings.json.unreadable` when it saves new settings ([#385](https://github.com/prisant-labs/windows-explorer-powerpane/issues/385)).
+- PowerPane no longer stops answering while an Explorer window is hung with its content out of place. Before, every pane was frozen until that window recovered. The hung window is now left alone, and is put right once it answers ([#399](https://github.com/prisant-labs/windows-explorer-powerpane/issues/399)).
 
 ## [4.10.1] - 2026-12-24
 

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using NUnit.Framework;
 using PowerPane.Explorer;
 using PowerPane.Interop;
+using PowerPane.Services;
 
 namespace PowerPane.Tests
 {
@@ -293,6 +294,37 @@ namespace PowerPane.Tests
             int elapsed = unchecked(now - first);
             Assert.That(elapsed, Is.EqualTo(201));
             Assert.That(ExplorerWindow.HoldForReadiness(true, 0, elapsed), Is.True);
+        }
+
+        // A window that does not answer (#399).
+        [Test]
+        public void AskDue_AsksAWindowThatAnswers_EveryTime()
+        {
+            Assert.That(ExplorerWindow.AskDue(false, 1000, 1000), Is.True);
+        }
+
+        [Test]
+        public void AskDue_LeavesASilentWindowAlone_UntilTheNextSweep()
+        {
+            Assert.That(ExplorerWindow.AskDue(true, 1000, 1000), Is.False);
+            Assert.That(ExplorerWindow.AskDue(true, 1899, 1000), Is.False);
+            Assert.That(ExplorerWindow.AskDue(true, 1900, 1000), Is.True);
+            Assert.That(ExplorerWindow.AskDue(true, 2000, 1000), Is.True, "the sweep runs every second");
+        }
+
+        [Test]
+        public void AskDue_StaysRightAcrossATickCountWrap()
+        {
+            int asked = int.MaxValue - 100;
+            Assert.That(ExplorerWindow.AskDue(true, unchecked(asked + 200), asked), Is.False);
+            Assert.That(ExplorerWindow.AskDue(true, unchecked(asked + 1000), asked), Is.True);
+        }
+
+        [Test]
+        public void AnswerLimit_StaysUnderAFreeze_AndIsShorterForASilentWindow()
+        {
+            Assert.That(ExplorerWindow.AnswerLimit(false), Is.LessThan(UiFreezeWatch.LimitMs));
+            Assert.That(ExplorerWindow.AnswerLimit(true), Is.LessThan(ExplorerWindow.AnswerLimit(false)));
         }
 
         // Strip detection (#346): the decision is pure; the measuring is not tested.

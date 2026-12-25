@@ -71,6 +71,7 @@ namespace PowerPane.Interop
         public static extern IntPtr SendMessageTimeout(IntPtr hWnd, int Msg, IntPtr wParam, IntPtr lParam,
             uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
 
+        public const int WM_NULL = 0x0000;   // does nothing, so an answer only shows that the thread runs
         public const uint SMTO_NORMAL = 0x0000;
         public const uint SMTO_ABORTIFHUNG = 0x0002;
 
