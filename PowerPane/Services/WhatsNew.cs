@@ -22,16 +22,16 @@ namespace PowerPane.Services
         }
 
         /// <summary>The version these lines describe, spelled as its release tag spells it after the "v".</summary>
-        public const string Version = "4.10.0";
+        public const string Version = "4.10.1";
 
         public static readonly Item[] Items =
         {
-            new Item("Snapshots",
-                "Settings, Backup & restore can save your settings, groups and pins inside PowerPane, and go back to them from a list."),
-            new Item("Saved for you",
-                "PowerPane takes a snapshot by itself when a new version first starts and before you import a file. It keeps the newest ten of its own."),
-            new Item("Export and Import",
-                "The buttons for a settings file have new names. A file that is damaged or not PowerPane's no longer changes your settings."),
+            new Item("Groups in OneDrive",
+                "Duplicate profile, and copying a group to another profile, no longer leave out groups and tabs that are in OneDrive."),
+            new Item("Signing out after a restore",
+                "Restored settings are saved before PowerPane closes, even when old groups are still going to the Recycle Bin."),
+            new Item("Failed moves and copies",
+                "Settings says so when a group cannot be moved or copied to another profile, and no half copy is left behind."),
         };
     }
 }

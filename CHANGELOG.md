@@ -1,9 +1,9 @@
 # Changelog
 
-## [Unreleased]
+## [4.10.1] - 2026-12-24
 
 ### Fixed
-- **Duplicate profile** and copying a group to another profile no longer leave out groups and tabs that are in OneDrive. Before, a duplicated profile could come out empty. The originals were never changed ([#406](https://github.com/prisant-labs/windows-explorer-powerpane/issues/406)).
+- **Duplicate profile** and copying a group to another profile no longer leave out groups and tabs that are in a cloud-synced folder. Before, a duplicated profile could come out empty. The originals were never changed ([#406](https://github.com/prisant-labs/windows-explorer-powerpane/issues/406)).
 - Moving or copying a group to another profile in Settings now says so when it fails. A copy that fails partway no longer leaves half a group behind ([#406](https://github.com/prisant-labs/windows-explorer-powerpane/issues/406)).
 - Signing out of Windows, or closing PowerPane, while a restored snapshot's old groups are still going to the Recycle Bin no longer risks losing the restored settings. They are now saved first ([#407](https://github.com/prisant-labs/windows-explorer-powerpane/issues/407)).
 
