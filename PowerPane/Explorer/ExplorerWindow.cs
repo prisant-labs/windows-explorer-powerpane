@@ -222,6 +222,104 @@ namespace PowerPane.Explorer
             return ticksSinceFirstVisible < ReadyGraceMs;
         }
 
+        // ---- a window that does not answer (#399) ------------------------------------------------------
+        // SetWindowPos on Explorer's tab waits for the thread that owns it. When that thread was hung with
+        // its tab out of place, PowerPane's UI thread waited too, for 11 seconds in a test, and every other
+        // pane with it. So the tab is asked for a sign of life first, with a time limit. IsHungAppWindow
+        // cannot answer that: it still said no after 6.5 seconds. SWP_ASYNCWINDOWPOS would not wait, but a
+        // move that lands late undoes a newer layout.
+
+        /// <summary>How long a tab may take to answer before its window is left alone. Under the 500 ms
+        /// that the freeze watch counts as a freeze.</summary>
+        private const int AnswerLimitMs = 250;
+
+        /// <summary>The same for a window that did not answer the last time, so that a long hang costs the
+        /// UI thread little.</summary>
+        private const int SilentAnswerLimitMs = 100;
+
+        /// <summary>The least time between two questions to a window that did not answer. Location events
+        /// come in runs, and each one would otherwise wait out its own limit. This is only the fallback:
+        /// AskForAnswer hears at once when the window answers, but never from a tab that closed.</summary>
+        private const int SilentAskEveryMs = 5000;
+
+        // Set while the window does not answer. The enforcer thread reads it and keeps away too.
+        private volatile bool _silent;
+        private int _askedTick;   // when it was last asked in vain, UI thread only
+
+        internal static int AnswerLimit(bool silent) { return silent ? SilentAnswerLimitMs : AnswerLimitMs; }
+
+        /// <summary>Whether to ask a window now. Unchecked subtraction keeps it right across a TickCount
+        /// wrap.</summary>
+        internal static bool AskDue(bool silent, int nowTick, int askedTick)
+        {
+            return !silent || unchecked(nowTick - askedTick) >= SilentAskEveryMs;
+        }
+
+        /// <summary>True when every tab that has to move answers. Otherwise the whole pass must be skipped:
+        /// a pane moved without its tabs would cover Explorer's content.</summary>
+        private bool ContentAnswers(int x, int y, int cx, int cy)
+        {
+            if (!AskDue(_silent, Environment.TickCount, _askedTick)) return false;
+            string step = UiStep.Enter("layout");
+            try
+            {
+                foreach (var c in _passHosts)
+                {
+                    if (!NeedsMove(c, x, y, cx, cy)) continue;
+                    IntPtr ignored;
+                    // A tab that closed since the walk fails at once, and is no sign of a hang.
+                    if (NM.SendMessageTimeout(c, NM.WM_NULL, IntPtr.Zero, IntPtr.Zero, NM.SMTO_ABORTIFHUNG,
+                            (uint)AnswerLimit(_silent), out ignored) != IntPtr.Zero || !NM.IsWindow(c)) continue;
+                    if (!_silent) Log.Info("layout held: a tab of window " + _cabinet.ToString("X") + " does not answer.");
+                    _silent = true;
+                    _askedTick = Environment.TickCount;
+                    AskForAnswer(c);
+                    return false;
+                }
+            }
+            finally { UiStep.Leave(step); }
+            SetAnswering();
+            return true;
+        }
+
+        // Windows calls OnAnswer on the UI thread once the tab's thread has taken the message, however long
+        // that is, and nothing waits meanwhile. A window that is busy and not hung, such as one still
+        // opening on a loaded PC, is so laid out as soon as it can be. The callback can come after the pane
+        // is gone, so it is static and finds the window by number.
+        private static readonly NM.SendAsyncProc AnswerProc = OnAnswer;
+        private static readonly Dictionary<long, ExplorerWindow> Asked = new Dictionary<long, ExplorerWindow>();
+        private static long _lastQuestion;
+        private long _question;   // this window's open question, 0 for none
+
+        private void AskForAnswer(IntPtr tab)
+        {
+            Asked.Remove(_question);   // an answer to an older question no longer matters
+            _question = ++_lastQuestion;
+            Asked[_question] = this;
+            if (!NM.SendMessageCallback(tab, NM.WM_NULL, IntPtr.Zero, IntPtr.Zero, AnswerProc, new IntPtr(_question)))
+                Asked.Remove(_question);
+        }
+
+        private static void OnAnswer(IntPtr hwnd, uint msg, IntPtr question, IntPtr result)
+        {
+            ExplorerWindow win;
+            if (!Asked.TryGetValue(question.ToInt64(), out win)) return;
+            Asked.Remove(question.ToInt64());
+            try
+            {
+                win.SetAnswering();
+                win.ApplyLayout();
+            }
+            catch (Exception ex) { Log.Error("layout after an answer", ex); } // it must not reach Windows
+        }
+
+        private void SetAnswering()
+        {
+            if (!_silent) return;
+            _silent = false;
+            Log.Info("layout goes on for window " + _cabinet.ToString("X") + ".");
+        }
+
         private void ApplyLayoutPass()
         {
             if (_applying || _host == null) return;
@@ -253,6 +351,22 @@ namespace PowerPane.Explorer
                 if (!NM.IsWindowVisible(_cabinet)) return;
                 if (!_seenVisible) { _seenVisible = true; _firstVisibleTick = Environment.TickCount; }
                 if (HoldForReadiness(true, top, unchecked(Environment.TickCount - _firstVisibleTick))) return;
+            }
+
+            int contentH = h - top;
+            // Before anything of ours is shown or moved, the first showing included. A drag moves only the
+            // pane, which is our own window, so it needs no answer.
+            bool yielding = Yielding;
+            if (!yielding)
+            {
+                if (AllContentPlaced(_passHosts, width, top, w - width, contentH)) SetAnswering();
+                else if (!ContentAnswers(width, top, w - width, contentH)) return;
+                // Waiting for an answer lets other messages in, and one of them can have closed the window.
+                if (_disposed || _host == null) return;
+            }
+
+            if (!_ready)
+            {
                 _ready = true;
                 // Place the strip before revealing it, so it never flashes at its creation spot.
                 NM.SetWindowPos(_host.Handle, NM.HWND_TOP, 0, top, width, Math.Max(0, h - top), NM.SWP_NOACTIVATE);
@@ -262,14 +376,13 @@ namespace PowerPane.Explorer
             }
 
             _contentTop = top;
-            int contentH = h - top;
 
             // During a drag, leave Explorer's tabs where Explorer puts them and only keep the pane itself
             // the right size and on top. The pane is our own window, so moving it fights nothing. Once
             // the drag has changed the window's size, Explorer's tab sits at the left edge, so a pane
             // still showing would cover Explorer's tree: hide it for the rest of the drag, but only
             // while that tree is showing (see HidesForDrag).
-            if (Yielding)
+            if (yielding)
             {
                 // The size test runs first, so a title-bar move never walks Explorer's child windows.
                 bool sizeChanged = w != _dragStartW || h != _dragStartH;
@@ -718,6 +831,7 @@ namespace PowerPane.Explorer
             if (_disposed || host == IntPtr.Zero) return;
             if (!_ready) return; // nothing is shifted or shown until the window is presented
             if (_applying || Yielding) return;
+            if (_silent) return; // a move would hold this thread until the window recovers (#399)
             if (!NM.IsWindow(_cabinet)) return;
 
             NM.RECT client;
@@ -839,6 +953,7 @@ namespace PowerPane.Explorer
         {
             if (_disposed) return;
             _disposed = true;
+            Asked.Remove(_question);
 
             if (App.Settings != null)
             {
