@@ -44,9 +44,10 @@ try {
 
     # The notes a runner repeats beside a verdict, and that they leave the verdict alone.
     $noted = @('PASS  one', 'NOTE  the pointer was moved from outside during a drag: left at 1,2, found at 3,4',
-        '  NOTE  waited 14.5 s more for the pane: found', 'waited 0.1 s more for the pane: found', 'NOTE  something else', 'RESULT: PASS') -join "`r`n"
+        '  NOTE  waited 14.5 s more for the pane: found', 'waited 0.1 s more for the pane: found',
+        'NOTE  the job file was still in use, so the job started 1.5 s late: in use', 'NOTE  something else', 'RESULT: PASS') -join "`r`n"
     $notes = @(Get-RunNotes $noted)
-    Test-Case 'a runner repeats the pointer note and a long wait, and nothing else' ($notes.Count -eq 2 -and $notes[0] -like '*during a drag*' -and $notes[1] -like 'NOTE  waited 14.5 s*') ($notes -join ' / ')
+    Test-Case 'a runner repeats the pointer note, a long wait and a late start, and nothing else' ($notes.Count -eq 3 -and $notes[0] -like '*during a drag*' -and $notes[1] -like 'NOTE  waited 14.5 s*' -and $notes[2] -like 'NOTE  the job file*') ($notes -join ' / ')
     Test-Case 'a log without notes, or an empty one, gives none' (@(Get-RunNotes 'PASS  one').Count -eq 0 -and @(Get-RunNotes '').Count -eq 0)
     $plain = [pscustomobject]@{ FailPattern = ''; PassPattern = ''; KnownPattern = '' }
     $v = Get-Verdict $noted $plain

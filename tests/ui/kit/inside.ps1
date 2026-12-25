@@ -23,7 +23,8 @@ $info | Set-Content (Join-Path $out 'ready.txt')
 # The host may still hold a file that has just appeared in the inbox, and the move then fails. Such a job
 # stays in the inbox for the next pass, without a .done file. On 2026-12-25 the loop went on after a failed
 # move and wrote .done for a job that had not run, so the suite recorded a failure 2 seconds after it sent
-# the job, and the job then ran and passed too late to count.
+# the job, and the job then ran and passed too late to count. The job's own log says when this happened,
+# because the suite keeps that log and repeats the note beside the verdict.
 $waiting = @{}
 while ($true) {
     foreach ($job in Get-ChildItem $inbox -Filter *.ps1 | Sort-Object Name) {
@@ -31,13 +32,18 @@ while ($true) {
         $run = Join-Path $out "$name.ps1"
         try { Move-Item $job.FullName $run -Force -ErrorAction Stop }
         catch {
-            # Once for each job, because the loop comes back every half second.
-            if (-not $waiting[$name]) { "job $name is not ready, trying again: $($_.Exception.Message)" }
-            $waiting[$name] = $true
+            if (-not $waiting[$name]) { $waiting[$name] = @{ Since = Get-Date; Why = $_.Exception.Message } }
             continue
         }
-        if ($waiting[$name]) { "job $name was ready on a later try"; $waiting.Remove($name) }
-        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $run *> (Join-Path $out "$name.log")
+        $note = @()
+        if ($waiting[$name]) {
+            $late = [Math]::Round(((Get-Date) - $waiting[$name].Since).TotalSeconds, 1)
+            $note = "NOTE  the job file was still in use, so the job started $late s late: $($waiting[$name].Why)"
+            $waiting.Remove($name)
+        }
+        # Starts the log again even without a note, because a job sent twice uses the same name.
+        $note > (Join-Path $out "$name.log")
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $run *>> (Join-Path $out "$name.log")
         Get-Date -Format s | Set-Content (Join-Path $out "$name.done")
     }
     Start-Sleep -Milliseconds 500
