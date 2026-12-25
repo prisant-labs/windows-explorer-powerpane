@@ -66,6 +66,9 @@ namespace PowerPane.Services
         private byte[] _pendingBytes;
         private long _generation;
         private bool _lastWriteFailed;
+        // Set while settings.json still holds a file that Load could not read, so the write that replaces
+        // it keeps it. Load sets it on the caller's thread, and the write job clears it (#385).
+        private volatile bool _keepOldFile;
 
         public SettingsStore()
             : this(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PowerPane"),
@@ -124,11 +127,8 @@ namespace PowerPane.Services
                 {
                     // Kept as read, for the snapshot a new version takes before its own changes (#402).
                     _loadedBytes = File.ReadAllBytes(_file);
-                    using (var ms = new MemoryStream(_loadedBytes))
-                    {
-                        var ser = new DataContractJsonSerializer(typeof(AppSettings));
-                        Current = (AppSettings)ser.ReadObject(ms);
-                    }
+                    // Not ReadSettings: a file cut down by hand may have no "groupsPath", and it still loads.
+                    Current = Parse(_loadedBytes);
                 }
                 if (Current == null) Current = AppSettings.CreateDefault();
                 Current.Normalize();
@@ -136,7 +136,11 @@ namespace PowerPane.Services
             }
             catch (Exception ex)
             {
-                Log.Error("settings load failed, using defaults", ex);
+                _onError("settings load failed, using defaults", ex);
+                // The next save used to put the defaults over the file, and the profiles and choices in it
+                // were gone (#385). It is kept by that save and not here, because pin mode loads the same
+                // file in a process of its own, and a file that was only locked may be readable by then.
+                LoadFailed = _keepOldFile = true;
                 Current = AppSettings.CreateDefault();
                 Current.Normalize();
                 Current.LoadActiveToTop();
@@ -247,8 +251,31 @@ namespace PowerPane.Services
             Directory.CreateDirectory(_dir);
             var tmp = _file + ".tmp";
             File.WriteAllBytes(tmp, bytes);
-            if (File.Exists(_file)) File.Replace(tmp, _file, null);
+            if (File.Exists(_file)) File.Replace(tmp, _file, _keepOldFile ? FreeKeptName() : null);
             else File.Move(tmp, _file);
+            _keepOldFile = false; // only after a write that worked, so a failed one keeps the file next time
+        }
+
+        /// <summary>True when <see cref="Load"/> found a settings.json that it could not read, and started
+        /// on the defaults. The app tells the user (#385).</summary>
+        internal bool LoadFailed { get; private set; }
+
+        /// <summary>The name a file that could not be read is kept under, beside settings.json.</summary>
+        internal const string KeptFileName = "settings.json.unreadable";
+
+        internal const string LoadFailedTitle = "PowerPane could not read its settings";
+
+        /// <summary>Windows 11 shows four lines of about 32 characters and cuts off the rest.</summary>
+        internal const string LoadFailedText = "It started with default settings. Your old file is kept as " + KeptFileName +
+            ". Click to open Settings.";
+
+        // File.Replace overwrites an existing backup, so a second damaged file gets a number instead.
+        private string FreeKeptName()
+        {
+            var first = Path.Combine(_dir, KeptFileName);
+            var name = first;
+            for (int n = 2; File.Exists(name) || Directory.Exists(name); n++) name = first + "-" + n;
+            return name;
         }
 
         /// <summary>Wait up to <see cref="FlushTimeout"/> for the newest Save() to reach settings.json.
@@ -336,10 +363,20 @@ namespace PowerPane.Services
         /// writes a top-level "groupsPath". Throws when it is not JSON.</summary>
         internal static AppSettings ReadSettings(byte[] bytes)
         {
-            int start = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
-            if (!HasGroupsPath(bytes, start)) return null;
+            return HasGroupsPath(bytes, AfterMark(bytes)) ? Parse(bytes) : null;
+        }
+
+        private static AppSettings Parse(byte[] bytes)
+        {
+            int start = AfterMark(bytes);
             using (var ms = new MemoryStream(bytes, start, bytes.Length - start))
                 return (AppSettings)new DataContractJsonSerializer(typeof(AppSettings)).ReadObject(ms);
+        }
+
+        /// <summary>Where the JSON begins: after a UTF-8 byte-order mark, when there is one.</summary>
+        private static int AfterMark(byte[] bytes)
+        {
+            return bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
         }
 
         private static bool HasGroupsPath(byte[] bytes, int start)

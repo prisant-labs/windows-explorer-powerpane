@@ -217,6 +217,126 @@ namespace PowerPane.Tests
             }
         }
 
+        // ---- a settings.json that cannot be read (#385) ----------------------
+
+        private const string Damaged = "{\"groupsPath\":\"C:\\\\Demo";
+        private static string SettingsFile(TempDir temp) { return Path.Combine(temp.Path, "settings.json"); }
+        private static string Kept(TempDir temp) { return Path.Combine(temp.Path, SettingsStore.KeptFileName); }
+
+        [Test]
+        public void Load_SkipsAByteOrderMark()
+        {
+            using (var temp = new TempDir())
+            {
+                Seed(temp, 15);
+                var json = File.ReadAllText(SettingsFile(temp));
+                File.WriteAllText(SettingsFile(temp), json, new System.Text.UTF8Encoding(true));
+                Assert.That(File.ReadAllBytes(SettingsFile(temp))[0], Is.EqualTo(0xEF), "the file starts with the mark");
+                var errors = new List<string>();
+                var store = new SettingsStore(temp.Path, null, (m, ex) => errors.Add(m));
+
+                store.Load();
+
+                Assert.That(errors, Is.Empty);
+                Assert.That(store.LoadFailed, Is.False);
+                Assert.That(store.Current.RecentsMaxCount, Is.EqualTo(15));
+                store.Save();
+                Assert.That(File.Exists(Kept(temp)), Is.False);
+            }
+        }
+
+        [Test]
+        public void Load_StillTakesAFileWithoutAGroupsPath()
+        {
+            using (var temp = new TempDir())
+            {
+                File.WriteAllText(SettingsFile(temp), "{\"sidebarWidthPx\":300}");
+                var store = new SettingsStore(temp.Path, null, (m, ex) => { });
+                store.Load();
+                Assert.That(store.LoadFailed, Is.False);
+            }
+        }
+
+        [Test]
+        public void Load_ThatFails_LeavesTheFileUntilTheFirstSaveKeepsIt()
+        {
+            using (var temp = new TempDir())
+            {
+                File.WriteAllText(SettingsFile(temp), Damaged);
+                var errors = new List<string>();
+                var store = new SettingsStore(temp.Path, null, (m, ex) => errors.Add(m));
+
+                store.Load();
+                Assert.That(store.LoadFailed, Is.True);
+                Assert.That(errors, Is.EqualTo(new[] { "settings load failed, using defaults" }));
+                Assert.That(File.ReadAllText(SettingsFile(temp)), Is.EqualTo(Damaged));
+
+                store.Current.RecentsMaxCount = 36;
+                store.Save();
+                Assert.That(File.ReadAllText(Kept(temp)), Is.EqualTo(Damaged));
+                Assert.That(RecentsOnDisk(temp.Path), Is.EqualTo(36));
+
+                store.Save();
+                Assert.That(Directory.GetFiles(temp.Path, SettingsStore.KeptFileName + "*").Length, Is.EqualTo(1), "a readable file is not kept");
+            }
+        }
+
+        [Test]
+        public void Load_ThatFailsAgain_DoesNotReplaceTheFileKeptBefore()
+        {
+            using (var temp = new TempDir())
+            {
+                File.WriteAllText(Kept(temp), "the first one");
+                File.WriteAllText(SettingsFile(temp), Damaged);
+                var store = new SettingsStore(temp.Path, null, (m, ex) => { });
+                store.Load();
+                store.Save();
+                Assert.That(File.ReadAllText(Kept(temp)), Is.EqualTo("the first one"));
+                Assert.That(File.ReadAllText(Kept(temp) + "-2"), Is.EqualTo(Damaged));
+            }
+        }
+
+        [Test]
+        public void Load_ThatFails_KeepsTheFileWhenTheFirstWriteFailsToo()
+        {
+            using (var temp = new TempDir())
+            {
+                File.WriteAllText(SettingsFile(temp), Damaged);
+                var store = new SettingsStore(temp.Path, null, (m, ex) => { });
+                store.Load();
+                var blocked = Path.Combine(temp.Path, "settings.json.tmp");
+                Directory.CreateDirectory(blocked);   // makes the write fail
+                store.Save();
+                Assert.That(File.ReadAllText(SettingsFile(temp)), Is.EqualTo(Damaged));
+
+                Directory.Delete(blocked);
+                store.Save();
+                Assert.That(File.ReadAllText(Kept(temp)), Is.EqualTo(Damaged));
+            }
+        }
+
+        [Test]
+        public void Load_OfALockedFile_KeepsItWhenItIsReplaced()
+        {
+            using (var temp = new TempDir())
+            {
+                Seed(temp, 15);
+                var before = File.ReadAllBytes(SettingsFile(temp));
+                var store = new SettingsStore(temp.Path, null, (m, ex) => { });
+                using (File.Open(SettingsFile(temp), FileMode.Open, FileAccess.Read, FileShare.None)) store.Load();
+                Assert.That(store.LoadFailed, Is.True);
+                store.Save();
+                Assert.That(File.ReadAllBytes(Kept(temp)), Is.EqualTo(before));
+            }
+        }
+
+        [Test]
+        public void LoadFailedNotice_FitsInATrayBalloon()
+        {
+            Assert.That(SettingsStore.LoadFailedTitle.Length, Is.LessThanOrEqualTo(63));
+            Assert.That(SettingsStore.LoadFailedText.Length, Is.LessThanOrEqualTo(4 * 32), "Windows 11 cuts off a longer text");
+        }
+
         [Test]
         public void ImportFrom_IsNotOverwrittenByAnOlderQueuedWrite()
         {

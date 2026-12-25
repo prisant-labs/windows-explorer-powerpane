@@ -94,7 +94,9 @@ if (Test-Path $settingsPath) {
     $j = Get-Content $settingsPath -Raw | ConvertFrom-Json
     foreach ($f in 'pinHotkeys', 'pinHotkeyModifiers') { if ($j.PSObject.Properties[$f]) { $j.PSObject.Properties.Remove($f) } }
     foreach ($p in @($j.profiles)) { if ($p -and $p.PSObject.Properties['pinHotkeys']) { $p.PSObject.Properties.Remove('pinHotkeys') } }
-    $j | ConvertTo-Json -Depth 20 | Set-Content $settingsPath -Encoding UTF8
+    # Without a byte-order mark, which Set-Content adds here. Builds before 4.10.2 cannot read the mark, and
+    # this job then ran on default settings instead of on this file (#385).
+    [IO.File]::WriteAllText($settingsPath, ($j | ConvertTo-Json -Depth 20), (New-Object Text.UTF8Encoding $false))
 }
 if (Test-Path $script:GroupsDir) { Remove-Item $script:GroupsDir -Recurse -Force }
 foreach ($n in 'Apollo', 'Borealis', 'Contoso', 'Start') { New-Item -ItemType Directory -Force "C:\Demo\Sort\$n" | Out-Null }

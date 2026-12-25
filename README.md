@@ -328,6 +328,8 @@ Groups are stored as ordinary folders: a **group** is a folder under `Groups\`, 
 
 **Snapshots** under **Settings > Backup & restore** are copies of your settings and of every profile's groups and pins, in the `Snapshots` folder beside `Groups`. Restoring one replaces all of them, and saves your current setup first unless you clear the box. The groups that were replaced go to the Recycle Bin, if their drive has one. PowerPane also takes a snapshot by itself when a new version first starts and before you import a settings file, and keeps the newest ten of those. A snapshot leaves out the passwords of remote drives and the folders set with **Always start here**. It is on the same disk as your setup, so it is not a backup against a failed disk.
 
+If PowerPane cannot read `settings.json` when it starts, it says so and uses the default settings. When it next saves, it keeps the old file beside the new one as `settings.json.unreadable`. That file can hold remote-drive passwords as plain text, as `settings.json` does, so delete it once you no longer need it.
+
 ### Privacy
 
 - **No cloud sync**: everything stays on your computer

@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- A settings file that starts with a byte-order mark, which some editors and scripts add, is now read when PowerPane starts. Before, PowerPane started with the default settings instead, and the next change in Settings replaced the file ([#385](https://github.com/prisant-labs/windows-explorer-powerpane/issues/385)).
+- A settings file that PowerPane cannot read is no longer lost. PowerPane still starts with the default settings, but it now says so, and it keeps the old file as `settings.json.unreadable` when it saves new settings ([#385](https://github.com/prisant-labs/windows-explorer-powerpane/issues/385)).
+
 ## [4.10.1] - 2026-12-24
 
 ### Fixed
