@@ -267,22 +267,22 @@ namespace PowerPane.Tests
         [Test]
         public void HoldForReadiness_Hidden_AlwaysHolds()
         {
-            Assert.That(ExplorerWindow.HoldForReadiness(false, 80, 100000), Is.True);
-            Assert.That(ExplorerWindow.HoldForReadiness(false, 0, 0), Is.True);
+            Assert.That(ExplorerWindow.HoldForReadiness(false, 80, 100000, false), Is.True);
+            Assert.That(ExplorerWindow.HoldForReadiness(false, 0, 0, false), Is.True);
         }
 
         [Test]
         public void HoldForReadiness_VisibleWithRealTop_ProceedsAtOnce()
         {
-            Assert.That(ExplorerWindow.HoldForReadiness(true, 1, 0), Is.False);
+            Assert.That(ExplorerWindow.HoldForReadiness(true, 1, 0, true), Is.False);
         }
 
         [Test]
         public void HoldForReadiness_VisibleNoTop_HoldsOnlyWithinGrace()
         {
-            Assert.That(ExplorerWindow.HoldForReadiness(true, 0, 0), Is.True);
-            Assert.That(ExplorerWindow.HoldForReadiness(true, 0, 4999), Is.True);
-            Assert.That(ExplorerWindow.HoldForReadiness(true, 0, 5000), Is.False);
+            Assert.That(ExplorerWindow.HoldForReadiness(true, 0, 0, false), Is.True);
+            Assert.That(ExplorerWindow.HoldForReadiness(true, 0, 4999, false), Is.True);
+            Assert.That(ExplorerWindow.HoldForReadiness(true, 0, 5000, false), Is.False);
         }
 
         [Test]
@@ -293,7 +293,25 @@ namespace PowerPane.Tests
             int now = unchecked(int.MinValue + 100);
             int elapsed = unchecked(now - first);
             Assert.That(elapsed, Is.EqualTo(201));
-            Assert.That(ExplorerWindow.HoldForReadiness(true, 0, elapsed), Is.True);
+            Assert.That(ExplorerWindow.HoldForReadiness(true, 0, elapsed, false), Is.True);
+        }
+
+        // A toolbar that Explorer lays out late (#403). The sizes are those a Windows 11 window went through.
+        [Test]
+        public void HoldForReadiness_WaitsLongerForAToolbar_ButNotForever()
+        {
+            Assert.That(ExplorerWindow.HoldForReadiness(true, 0, 5000, true), Is.True);
+            Assert.That(ExplorerWindow.HoldForReadiness(true, 0, 29999, true), Is.True);
+            Assert.That(ExplorerWindow.HoldForReadiness(true, 0, 30000, true), Is.False, "a window that never gets one still gets a pane");
+        }
+
+        [Test]
+        public void ToolbarStateOf_TellsALaidOutToolbarFromTheOthers()
+        {
+            Assert.That(ExplorerWindow.ToolbarStateOf(false, 0, 0, 1656), Is.EqualTo(ExplorerWindow.ToolbarState.Pending), "just created");
+            Assert.That(ExplorerWindow.ToolbarStateOf(true, 0, 1656, 1656), Is.EqualTo(ExplorerWindow.ToolbarState.Pending), "still over the whole window");
+            Assert.That(ExplorerWindow.ToolbarStateOf(true, 2, 134, 1656), Is.EqualTo(ExplorerWindow.ToolbarState.LaidOut));
+            Assert.That(ExplorerWindow.ToolbarStateOf(true, 0, 0, 1696), Is.EqualTo(ExplorerWindow.ToolbarState.Hidden), "full screen");
         }
 
         // A window that does not answer (#399).
