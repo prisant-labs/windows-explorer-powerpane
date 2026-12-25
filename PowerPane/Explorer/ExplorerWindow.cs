@@ -21,6 +21,7 @@ namespace PowerPane.Explorer
     internal sealed class ExplorerWindow : IDisposable
     {
         private const string TabClass = "ShellTabWindowClass";
+        private const string ToolbarClass = "Microsoft.UI.Content.DesktopChildSiteBridge"; // Windows 11
 
         private readonly IntPtr _cabinet;
         private readonly Action<string> _navOverride;
@@ -209,17 +210,57 @@ namespace PowerPane.Explorer
         /// ready anyway.</summary>
         private const int ReadyGraceMs = 5000;
 
+        /// <summary>The same for a window with tabs whose toolbar has not been laid out. On a busy PC that
+        /// took 10 to 12 seconds, and a pane shown before it covers the place where the toolbar will be
+        /// (#403).</summary>
+        private const int ToolbarGraceMs = 30000;
+
         /// <summary>True when the first layout pass should hold: the window is not visible, or it is
         /// visible with no content top measured and the grace has not run out. The grace counts from
         /// the first pass that found the window visible, not from attach, because Windows 11 preloads
         /// Explorer windows hidden, sometimes for hours, and a grace counted from attach was already
         /// spent when such a window first showed, so it could accept a top of 0 (#356). The caller
         /// subtracts ticks with unchecked arithmetic, so a wrapped TickCount stays small and positive.</summary>
-        internal static bool HoldForReadiness(bool visible, int top, int ticksSinceFirstVisible)
+        internal static bool HoldForReadiness(bool visible, int top, int ticksSinceFirstVisible, bool toolbarPending)
         {
             if (!visible) return true;
             if (top > 0) return false;
-            return ticksSinceFirstVisible < ReadyGraceMs;
+            return ticksSinceFirstVisible < (toolbarPending ? ToolbarGraceMs : ReadyGraceMs);
+        }
+
+        internal enum ToolbarState { None, Pending, Hidden, LaidOut }
+
+        /// <summary>What a toolbar window's place says. Explorer makes it as tall as the whole client area,
+        /// and shrinks it to its real height as it lays the window out. In full screen its height is 0.</summary>
+        internal static ToolbarState ToolbarStateOf(bool visible, int y, int height, int clientHeight)
+        {
+            if (!visible) return ToolbarState.Pending;
+            if (height <= 0) return ToolbarState.Hidden;
+            return y + height < clientHeight ? ToolbarState.LaidOut : ToolbarState.Pending;
+        }
+
+        /// <summary>Reads Explorer's own toolbar, which PowerPane never moves. bottom is where the content
+        /// starts, and is 0 unless the toolbar is laid out.</summary>
+        private ToolbarState ReadToolbar(NM.RECT client, out int bottom)
+        {
+            bottom = 0;
+            var bar = NM.FindWindowEx(_cabinet, IntPtr.Zero, ToolbarClass, null);
+            NM.RECT r;
+            if (bar == IntPtr.Zero || !NM.GetWindowRect(bar, out r)) return ToolbarState.None;
+            var tl = new NM.POINT { X = r.Left, Y = r.Top };
+            NM.ScreenToClient(_cabinet, ref tl);
+            var state = ToolbarStateOf(NM.IsWindowVisible(bar), tl.Y, r.Height, client.Height);
+            if (state == ToolbarState.LaidOut) bottom = tl.Y + r.Height;
+            return state;
+        }
+
+        /// <summary>True when a window with tabs has no toolbar yet, or one that is not laid out.</summary>
+        private bool ToolbarPending(NM.RECT client)
+        {
+            if (!_tabbed) return false;
+            int bottom;
+            var state = ReadToolbar(client, out bottom);
+            return state == ToolbarState.None || state == ToolbarState.Pending;
         }
 
         // ---- a window that does not answer (#399) ------------------------------------------------------
@@ -350,7 +391,8 @@ namespace PowerPane.Explorer
             {
                 if (!NM.IsWindowVisible(_cabinet)) return;
                 if (!_seenVisible) { _seenVisible = true; _firstVisibleTick = Environment.TickCount; }
-                if (HoldForReadiness(true, top, unchecked(Environment.TickCount - _firstVisibleTick))) return;
+                if (HoldForReadiness(true, top, unchecked(Environment.TickCount - _firstVisibleTick),
+                        top <= 0 && ToolbarPending(client))) return;
             }
 
             int contentH = h - top;
@@ -365,6 +407,9 @@ namespace PowerPane.Explorer
                 if (_disposed || _host == null) return;
             }
 
+            // Before _ready, which lets the enforcer in. It places the window by this field, and it used to
+            // read the 0 measured at attach and move the tabs back over the toolbar (#403).
+            _contentTop = top;
             if (!_ready)
             {
                 _ready = true;
@@ -374,8 +419,6 @@ namespace PowerPane.Explorer
                 LogPaneShown();
                 try { OnFirstShown?.Invoke(); } catch { } // brief hold-burst while Explorer settles the new window
             }
-
-            _contentTop = top;
 
             // During a drag, leave Explorer's tabs where Explorer puts them and only keep the pane itself
             // the right size and on top. The pane is our own window, so moving it fights nothing. Once
@@ -911,6 +954,9 @@ namespace PowerPane.Explorer
                 }
             }
             catch { }
+            // PowerPane moves the tabs itself, so a 0 read from them can be its own earlier mistake, which
+            // would then confirm itself on every pass. The toolbar is Explorer's alone (#403).
+            if (best == 0) ReadToolbar(client, out best);
             return best;
         }
 
