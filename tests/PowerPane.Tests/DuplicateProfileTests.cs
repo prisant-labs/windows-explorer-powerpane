@@ -260,6 +260,95 @@ namespace PowerPane.Tests
             }
         }
 
+        // ---- a move to a profile on another drive (#418) -------------------------
+
+        // A second drive is simulated, and a plain delete inside the temporary folder stands in for the
+        // Recycle Bin, as in SendTabToProfileTests.
+        private static readonly Func<string, string, bool> OtherDrive = (a, b) => false;
+
+        [Test]
+        public void MoveGroupFolder_ToAnotherDrive_CopiesTheWholeGroupThenRemovesTheOriginal()
+        {
+            using (var temp = new TempDir())
+            {
+                var group = Path.Combine(temp.Path, "Work", "03_Projects");
+                var added = new DateTime(2026, 3, 4, 5, 6, 7, DateTimeKind.Utc);
+                Shortcut(Path.Combine(group, "01_Apollo"), "001_Reports.lnk", added);
+                File.WriteAllText(Path.Combine(group, "01_Apollo", ".pane-sort"), "recent");
+                File.WriteAllText(Path.Combine(group, "01_Apollo", ".pane-style"), "style");
+                Directory.CreateDirectory(Path.Combine(group, "02_Empty"));
+                var home = Path.Combine(temp.Path, "Home");
+                Directory.CreateDirectory(Path.Combine(home, "01_Existing"));
+                var before = Tree(group);
+                var removed = new List<string>();
+
+                Assert.That(GroupStore.MoveGroupFolder(group, home, OtherDrive, p => { removed.Add(p); Directory.Delete(p, true); }), Is.True);
+
+                var moved = Path.Combine(home, "02_Projects");
+                Assert.That(Tree(moved), Is.EqualTo(before), "every tab, pin and marker arrives");
+                Assert.That(File.GetCreationTimeUtc(Path.Combine(moved, "01_Apollo", "001_Reports.lnk")), Is.EqualTo(added), "a tab sorted by Recently added keeps its order");
+                Assert.That(removed, Is.EqualTo(new[] { group }));
+                Assert.That(Directory.Exists(group), Is.False);
+            }
+        }
+
+        [Test]
+        public void MoveGroupFolder_ToAnotherDrive_AFailurePartWay_KeepsTheOriginalAndLeavesNothing()
+        {
+            using (var temp = new TempDir())
+            {
+                var group = Path.Combine(temp.Path, "Work", "01_Projects");
+                Shortcut(Path.Combine(group, "01_Apollo"), "001_Reports.lnk", DateTime.UtcNow);
+                var held = Shortcut(Path.Combine(group, "02_Borealis"), "001_Plans.lnk", DateTime.UtcNow);
+                var home = Path.Combine(temp.Path, "Home");
+                var before = Tree(group);
+                var removed = new List<string>();
+
+                using (new FileStream(held, FileMode.Open, FileAccess.Read, FileShare.None))
+                    Assert.That(GroupStore.MoveGroupFolder(group, home, OtherDrive, removed.Add), Is.False);
+
+                Assert.That(removed, Is.Empty);
+                Assert.That(Tree(group), Is.EqualTo(before));
+                Assert.That(Directory.GetDirectories(home), Is.Empty);
+            }
+        }
+
+        [Test]
+        public void MoveGroupFolder_ToAnotherDrive_IntoTheGroupItself_IsRefused()
+        {
+            using (var temp = new TempDir())
+            {
+                var group = Path.Combine(temp.Path, "Work", "01_Projects");
+                Shortcut(Path.Combine(group, "01_Apollo"), "001_Reports.lnk", DateTime.UtcNow);
+                var before = Tree(group);
+                var removed = new List<string>();
+
+                Assert.That(GroupStore.MoveGroupFolder(group, Path.Combine(group, "Inner"), OtherDrive, removed.Add), Is.False);
+
+                Assert.That(removed, Is.Empty);
+                Assert.That(Tree(group), Is.EqualTo(before));
+            }
+        }
+
+        [Test]
+        public void MoveGroupFolder_OnTheSameDrive_NeverCopiesOrRecycles()
+        {
+            using (var temp = new TempDir())
+            {
+                var group = Path.Combine(temp.Path, "Work", "01_Projects");
+                Shortcut(Path.Combine(group, "01_Apollo"), "001_Reports.lnk", DateTime.UtcNow);
+                var home = Path.Combine(temp.Path, "Home");
+                var before = Tree(group);
+                var removed = new List<string>();
+
+                Assert.That(GroupStore.MoveGroupFolder(group, home, null, removed.Add), Is.True, "the real drive check sees one drive");
+
+                Assert.That(removed, Is.Empty);
+                Assert.That(Directory.Exists(group), Is.False);
+                Assert.That(Tree(Path.Combine(home, "01_Projects")), Is.EqualTo(before));
+            }
+        }
+
         [Test]
         public void CopyGroupsRoot_StillSkipsAJunctionThatPointsBackUpTheTree()
         {

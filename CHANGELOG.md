@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- Moving a group to a profile whose groups are on another drive now works. Before, it always failed, and the group stayed where it was. The original goes to the Recycle Bin once the whole group has been copied ([#418](https://github.com/prisant-labs/windows-explorer-powerpane/issues/418)).
+
 ## [4.10.2] - 2026-12-26
 
 ### Fixed
