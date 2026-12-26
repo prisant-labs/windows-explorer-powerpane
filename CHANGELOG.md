@@ -7,6 +7,7 @@
 - A settings file that PowerPane cannot read is no longer lost. PowerPane still starts with the default settings, but it now says so, and it keeps the old file as `settings.json.unreadable` when it saves new settings ([#385](https://github.com/prisant-labs/windows-explorer-powerpane/issues/385)).
 - PowerPane no longer stops answering while an Explorer window is hung with its content out of place. Before, every pane was frozen until that window recovered. The hung window is now left alone, and is put right once it answers ([#399](https://github.com/prisant-labs/windows-explorer-powerpane/issues/399)).
 - On a very busy PC, the pane and the file list no longer cover a new Explorer window's tabs, address bar and command bar. The pane now waits for the toolbar, and a window that was placed too high is put right ([#403](https://github.com/prisant-labs/windows-explorer-powerpane/issues/403)).
+- Moving a group to a profile whose groups are on another drive now works. Before, it always failed, and the group stayed where it was. The original goes to the Recycle Bin once the whole group has been copied ([#418](https://github.com/prisant-labs/windows-explorer-powerpane/issues/418)).
 
 ## [4.10.1] - 2026-12-24
 

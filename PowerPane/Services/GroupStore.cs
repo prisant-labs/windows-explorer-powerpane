@@ -1746,11 +1746,28 @@ namespace PowerPane.Services
         /// when it did not move, with the reason logged if something went wrong.</summary>
         public static bool MoveGroupFolder(string groupFolder, string destExpandedRoot)
         {
+            return MoveGroupFolder(groupFolder, destExpandedRoot, null, null);
+        }
+
+        /// <summary>A folder cannot be renamed from one drive to another, so a move between drives copies
+        /// the group and then recycles the original (#418), as <see cref="TabToRoot"/> does for one tab.
+        /// The original goes only once the whole copy is there. When Windows refuses to recycle it, it
+        /// stays, because the group twice is better than a group erased for good. <paramref name="sameVolume"/>
+        /// and <paramref name="removeSource"/> are for tests.</summary>
+        internal static bool MoveGroupFolder(string groupFolder, string destExpandedRoot,
+            Func<string, string, bool> sameVolume, Action<string> removeSource)
+        {
             try
             {
                 if (string.IsNullOrEmpty(groupFolder) || !Directory.Exists(groupFolder)) return false;
-                Directory.CreateDirectory(destExpandedRoot);
                 if (string.Equals(Path.GetDirectoryName(groupFolder), destExpandedRoot.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) return false;
+                if (!(sameVolume ?? SameVolume)(groupFolder, destExpandedRoot))
+                {
+                    if (!CopyGroupFolder(groupFolder, destExpandedRoot)) return false;
+                    (removeSource ?? RecycleOnly)(groupFolder);
+                    return true;
+                }
+                Directory.CreateDirectory(destExpandedRoot);
                 int o; string name; Split(Path.GetFileName(groupFolder), out o, out name);
                 var dest = UniqueDir(destExpandedRoot, NextOrderInRoot(destExpandedRoot), name);
                 Directory.Move(groupFolder, dest);
