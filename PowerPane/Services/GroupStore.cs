@@ -881,6 +881,64 @@ namespace PowerPane.Services
             return _groups.FirstOrDefault(g => string.Equals(DisplayName(g), Sanitize(name), StringComparison.OrdinalIgnoreCase)) ?? created;
         }
 
+        /// <summary>Copies a group and puts the copy right after it (#419). The copy keeps every tab,
+        /// pin, sort mode, icon and colour, and is named "Projects copy", then "Projects copy 2". The pane
+        /// shows a group of one tab by its tab's name, so that tab takes the new name too. A group of
+        /// several tabs shows only their names, so they keep them and just the folder gets the new name.
+        /// Returns the copy, or null when nothing was copied.</summary>
+        public PinnedGroup DuplicateGroup(PinnedGroup group)
+        {
+            if (group == null || StaleGroup(group.FolderPath)) return null;
+            // Matched by path against the current scan, for the same reason as MoveGroup (#75).
+            var ordered = _groups.ToList();
+            int idx = ordered.FindIndex(g => string.Equals(g.FolderPath, group.FolderPath, StringComparison.OrdinalIgnoreCase));
+            if (idx < 0) return null;
+            var source = ordered[idx];
+            bool oneTab = source.Tabs.Count == 1;
+            var name = oneTab
+                ? CopyNameFor(DisplayName(source), "Group", ordered.Select(DisplayName))
+                : CopyNameFor(source.Name, "Group", ordered.Select(g => g.Name));
+            string made;
+            try { made = CopyGroupBeside(source.FolderPath, name, oneTab); }
+            catch (Exception ex) { OnError("duplicate a group", ex); return null; }
+            // The reorder reads only the folder and the name, and its scan finds the rest of the copy.
+            // When it fails, it puts every group back, and the copy stays at the end.
+            ordered.Insert(idx + 1, new PinnedGroup { Name = name, FolderPath = made });
+            ReorderGroups(ordered);
+            var placed = Path.Combine(Path.GetDirectoryName(made), (idx + 2).ToString("00") + "_" + name);
+            return _groups.FirstOrDefault(g => string.Equals(g.FolderPath, placed, StringComparison.OrdinalIgnoreCase))
+                ?? _groups.FirstOrDefault(g => string.Equals(g.FolderPath, made, StringComparison.OrdinalIgnoreCase));
+        }
+
+        /// <summary>The disk work behind <see cref="DuplicateGroup"/>: copies the group folder to the end
+        /// of its own groups folder. The whole group arrives or none of it, and a failure is thrown.
+        /// With <paramref name="renameTab"/>, the copy's only tab folder takes the new name as well; a
+        /// group with no tab folder yet has none to rename.</summary>
+        internal static string CopyGroupBeside(string groupFolder, string name, bool renameTab)
+        {
+            var root = Path.GetDirectoryName(groupFolder);
+            var dest = UniqueDir(root, NextOrderInRoot(root), name);
+            try
+            {
+                CopyDir(groupFolder, dest);
+                var tabs = renameTab ? Directory.GetDirectories(dest) : new string[0];
+                if (tabs.Length == 1)
+                {
+                    var renamed = Path.Combine(dest, "01_" + name);
+                    if (!string.Equals(tabs[0], renamed, StringComparison.OrdinalIgnoreCase)) Directory.Move(tabs[0], renamed);
+                }
+                return dest;
+            }
+            catch { RemovePartialCopy(dest); throw; }
+        }
+
+        // The name of a copy, as the store would write it. A folder named only with a number has no name.
+        private static string CopyNameFor(string name, string fallback, IEnumerable<string> taken)
+        {
+            name = Sanitize(name);
+            return SettingsStore.CopyName(string.IsNullOrWhiteSpace(name) ? fallback : name, taken);
+        }
+
         public void DeleteGroup(PinnedGroup group)
         {
             if (group == null || StaleGroup(group.FolderPath)) return;
@@ -1019,6 +1077,43 @@ namespace PowerPane.Services
                 if (!string.Equals(dest, tab.FolderPath, StringComparison.OrdinalIgnoreCase))
                     Directory.Move(tab.FolderPath, dest);
             });
+        }
+
+        /// <summary>Copies a tab within its group and puts the copy right after it (#419). The copy keeps
+        /// every pin, the sort mode, the icon and the colour, and is named "Drafts copy", then "Drafts
+        /// copy 2", so no two tabs of the group share a name. The selected tab stays selected. Returns the
+        /// copy, or null when nothing was copied.</summary>
+        public PinnedTab DuplicateTab(PinnedGroup group, PinnedTab tab)
+        {
+            if (group == null || tab == null || StaleGroup(group.FolderPath) || Stale(tab.FolderPath)) return null;
+            // An implicit tab is the group folder itself, which cannot be copied into itself.
+            if (IsGroupFolder(tab.FolderPath)) return null;
+            // Matched by path against the current scan, for the same reason as MoveGroup (#75).
+            var current = _groups.FirstOrDefault(g => string.Equals(g.FolderPath, group.FolderPath, StringComparison.OrdinalIgnoreCase));
+            if (current == null) return null;
+            var ordered = current.Tabs.ToList();
+            int idx = ordered.FindIndex(t => string.Equals(t.FolderPath, tab.FolderPath, StringComparison.OrdinalIgnoreCase));
+            if (idx < 0) return null;
+            var name = CopyNameFor(ordered[idx].Name, "Tab", ordered.Select(t => t.Name));
+            string made;
+            try { made = CopyTabBeside(ordered[idx].FolderPath, name); }
+            catch (Exception ex) { OnError("duplicate a tab", ex); return null; }
+            // The reorder reads only the folder and the name, and its scan reads the copy's pins. When it
+            // fails, it puts every tab back, and the copy stays at the end.
+            ordered.Insert(idx + 1, new PinnedTab { Name = name, FolderPath = made });
+            ReorderTabs(current, ordered);
+            var after = _groups.FirstOrDefault(g => string.Equals(g.FolderPath, current.FolderPath, StringComparison.OrdinalIgnoreCase));
+            return after == null ? null : after.Tabs.FirstOrDefault(t => string.Equals(t.Name, name, StringComparison.OrdinalIgnoreCase));
+        }
+
+        /// <summary>The disk work behind <see cref="DuplicateTab"/>: copies the tab folder to the end of
+        /// its own group. The whole tab arrives or none of it, and a failure is thrown.</summary>
+        internal static string CopyTabBeside(string tabFolder, string name)
+        {
+            var parent = Path.GetDirectoryName(tabFolder);
+            var dest = UniqueDir(parent, NextTabOrder(parent), name);
+            try { CopyDir(tabFolder, dest); return dest; }
+            catch { RemovePartialCopy(dest); throw; }
         }
 
         public void DeleteTab(PinnedGroup group, PinnedTab tab)

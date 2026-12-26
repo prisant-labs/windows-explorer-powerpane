@@ -2040,6 +2040,8 @@ namespace PowerPane.Tests
                 { "sort a tab", (f, s) => s.SetPinSort(s.Groups[0].Tabs[0], PinSortMode.Name) },
                 { "give a tab an icon", (f, s) => s.SetTabStyle(s.Groups[0].Tabs[0], TabStyleField.Icon, "folder") },
                 { "add a tab", (f, s) => s.AddTab(s.Groups[0], "New", select: true) },
+                { "duplicate a tab", (f, s) => s.DuplicateTab(s.Groups[0], s.Groups[0].Tabs[0]) },
+                { "duplicate a group", (f, s) => s.DuplicateGroup(s.Groups[0]) },
                 { "reorder tabs", (f, s) => s.ReorderTabs(s.Groups[0], s.Groups[0].Tabs.AsEnumerable().Reverse().ToList()) },
                 { "reorder groups", (f, s) => s.ReorderGroups(s.Groups.Reverse().ToList()) },
                 { "merge groups", (f, s) => s.MergeGroups(s.Groups[1], s.Groups[0]) }

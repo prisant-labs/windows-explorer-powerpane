@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Added
+- **Duplicate tab** and **Duplicate group**, in the right-click menus of a tab and a group. The copy goes right after the original and keeps every pin, the order, the sort mode, the icon and the colour. It is named "Projects copy", then "Projects copy 2". A copied group with several tabs keeps their names, because the pane shows such a group by its tabs. A copy that fails partway leaves nothing behind ([#419](https://github.com/prisant-labs/windows-explorer-powerpane/issues/419)).
+
 ### Fixed
 - Moving a group to a profile whose groups are on another drive now works. Before, it always failed, and the group stayed where it was. The original goes to the Recycle Bin once the whole group has been copied ([#418](https://github.com/prisant-labs/windows-explorer-powerpane/issues/418)).
 
