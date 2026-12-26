@@ -263,6 +263,7 @@ PowerPane sits alongside Windows' built-in navigation pane rather than replacing
 - Drag a group, tab, or pin to reorder it
 - Drag one group onto another to merge their tabs
 - Drag a tab into empty space to split it into a new group
+- Right-click a tab and choose **Duplicate tab**, or a group and choose **Duplicate group**, to get a copy right after it, with the same pins in the same order and the same sorting, icon and colour. The copy is named "Projects copy", so a project's group can be the starting point for the next one
 - Right-click a tab and choose **Sort pins** to order its pins A to Z or by when they were added
 - Right-click a pin and choose **Pin to top** to keep it above the tab's other pins. A pin mark shows at the right of its row. Drag a pin into or out of the pinned rows to pin or unpin it, or choose **Unpin from top**
 - Right-click a group or section header to rename it

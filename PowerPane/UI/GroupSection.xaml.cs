@@ -1137,6 +1137,7 @@ namespace PowerPane.UI
                 menu.Items.Add(BuildSortMenu(group.Tabs[0]));
                 AddStyleMenus(menu, group.Tabs[0]);
             }
+            menu.Items.Add(Item("Duplicate group", () => App.Groups.PostEdit(store => store.DuplicateGroup(group))));
             menu.Items.Add(Item("Move up", () => App.Groups.PostEdit(store => store.MoveGroup(group, -1))));
             menu.Items.Add(Item("Move down", () => App.Groups.PostEdit(store => store.MoveGroup(group, +1))));
             menu.Items.Add(new Separator());
@@ -1157,6 +1158,7 @@ namespace PowerPane.UI
             menu.Items.Add(BuildSortMenu(tab));
             AddStyleMenus(menu, tab);
             menu.Items.Add(new Separator());
+            menu.Items.Add(Item("Duplicate tab", () => App.Groups.PostEdit(store => store.DuplicateTab(group, tab))));
             menu.Items.Add(Item("Move tab left", () => App.Groups.PostEdit(store => store.MoveTab(group, tab, -1))));
             menu.Items.Add(Item("Move tab right", () => App.Groups.PostEdit(store => store.MoveTab(group, tab, +1))));
             menu.Items.Add(Item("Make tab its own group", () => App.Groups.PostEdit(store => store.MoveTabToNewGroup(group, tab))));
