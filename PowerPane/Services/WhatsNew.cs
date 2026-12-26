@@ -22,16 +22,16 @@ namespace PowerPane.Services
         }
 
         /// <summary>The version these lines describe, spelled as its release tag spells it after the "v".</summary>
-        public const string Version = "4.10.1";
+        public const string Version = "4.10.2";
 
         public static readonly Item[] Items =
         {
-            new Item("Groups in OneDrive",
-                "Duplicate profile, and copying a group to another profile, no longer leave out groups and tabs that are in OneDrive."),
-            new Item("Signing out after a restore",
-                "Restored settings are saved before PowerPane closes, even when old groups are still going to the Recycle Bin."),
-            new Item("Failed moves and copies",
-                "Settings says so when a group cannot be moved or copied to another profile, and no half copy is left behind."),
+            new Item("Settings that could not be read",
+                "A settings file saved with a byte-order mark now loads. One that cannot be read is kept as settings.json.unreadable, and PowerPane says so."),
+            new Item("Hung Explorer windows",
+                "A hung Explorer window whose content is out of place no longer freezes every pane."),
+            new Item("New windows on a busy PC",
+                "The pane no longer covers a new Explorer window's tabs and address bar while Explorer is still laying them out."),
         };
     }
 }
