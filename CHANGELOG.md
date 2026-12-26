@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [4.10.2] - 2026-12-25
 
 ### Fixed
 - A settings file that starts with a byte-order mark, which some editors and scripts add, is now read when PowerPane starts. Before, PowerPane started with the default settings instead, and the next change in Settings replaced the file ([#385](https://github.com/prisant-labs/windows-explorer-powerpane/issues/385)).
