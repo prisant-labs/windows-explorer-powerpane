@@ -22,5 +22,5 @@ using System.Windows;
     ResourceDictionaryLocation.None,
     ResourceDictionaryLocation.SourceAssembly)]
 
-[assembly: AssemblyVersion("4.10.1.0")]
-[assembly: AssemblyFileVersion("4.10.1.0")]
+[assembly: AssemblyVersion("4.10.2.0")]
+[assembly: AssemblyFileVersion("4.10.2.0")]
