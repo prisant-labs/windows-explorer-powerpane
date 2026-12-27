@@ -22,16 +22,18 @@ namespace PowerPane.Services
         }
 
         /// <summary>The version these lines describe, spelled as its release tag spells it after the "v".</summary>
-        public const string Version = "4.10.2";
+        public const string Version = "4.11.0";
 
         public static readonly Item[] Items =
         {
-            new Item("Settings that could not be read",
-                "A settings file saved with a byte-order mark now loads. One that cannot be read is kept as settings.json.unreadable, and PowerPane says so."),
-            new Item("Hung Explorer windows",
-                "A hung Explorer window whose content is out of place no longer freezes every pane."),
-            new Item("New windows on a busy PC",
-                "The pane no longer covers a new Explorer window's tabs and address bar while Explorer is still laying them out."),
+            new Item("Hide a tab",
+                "Hide tab, in a tab's right-click menu, takes a tab out of the pane without deleting it. A switch under Groups & profiles in Settings shows it again."),
+            new Item("Duplicate a tab or a group",
+                "The right-click menus can copy a tab or a group, with its pins, order, sorting, icon and colour."),
+            new Item("Collapsed groups stay collapsed",
+                "Reordering, adding or duplicating a group no longer opens the collapsed groups below it."),
+            new Item("Moving a group to another drive",
+                "A group can now be moved to a profile whose groups are on another drive."),
         };
     }
 }
