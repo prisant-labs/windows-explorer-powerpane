@@ -69,7 +69,7 @@ sequenceDiagram
 
 The Sandbox maps two folders. `C:\PowerPaneKit` is read-only and holds the kit scripts and the app. `C:\PowerPaneIO` is writable and holds `inbox`, `out` and `lib`. The host drops a job into `inbox`, and the Sandbox's loop moves it to `out`, runs it, and writes `<name>.done` when it ends. When the host still holds the file and the move fails, the loop leaves the job in `inbox` and tries again half a second later, and the job's log starts with a note that says so.
 
-The loop runs one job at a time, so a hung job would block every job after it. When a job passes its timeout, the runner records `TIMEOUT`, stops the Sandbox, starts a fresh one and goes on. `start.ps1` retries three times, ten seconds apart, because Windows can hold the staged folder for a few seconds after a Sandbox closes.
+The loop runs one job at a time, so a hung job would block every job after it. When a job passes its timeout, the runner records `TIMEOUT`, stops the Sandbox, starts a fresh one and goes on. `start.ps1` retries three times, ten seconds apart, because Windows can hold the staged folder for a few seconds after a Sandbox closes. `stop.ps1` returns only when no `WindowsSandbox*` process is left, or after 120 seconds: a Sandbox opened while the last one is still closing only shows "only one instance", and `start.ps1` then waits its whole 240 seconds for nothing.
 
 ### How a runner run differs
 
