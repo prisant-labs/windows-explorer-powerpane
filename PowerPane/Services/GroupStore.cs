@@ -83,6 +83,11 @@ namespace PowerPane.Services
         /// they make on purpose stays out of the log (#381).</summary>
         internal Action<string, Exception> OnError = Log.Error;
 
+        /// <summary>Told which group folders a reorder renamed, as (old folder, new folder) pairs, so the
+        /// open state saved for each folder can follow it (#423). Only the running app sets it, because the
+        /// saved state is a file of the user's.</summary>
+        internal Action<IList<KeyValuePair<string, string>>> GroupFoldersMoved;
+
         /// <summary>How many scans have started (#381).</summary>
         internal int ScanCount { get; private set; }
 
@@ -1013,9 +1018,25 @@ namespace PowerPane.Services
                         Path.Combine(parent, (i + 1).ToString("00") + "_" + g.Name)));
                 }
                 TwoPhaseRename(plan, isDir: true);
+                FollowMovedGroups(MovesOf(plan));   // before the scan, which reads the selected tabs
             }
             catch (Exception ex) { Log.Error("ReorderGroups failed", ex); }
             ScanOnce(); RaiseChanged();
+        }
+
+        /// <summary>Lets each group's selected tab and open state follow its folder after a reorder
+        /// (#423). Both are kept by the folder's path, and its name starts with the group's position.</summary>
+        internal void FollowMovedGroups(IList<KeyValuePair<string, string>> moves)
+        {
+            if (moves == null || moves.Count == 0) return;
+            lock (_gate) UiStateStore.MoveKeys(_activeTabs, moves);
+            var moved = GroupFoldersMoved;
+            if (moved != null) moved(moves);
+        }
+
+        private static List<KeyValuePair<string, string>> MovesOf(List<Tuple<string, string, string>> plan)
+        {
+            return plan.Select(step => new KeyValuePair<string, string>(step.Item1, step.Item3)).ToList();
         }
 
         // Move every tab of source into dest, then delete source (drag a group onto a group).
@@ -1909,8 +1930,9 @@ namespace PowerPane.Services
 
         /// <summary>Reorder the group folders under one profile's expanded root (drag-to-reorder within a
         /// profile's own group list in the settings page). Static and root-based like the other
-        /// cross-profile helpers above, so it works on any profile column, active or not.</summary>
-        public static void ReorderGroupFolders(string expandedRoot, List<string> orderedFolders)
+        /// cross-profile helpers above, so it works on any profile column, active or not. Returns the
+        /// (old folder, new folder) pairs for <see cref="FollowMovedGroups"/>, or none when it failed.</summary>
+        public static List<KeyValuePair<string, string>> ReorderGroupFolders(string expandedRoot, List<string> orderedFolders)
         {
             try
             {
@@ -1923,8 +1945,9 @@ namespace PowerPane.Services
                         Path.Combine(expandedRoot, (i + 1).ToString("00") + "_" + name)));
                 }
                 TwoPhaseRename(plan, isDir: true);
+                return MovesOf(plan);
             }
-            catch (Exception ex) { Log.Error("ReorderGroupFolders failed", ex); }
+            catch (Exception ex) { Log.Error("ReorderGroupFolders failed", ex); return new List<KeyValuePair<string, string>>(); }
         }
 
         private static int NextOrderInRoot(string root)
