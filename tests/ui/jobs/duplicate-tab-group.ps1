@@ -1,6 +1,6 @@
 ﻿# Suite job: Duplicate tab and Duplicate group from their right-click menus (#419). Each copy lands right
 # after its original, with its pins in order and its sort and style markers. A second copy is numbered,
-# and a restart keeps the order.
+# and a restart keeps the order. A collapsed group below a duplicated one stays collapsed (#423).
 #   pwsh -File tests\ui\sandbox\job.ps1 -Name duptab -File tests\ui\jobs\duplicate-tab-group.ps1 -TimeoutSec 300
 . C:\PowerPaneKit\helpers.ps1
 . C:\PowerPaneIO\lib\pane.ps1
@@ -81,18 +81,23 @@ Wait-Stored $tabDir $want
 Check 'the second copy is named copy 2, right after Alpha' ((Stored-Folders $tabDir) -eq $want) (Stored-Folders $tabDir)
 
 '== 3. duplicate a group with one tab =='
+Check 'collapse Last' (Click-Pane 'Last') ''
+Start-Sleep -Seconds 1
+Check 'Last is collapsed' (-not (Has-Pane 'Papaya' 1)) ''
 Check 'choose Duplicate group on Solo' (Choose 'Solo' 'Duplicate group' 'duptab-04-group-menu') ''
 $want = '01_Tablab | 02_Solo | 03_Solo copy | 04_Last'
 Wait-Stored $script:GroupsDir $want
 Check 'the copy is right after Solo on disk' ((Stored-Folders $script:GroupsDir) -eq $want) (Stored-Folders $script:GroupsDir)
 Check 'the pane shows Solo copy between Solo and Last' ((Shown-Headers) -eq 'Solo | Solo copy | Last') (Shown-Headers)
 Check 'the copy has the pin' ((Stored-Files "$script:GroupsDir\03_Solo copy\01_Solo copy") -eq '001_Mango.lnk') (Stored-Files "$script:GroupsDir\03_Solo copy\01_Solo copy")
+Check 'Last is still collapsed with its new number' (-not (Has-Pane 'Papaya' 2)) ''
 Save-ExplorerWindow 'duptab-05-after-group'
 
 '== 4. a restart keeps the order =='
 Stop-Pane
 Start-Pane -Shows 'Solo copy'
 Check 'Solo copy is still between Solo and Last' ((Shown-Headers) -eq 'Solo | Solo copy | Last') (Shown-Headers)
+Check 'Last is still collapsed after a restart' (-not (Has-Pane 'Papaya' 2)) ''
 Check 'the tab copies are still on disk' ((Stored-Folders $tabDir) -eq '01_Alpha | 02_Alpha copy 2 | 03_Alpha copy | 04_Bravo') (Stored-Folders $tabDir)
 Save-ExplorerWindow 'duptab-06-after-restart'
 

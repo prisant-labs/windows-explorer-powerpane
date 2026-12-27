@@ -66,6 +66,52 @@ namespace PowerPane.Tests
             Assert.That(File.Exists(_file + ".tmp"), Is.False);
         }
 
+        private static KeyValuePair<string, string> Move(string from, string to)
+        {
+            return new KeyValuePair<string, string>(from, to);
+        }
+
+        [Test]
+        public void MoveKeys_SwapsTwoEntries_AndWritesOnce()
+        {
+            var posted = new List<Action>();
+            var store = Make(posted.Add);
+            store.SetExpanded("group:01_Projects", false);
+            store.SetExpanded("group:02_Projects", true);
+            posted[0]();
+            posted.Clear();
+
+            store.MoveKeys(new[] { Move("group:01_Projects", "group:02_Projects"), Move("group:02_Projects", "group:01_Projects") });
+
+            Assert.That(store.GetExpanded("group:02_Projects", true), Is.False);
+            Assert.That(store.GetExpanded("group:01_Projects", false), Is.True);
+            Assert.That(posted.Count, Is.EqualTo(1));
+            posted[0]();
+            CollectionAssert.AreEquivalent(new[] { "group:01_Projects|1", "group:02_Projects|0" }, File.ReadAllLines(_file));
+        }
+
+        [Test]
+        public void MoveKeys_AGroupWithNoEntry_DoesNotTakeOverAnOldOne()
+        {
+            var store = Make(null);
+            store.SetExpanded("group:03_Projects copy", false);   // left by a group deleted since
+
+            store.MoveKeys(new[] { Move("group:05_Projects copy", "group:03_Projects copy") });
+
+            Assert.That(store.GetExpanded("group:03_Projects copy", true), Is.True);
+        }
+
+        [Test]
+        public void MoveKeys_WithNothingToMove_WritesNothing()
+        {
+            var posted = new List<Action>();
+            var store = Make(posted.Add);
+
+            store.MoveKeys(new[] { Move("group:01_Projects", "group:01_Projects"), Move("group:02_Archive", "group:03_Archive") });
+
+            Assert.That(posted, Is.Empty);
+        }
+
         [Test]
         public void ToggleDuringAWrite_SchedulesAnotherPass()
         {

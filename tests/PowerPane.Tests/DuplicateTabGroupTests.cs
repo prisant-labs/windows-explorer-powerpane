@@ -264,6 +264,47 @@ namespace PowerPane.Tests
             }
         }
 
+        // ---- what a reorder keeps (#423) -----------------------------------------
+
+        [Test]
+        public void ReorderingGroups_KeepsTheSelectedTab_AndReportsEveryMove()
+        {
+            using (var f = new Fixture())
+            {
+                var moves = new List<KeyValuePair<string, string>>();
+                f.Store.GroupFoldersMoved = m => moves.AddRange(m);
+                f.Store.SetActiveTab(f.Group("Archive"), 1);
+
+                f.Store.DuplicateGroup(f.Group("Projects"));
+
+                Assert.That(f.Group("Archive").Active.Name, Is.EqualTo("Reports"), "after a duplicate above it");
+                Assert.That(moves, Does.Contain(new KeyValuePair<string, string>(f.In("02_Archive"), f.In("03_Archive"))));
+                Assert.That(moves, Does.Contain(new KeyValuePair<string, string>(f.In("03_Zephyr"), f.In("04_Zephyr"))));
+
+                f.Store.MoveGroup(f.Group("Archive"), -1);
+                Assert.That(f.Group("Archive").Active.Name, Is.EqualTo("Reports"), "after a move");
+
+                f.Store.CreateGroupAfter(f.Group("Projects"), "Hermes");
+                Assert.That(f.Group("Archive").Active.Name, Is.EqualTo("Reports"), "after a new group above it");
+            }
+        }
+
+        [Test]
+        public void ReorderGroupFolders_ReturnsTheMoves_ForTheStoreToFollow()
+        {
+            using (var f = new Fixture())
+            {
+                f.Store.SetActiveTab(f.Group("Archive"), 1);
+
+                f.Store.FollowMovedGroups(GroupStore.ReorderGroupFolders(f.Root,
+                    new List<string> { f.In("02_Archive"), f.In("01_Projects"), f.In("03_Zephyr") }));
+                f.Store.ScanOnce();
+
+                Assert.That(f.Store.Groups.Select(g => g.Name), Is.EqualTo(new[] { "Archive", "Projects", "Zephyr" }));
+                Assert.That(f.Group("Archive").Active.Name, Is.EqualTo("Reports"));
+            }
+        }
+
         [Test]
         public void Duplicate_AfterAProfileSwitch_CopiesNothing()
         {

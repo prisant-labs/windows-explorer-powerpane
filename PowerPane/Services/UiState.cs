@@ -44,6 +44,16 @@ namespace PowerPane.Services
         /// toggles becomes one write and the caller never waits on the disk (#359).</summary>
         public static void SetExpanded(string key, bool value) { Store.SetExpanded(key, value); }
 
+        /// <summary>Keeps each group's open state when a reorder renames the group folders (#423).
+        /// <paramref name="moves"/> holds one (old folder, new folder) pair for each group.</summary>
+        internal static void MoveGroups(IList<KeyValuePair<string, string>> moves)
+        {
+            if (moves == null) return;
+            var keys = new List<KeyValuePair<string, string>>(moves.Count);
+            foreach (var m in moves) keys.Add(new KeyValuePair<string, string>("group:" + m.Key, "group:" + m.Value));
+            Store.MoveKeys(keys);
+        }
+
         /// <summary>Waits a bounded time for the newest choice to reach uistate.txt, for app exit and
         /// session end, where the writer's background thread would otherwise be dropped with a write
         /// still queued (#359). Never call it from the writer itself or while holding a lock.</summary>
@@ -129,6 +139,46 @@ namespace PowerPane.Services
                 _idle.Reset();
             }
             _writer.Request();
+        }
+
+        /// <summary>Moves entries to new keys as one step, and writes the file once, or not at all when
+        /// nothing changed (#423).</summary>
+        internal void MoveKeys(IList<KeyValuePair<string, string>> moves)
+        {
+            lock (_gate)
+            {
+                EnsureLoaded();
+                if (!MoveKeys(_map, moves)) return;
+                _generation++;
+                _idle.Reset();
+            }
+            _writer.Request();
+        }
+
+        /// <summary>Moves entries from each pair's first key to its second (#423). Every old value is read
+        /// before any is written, because two groups with one name can swap folders. A new key whose old
+        /// key had no entry loses the one it had, which belonged to another group. Returns whether the map
+        /// changed.</summary>
+        internal static bool MoveKeys<T>(IDictionary<string, T> map, IList<KeyValuePair<string, string>> moves)
+        {
+            if (map == null || moves == null) return false;
+            bool changed = false;
+            var found = new List<KeyValuePair<string, T>>();
+            var real = new List<KeyValuePair<string, string>>();
+            foreach (var m in moves)
+            {
+                if (string.Equals(m.Key, m.Value, StringComparison.OrdinalIgnoreCase)) continue;
+                real.Add(m);
+                T value;
+                if (map.TryGetValue(m.Key, out value)) found.Add(new KeyValuePair<string, T>(m.Value, value));
+            }
+            foreach (var m in real)
+            {
+                if (map.Remove(m.Key)) changed = true;
+                if (map.Remove(m.Value)) changed = true;
+            }
+            foreach (var f in found) map[f.Key] = f.Value;
+            return changed;
         }
 
         /// <summary>One write pass. Snapshots the lines under the lock, then writes outside it, so a

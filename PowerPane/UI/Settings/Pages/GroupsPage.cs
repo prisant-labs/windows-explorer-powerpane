@@ -526,7 +526,9 @@ namespace PowerPane.UI.Settings.Pages
             {
                 Log.Info("group order in \"" + root + "\" is now " +
                          string.Join(", ", newOrder.Select(f => Path.GetFileName(f))) + ".");
-                GroupStore.ReorderGroupFolders(root, newOrder);
+                var moves = GroupStore.ReorderGroupFolders(root, newOrder);
+                // For any profile: the open state is saved for the groups of every profile (#423).
+                if (ctx.Groups != null) ctx.Groups.FollowMovedGroups(moves);
                 WorkQueue.PostUI(() =>
                 {
                     ReloadIfActive(ctx, profileIndex);

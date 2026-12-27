@@ -157,7 +157,7 @@ namespace PowerPane
             Theme.Start();           // reads registry, installs the first theme dictionary
             Theme.Apply();
 
-            Groups = new GroupStore(Settings);
+            Groups = new GroupStore(Settings) { GroupFoldersMoved = UiState.MoveGroups };
             Groups.Start();          // initial scan + FileSystemWatcher on the groups folder, on the worker
 
             // The first time a version starts, it keeps a copy of the setup it found (#402). After the
