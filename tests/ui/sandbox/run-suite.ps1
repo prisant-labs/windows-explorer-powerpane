@@ -30,7 +30,7 @@ $io = Join-Path $ui 'out\stage\io'
 $inbox = Join-Path $io 'inbox'
 $outIo = Join-Path $io 'out'
 
-function Test-SandboxRunning { [bool](Get-Process WindowsSandbox, WindowsSandboxClient, WindowsSandboxRemoteSession -ErrorAction SilentlyContinue) }
+function Test-SandboxRunning { [bool](Get-Process WindowsSandbox* -ErrorAction SilentlyContinue) }
 if (-not $Rescore -and (Test-SandboxRunning)) { throw 'A Windows Sandbox is already running, maybe for someone else. Close it first.' }
 
 $jobs = Read-SuiteList $Suite $ui $Only
