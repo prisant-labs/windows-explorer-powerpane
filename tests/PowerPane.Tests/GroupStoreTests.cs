@@ -2039,6 +2039,7 @@ namespace PowerPane.Tests
                 { "reorder pins", (f, s) => s.ReorderPins(s.Groups[0].Tabs[0], s.Groups[0].Tabs[0].Items.AsEnumerable().Reverse().ToList()) },
                 { "sort a tab", (f, s) => s.SetPinSort(s.Groups[0].Tabs[0], PinSortMode.Name) },
                 { "give a tab an icon", (f, s) => s.SetTabStyle(s.Groups[0].Tabs[0], TabStyleField.Icon, "folder") },
+                { "hide a tab", (f, s) => s.SetTabHidden(s.Groups[0], s.Groups[0].Tabs[0], true) },
                 { "add a tab", (f, s) => s.AddTab(s.Groups[0], "New", select: true) },
                 { "duplicate a tab", (f, s) => s.DuplicateTab(s.Groups[0], s.Groups[0].Tabs[0]) },
                 { "duplicate a group", (f, s) => s.DuplicateGroup(s.Groups[0]) },
@@ -2575,7 +2576,7 @@ namespace PowerPane.Tests
                 File.WriteAllText(Path.Combine(MainDir(f), "readme.txt"), "not a pin");
                 Assert.That(GroupStore.ReadPrint(f.RootA), Is.EqualTo(before));
 
-                foreach (var name in new[] { "003_Upper.LNK", "~new~waiting.lnk", PinSorter.MarkerFileName, TabStyle.MarkerFileName })
+                foreach (var name in new[] { "003_Upper.LNK", "~new~waiting.lnk", PinSorter.MarkerFileName, TabStyle.MarkerFileName, GroupStore.HiddenMarkerFileName })
                 {
                     File.WriteAllText(Path.Combine(MainDir(f), name), "x");
                     var after = GroupStore.ReadPrint(f.RootA);

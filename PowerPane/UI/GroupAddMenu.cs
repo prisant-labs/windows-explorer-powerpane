@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
 using System.Windows.Automation;
@@ -56,7 +57,7 @@ namespace PowerPane.UI
         /// name is taken.</summary>
         internal static Func<string, string> NewTabValidator(PinnedGroup group)
         {
-            return text => TabNameRules.Validate(text, group.Tabs.Select(t => t.Name));
+            return text => Validate(text, group.Tabs);
         }
 
         /// <summary>The prompt validator for renaming <paramref name="tab"/>: the other tabs' names are
@@ -67,7 +68,15 @@ namespace PowerPane.UI
         {
             return text => string.Equals(text, tab.Name, StringComparison.Ordinal)
                 ? null
-                : TabNameRules.Validate(text, group.Tabs.Where(t => !ReferenceEquals(t, tab)).Select(t => t.Name));
+                : Validate(text, group.Tabs.Where(t => !ReferenceEquals(t, tab)));
+        }
+
+        // A hidden tab keeps its name, and the message says that it is hidden, because the pane does not
+        // show the tab it speaks of (#420).
+        private static string Validate(string text, IEnumerable<PinnedTab> others)
+        {
+            return TabNameRules.Validate(text, others.Where(t => !t.Hidden).Select(t => t.Name))
+                ?? TabNameRules.Validate(text, others.Where(t => t.Hidden).Select(t => t.Name), "hidden tab");
         }
 
         /// <summary>The "+" button's menu, for the tab that is selected now.</summary>

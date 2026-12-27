@@ -128,8 +128,9 @@ namespace PowerPane.UI
             {
                 foreach (var g in App.Groups.Groups)
                 {
-                    bool tabbed = g.Tabs.Count > 1;
-                    foreach (var tab in g.Tabs)
+                    var tabs = g.VisibleTabs; // a hidden tab's pins stay out of the results (#420)
+                    bool tabbed = tabs.Count > 1;
+                    foreach (var tab in tabs)
                         foreach (var item in tab.Items)
                         {
                             if (!item.Exists || string.IsNullOrEmpty(item.TargetPath)) continue;

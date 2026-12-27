@@ -264,6 +264,7 @@ PowerPane sits alongside Windows' built-in navigation pane rather than replacing
 - Drag one group onto another to merge their tabs
 - Drag a tab into empty space to split it into a new group
 - Right-click a tab and choose **Duplicate tab**, or a group and choose **Duplicate group**, to get a copy right after it, with the same pins in the same order and the same sorting, icon and colour. The copy is named "Projects copy", so a project's group can be the starting point for the next one
+- Right-click a tab and choose **Hide tab** to take it out of the pane without deleting it. To show it again, open **Groups & profiles** in Settings, click the profile, and turn on the tab's switch. The eye button beside a group opens its switches, and a group with a hidden tab shows them from the start
 - Right-click a tab and choose **Sort pins** to order its pins A to Z or by when they were added
 - Right-click a pin and choose **Pin to top** to keep it above the tab's other pins. A pin mark shows at the right of its row. Drag a pin into or out of the pinned rows to pin or unpin it, or choose **Unpin from top**
 - Right-click a group or section header to rename it

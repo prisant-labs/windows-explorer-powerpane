@@ -551,17 +551,19 @@ namespace PowerPane.Services
         private static List<PinnedFolder> ReadPinFiles(string tabDir, out PinSortMode mode)
         {
             TabStyle style;
-            return ReadPinFiles(tabDir, false, Log.Error, out mode, out style);
+            bool hidden;
+            return ReadPinFiles(tabDir, false, Log.Error, out mode, out style, out hidden);
         }
 
         // The same listing also finds the .pane-style marker (#369). A tab with no marker costs no
         // further file system call, and a tab with one costs a single small read. A marker that cannot be
         // read goes to failed, and the tab then counts as having none.
         private static List<PinnedFolder> ReadPinFiles(string tabDir, bool readStyle, Action<string, Exception> failed,
-            out PinSortMode mode, out TabStyle style)
+            out PinSortMode mode, out TabStyle style, out bool hidden)
         {
             mode = PinSortMode.Manual;
             style = TabStyle.None;
+            hidden = false;
             var pins = new List<PinnedFolder>();
             foreach (var fi in new DirectoryInfo(tabDir).GetFiles())
             {
@@ -571,6 +573,9 @@ namespace PowerPane.Services
                     catch (Exception ex) { failed("read the style marker", ex); }
                     continue;
                 }
+                // Found even when styles are not read, because the Add to PowerPane window leaves hidden tabs
+                // out too. Only the name counts, so there is nothing to read (#420).
+                if (string.Equals(fi.Name, HiddenMarkerFileName, StringComparison.OrdinalIgnoreCase)) { hidden = true; continue; }
                 if (string.Equals(fi.Name, PinSorter.MarkerFileName, StringComparison.OrdinalIgnoreCase))
                 {
                     try { mode = PinSorter.ParseMarker(File.ReadAllText(fi.FullName)); }
@@ -593,7 +598,8 @@ namespace PowerPane.Services
             bool allRead = true;
             PinSortMode mode;
             TabStyle style;
-            foreach (var pin in ReadPinFiles(tabDir, readStyles, failed, out mode, out style))
+            bool hidden;
+            foreach (var pin in ReadPinFiles(tabDir, readStyles, failed, out mode, out style, out hidden))
             {
                 var target = ReadTarget(pin.LinkPath);
                 if (target == null) { allRead = false; target = string.Empty; }
@@ -608,6 +614,7 @@ namespace PowerPane.Services
             tab.SortMode = mode;
             tab.IconId = style.IconId;
             tab.ColorName = style.ColorName;
+            tab.Hidden = hidden;
             tab.Items = PinSorter.Order(tab.Items, mode);
             return allRead;
         }
@@ -802,10 +809,12 @@ namespace PowerPane.Services
         }
 
         // ---- group display name ----------------------------------------------
+        /// <summary>The group's name from the tabs the pane draws. A group with every tab hidden is not
+        /// drawn, and is named by all of them (#420).</summary>
         public static string DisplayName(PinnedGroup g)
         {
             if (g == null || g.Tabs.Count == 0) return "";
-            return DisplayName(g.Tabs.Select(t => t.Name).ToList(), g.Name);
+            return DisplayName((g.AllTabsHidden ? g.Tabs : g.VisibleTabs).Select(t => t.Name).ToList(), g.Name);
         }
 
         /// <summary>A group's name as the pane shows it, from its tab names in the pane's order:
@@ -890,6 +899,7 @@ namespace PowerPane.Services
         /// pin, sort mode, icon and colour, and is named "Projects copy", then "Projects copy 2". The pane
         /// shows a group of one tab by its tab's name, so that tab takes the new name too. A group of
         /// several tabs shows only their names, so they keep them and just the folder gets the new name.
+        /// Hidden tabs are copied too and stay hidden, and only the visible ones decide which case it is (#420).
         /// Returns the copy, or null when nothing was copied.</summary>
         public PinnedGroup DuplicateGroup(PinnedGroup group)
         {
@@ -899,12 +909,13 @@ namespace PowerPane.Services
             int idx = ordered.FindIndex(g => string.Equals(g.FolderPath, group.FolderPath, StringComparison.OrdinalIgnoreCase));
             if (idx < 0) return null;
             var source = ordered[idx];
-            bool oneTab = source.Tabs.Count == 1;
+            var shown = source.VisibleTabs;
+            bool oneTab = shown.Count == 1;
             var name = oneTab
                 ? CopyNameFor(DisplayName(source), "Group", ordered.Select(DisplayName))
                 : CopyNameFor(source.Name, "Group", ordered.Select(g => g.Name));
             string made;
-            try { made = CopyGroupBeside(source.FolderPath, name, oneTab); }
+            try { made = CopyGroupBeside(source.FolderPath, name, oneTab ? shown[0].FolderPath : null); }
             catch (Exception ex) { OnError("duplicate a group", ex); return null; }
             // The reorder reads only the folder and the name, and its scan finds the rest of the copy.
             // When it fails, it puts every group back, and the copy stays at the end.
@@ -917,20 +928,24 @@ namespace PowerPane.Services
 
         /// <summary>The disk work behind <see cref="DuplicateGroup"/>: copies the group folder to the end
         /// of its own groups folder. The whole group arrives or none of it, and a failure is thrown.
-        /// With <paramref name="renameTab"/>, the copy's only tab folder takes the new name as well; a
-        /// group with no tab folder yet has none to rename.</summary>
-        internal static string CopyGroupBeside(string groupFolder, string name, bool renameTab)
+        /// The copy of <paramref name="renameTab"/>, one of the group's tab folders, takes the new name as
+        /// well; pass null to rename none. A group with no tab folder yet has none to rename.</summary>
+        internal static string CopyGroupBeside(string groupFolder, string name, string renameTab)
         {
             var root = Path.GetDirectoryName(groupFolder);
             var dest = UniqueDir(root, NextOrderInRoot(root), name);
             try
             {
                 CopyDir(groupFolder, dest);
-                var tabs = renameTab ? Directory.GetDirectories(dest) : new string[0];
-                if (tabs.Length == 1)
+                var tab = renameTab == null ? null : Path.Combine(dest, Path.GetFileName(renameTab.TrimEnd('\\', '/')));
+                if (tab != null && !SameRoot(renameTab, groupFolder) && Directory.Exists(tab))
                 {
-                    var renamed = Path.Combine(dest, "01_" + name);
-                    if (!string.Equals(tabs[0], renamed, StringComparison.OrdinalIgnoreCase)) Directory.Move(tabs[0], renamed);
+                    // Its number stays, because hidden tabs may sit on either side of it (#420).
+                    int order; string old;
+                    Split(Path.GetFileName(tab), out order, out old);
+                    if (Directory.GetDirectories(dest).Length == 1) order = 1;
+                    var renamed = Path.Combine(dest, order.ToString("00") + "_" + name);
+                    if (!string.Equals(tab, renamed, StringComparison.OrdinalIgnoreCase)) Directory.Move(tab, renamed);
                 }
                 return dest;
             }
@@ -953,10 +968,11 @@ namespace PowerPane.Services
         public void RenameGroup(PinnedGroup group, string newName)
         {
             if (group == null || StaleGroup(group.FolderPath)) return;
-            // A single-tab group renames its tab; the folder label is kept in sync.
-            if (group.Tabs.Count == 1)
+            // A group that shows one tab renames that tab; the folder label is kept in sync.
+            var shown = group.VisibleTabs;
+            if (shown.Count == 1)
             {
-                RenameTab(group.Tabs[0], newName);
+                RenameTab(shown[0], newName);
                 RenameGroupFolder(group, newName);
             }
             else RenameGroupFolder(group, newName);
@@ -995,8 +1011,8 @@ namespace PowerPane.Services
             // edit running (PostEdit) replaces every group with a new object, and matching the
             // group the click captured by reference would turn the move into a silent no-op (#75).
             int idx = ordered.FindIndex(g => string.Equals(g.FolderPath, group.FolderPath, StringComparison.OrdinalIgnoreCase));
-            int dest = idx + delta;
-            if (idx < 0 || dest < 0 || dest >= ordered.Count) return;
+            int dest = StepOver(ordered.Select(g => g.AllTabsHidden).ToList(), idx, delta);
+            if (dest < 0) return;
             ordered.RemoveAt(idx); ordered.Insert(dest, group);
             ReorderGroups(ordered);
         }
@@ -1142,7 +1158,9 @@ namespace PowerPane.Services
             if (group == null || tab == null || StaleGroup(group.FolderPath) || Stale(tab.FolderPath)) return;
             Try(() =>
             {
-                if (group.Tabs.Count <= 1) { DeleteGroup(group); return; } // last tab: drop the group
+                // The last tab drops the group. Hidden tabs count, so deleting the last tab that shows
+                // never deletes the hidden ones with it (#420).
+                if (group.Tabs.Count <= 1) { DeleteGroup(group); return; }
                 Recycle(tab.FolderPath); // same undo path as DeleteGroup, not an outright erase
             });
         }
@@ -1157,10 +1175,90 @@ namespace PowerPane.Services
             group = current;
             var ordered = group.Tabs.ToList();
             int idx = ordered.FindIndex(t => string.Equals(t.FolderPath, tab.FolderPath, StringComparison.OrdinalIgnoreCase));
-            int dest = idx + delta;
-            if (idx < 0 || dest < 0 || dest >= ordered.Count) return;
+            int dest = StepOver(ordered.Select(t => t.Hidden).ToList(), idx, delta);
+            if (dest < 0) return;
             ordered.RemoveAt(idx); ordered.Insert(dest, tab);
             ReorderTabs(group, ordered);
+        }
+
+        /// <summary>Where the item at index lands when it moves delta places among the items that are
+        /// shown: the place of the shown neighbour it changes places with, or -1 when there is none.
+        /// Without this, a move past a hidden neighbour changed nothing on screen (#420).</summary>
+        internal static int StepOver(IList<bool> hidden, int index, int delta)
+        {
+            if (hidden == null || index < 0 || index >= hidden.Count || delta == 0) return -1;
+            int step = delta > 0 ? 1 : -1, left = Math.Abs(delta);
+            for (int i = index + step; i >= 0 && i < hidden.Count; i += step)
+                if (!hidden[i] && --left == 0) return i;
+            return -1;
+        }
+
+        /// <summary>The tabs in their new order when <paramref name="tab"/> is dropped at
+        /// <paramref name="shownIndex"/>, counted among the other tabs the row draws (#420). Hidden tabs
+        /// keep their order. Null when the order the row shows would not change.</summary>
+        internal static List<PinnedTab> PlaceAmongShown(IList<PinnedTab> tabs, PinnedTab tab, int shownIndex)
+        {
+            if (tabs == null || tab == null || !tabs.Contains(tab)) return null;
+            var shown = tabs.Where(t => !t.Hidden).ToList();
+            if (shown.IndexOf(tab) == shownIndex) return null;
+            shown.Remove(tab);
+            var ordered = tabs.Where(t => !ReferenceEquals(t, tab)).ToList();
+            if (shownIndex < 0) shownIndex = 0;
+            // Before the shown tab that follows it, or right after the last one.
+            int at = shown.Count == 0 ? ordered.Count
+                : shownIndex < shown.Count ? ordered.IndexOf(shown[shownIndex])
+                : ordered.IndexOf(shown[shown.Count - 1]) + 1;
+            ordered.Insert(at, tab);
+            return ordered;
+        }
+
+        // ---- hidden tabs (#420) ----------------------------------------------
+        /// <summary>The groups the pane draws, in order: every one but those whose tabs are all hidden.
+        /// Whatever offers a group to put a pin in reads this, because a pin has no tab to go to in a
+        /// group that is not drawn.</summary>
+        internal List<PinnedGroup> ShownGroups { get { return Groups.Where(g => !g.AllTabsHidden).ToList(); } }
+
+        /// <summary>The marker of a hidden tab: a file with this name in the tab's folder, whatever it
+        /// holds. It travels with the folder like .pane-sort and .pane-style. See docs/internal/decisions/0005.</summary>
+        internal const string HiddenMarkerFileName = ".pane-hidden";
+
+        /// <summary>Hide a tab in the pane, or show it again, with its pins unchanged (#420). Hiding the
+        /// selected tab selects the visible tab beside it. A tab that is gone or moved is refused with a
+        /// note, and so is a group's implicit tab, which has no folder for the marker. Call it through
+        /// <see cref="PostEdit"/>.</summary>
+        public void SetTabHidden(PinnedGroup group, PinnedTab tab, bool hidden)
+        {
+            if (group == null || tab == null || StaleGroup(group.FolderPath) || Stale(tab.FolderPath)) return;
+            // Matched by path against the current scan, for the same reason as MoveGroup (#75).
+            var current = _groups.FirstOrDefault(g => string.Equals(g.FolderPath, group.FolderPath, StringComparison.OrdinalIgnoreCase));
+            var mine = current == null ? null : current.Tabs.FirstOrDefault(t => string.Equals(t.FolderPath, tab.FolderPath, StringComparison.OrdinalIgnoreCase));
+            if (mine == null || IsGroupFolder(mine.FolderPath))
+            {
+                _info("ignored a hide edit; the tab is gone or moved");
+                return;
+            }
+            bool selected = ReferenceEquals(current.Active, mine);
+            if (!SetTabFolderHidden(mine.FolderPath, hidden)) return;
+            mine.Hidden = hidden;
+            // Kept as a real selection, so showing the tab again later does not take the selection back.
+            if (hidden && selected && current.Active != null) RequestSelect(current.Active.FolderPath, DateTime.UtcNow);
+            ScanOnce(); RaiseChanged();
+        }
+
+        /// <summary>Writes or deletes the marker of one tab folder, for a tab of any profile. False when
+        /// the folder is gone or the file could not be changed. It touches the disk, so call it on the
+        /// work lane.</summary>
+        internal static bool SetTabFolderHidden(string tabFolder, bool hidden)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(tabFolder) || !Directory.Exists(tabFolder)) return false;
+                var marker = Path.Combine(tabFolder, HiddenMarkerFileName);
+                if (!hidden) File.Delete(marker);   // absent already is fine
+                else if (!File.Exists(marker)) File.WriteAllBytes(marker, new byte[0]);
+                return true;
+            }
+            catch (Exception ex) { Log.Error(hidden ? "hide a tab" : "show a tab", ex); return false; }
         }
 
         public void ReorderTabs(PinnedGroup group, List<PinnedTab> ordered)
@@ -1753,18 +1851,26 @@ namespace PowerPane.Services
         /// so call it on the work lane.</summary>
         public static List<string> TabNames(string groupFolder)
         {
+            return ListTabs(groupFolder).Select(t => t.Name).ToList();
+        }
+
+        /// <summary>A group folder's tabs, hidden ones too, in the order the pane shows them: each tab's
+        /// name, folder and whether it is hidden, without its pins (#420). Like <see cref="TabNames"/>,
+        /// it reads the disk.</summary>
+        internal static List<PinnedTab> ListTabs(string groupFolder)
+        {
             var tabs = new List<PinnedTab>();
             try
             {
-                if (string.IsNullOrEmpty(groupFolder) || !Directory.Exists(groupFolder)) return new List<string>();
+                if (string.IsNullOrEmpty(groupFolder) || !Directory.Exists(groupFolder)) return tabs;
                 foreach (var sub in Directory.GetDirectories(groupFolder))
                 {
                     int o; string n; Split(Path.GetFileName(sub), out o, out n);
-                    tabs.Add(new PinnedTab { Name = n, FolderPath = sub, Order = o });
+                    tabs.Add(new PinnedTab { Name = n, FolderPath = sub, Order = o, Hidden = File.Exists(Path.Combine(sub, HiddenMarkerFileName)) });
                 }
             }
-            catch (Exception ex) { Log.Error("TabNames failed", ex); }
-            return OrderTabs(tabs).Select(t => t.Name).ToList();
+            catch (Exception ex) { Log.Error("ListTabs failed", ex); }
+            return OrderTabs(tabs);
         }
 
         /// <summary>Create a new group folder (with a first tab) under any expanded root.</summary>
@@ -2268,7 +2374,8 @@ namespace PowerPane.Services
         {
             return file.Extension.Equals(".lnk", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(file.Name, PinSorter.MarkerFileName, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(file.Name, TabStyle.MarkerFileName, StringComparison.OrdinalIgnoreCase);
+                || string.Equals(file.Name, TabStyle.MarkerFileName, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(file.Name, HiddenMarkerFileName, StringComparison.OrdinalIgnoreCase);
         }
 
         private static void PrintFiles(StringBuilder print, IEnumerable<FileInfo> files)

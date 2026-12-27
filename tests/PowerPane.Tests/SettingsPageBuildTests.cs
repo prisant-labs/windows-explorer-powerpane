@@ -241,6 +241,30 @@ namespace PowerPane.Tests
         }
 
         [Test]
+        public void GroupsPage_TabSwitches_OpenFromTheStartOnlyWhenATabIsHidden()
+        {
+            using (var f = new Fixture())
+            {
+                File.WriteAllText(Path.Combine(f.WorkRoot, "01_Projects", "01_Main", GroupStore.HiddenMarkerFileName), "");
+                Directory.Move(Path.Combine(f.WorkRoot, "02_Reference", "01_Main"), Path.Combine(f.WorkRoot, "02_Reference", "01_Notes"));
+                var page = (GroupsPage)f.Page("groups");
+                var rows = page.BuildGroupRows(f.Context(), 0, f.Settings.Current.Profiles[0], GroupsPage.ListWithTabs(f.WorkRoot));
+                Func<bool?[]> switches = () => Descendants(rows).OfType<ToggleButton>()
+                    .Where(b => (AutomationProperties.GetName(b) ?? "").StartsWith("Show tab ")).OrderBy(b => AutomationProperties.GetName(b))
+                    .Select(b => b.IsChecked).ToArray();
+                Assert.That(switches(), Is.EqualTo(new bool?[] { false }), "the hidden tab, off");
+
+                // The other group's switches open from its button, and close again.
+                var button = Descendants(rows).OfType<Button>().Single(b => AutomationProperties.GetName(b) == "Show or hide the tabs of Notes");
+                button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                Assert.That(switches(), Is.EqualTo(new bool?[] { false, true }));
+                Assert.That(UnnamedControls(rows), Is.Empty, "controls with no accessible name beside the tab switches");
+                button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                Assert.That(switches(), Is.EqualTo(new bool?[] { false }));
+            }
+        }
+
+        [Test]
         public void GroupsPage_MoveForm_NamesEveryTabOfAGroupOfSeveral()
         {
             // The group folder is still called Archive, but the pane shows its three tabs, and a

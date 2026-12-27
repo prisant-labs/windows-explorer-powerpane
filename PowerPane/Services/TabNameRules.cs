@@ -19,8 +19,9 @@ namespace PowerPane.Services
         /// <summary>Null when the name is acceptable, otherwise the message to show. A blank name returns
         /// null too: the prompt keeps OK disabled for a blank name without a message.
         /// <paramref name="otherNames"/> are the names already taken, compared ignoring case; pass null
-        /// for a group name, which has no duplicate rule.</summary>
-        internal static string Validate(string input, IEnumerable<string> otherNames)
+        /// for a group name, which has no duplicate rule. <paramref name="what"/> is what the message calls
+        /// the tab that has the name.</summary>
+        internal static string Validate(string input, IEnumerable<string> otherNames, string what = "tab")
         {
             if (string.IsNullOrWhiteSpace(input)) return null;
 
@@ -39,7 +40,7 @@ namespace PowerPane.Services
                     string existing = GroupStore.SanitizeName(other);
                     // Names the tab that is already there, so the message shows its spelling, not the typed one.
                     if (string.Equals(existing, mine, StringComparison.OrdinalIgnoreCase))
-                        return "This group already has a tab named \"" + AddMenuLabels.Shorten(existing, AddMenuLabels.MaxName) + "\".";
+                        return "This group already has a " + what + " named \"" + AddMenuLabels.Shorten(existing, AddMenuLabels.MaxName) + "\".";
                 }
             }
             return null;

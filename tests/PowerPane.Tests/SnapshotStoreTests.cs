@@ -37,6 +37,7 @@ namespace PowerPane.Tests
                 Pin(Work, @"01_Projects\01_Main\002!_Borealis.lnk", "borealis");
                 Pin(Work, @"01_Projects\01_Main\.pane-sort", "recent");
                 Pin(Work, @"01_Projects\02_Extra\.pane-style", "icon=star");
+                Pin(Work, @"01_Projects\02_Extra\.pane-hidden", "");   // a hidden tab comes back hidden (#420)
                 Pin(Work, @"02_Loose\001_Cascade.lnk", "cascade");
                 Directory.CreateDirectory(Path.Combine(Work, "03_Empty"));
                 Pin(Home, @"01_House\01_Main\001_Garden.lnk", "garden");

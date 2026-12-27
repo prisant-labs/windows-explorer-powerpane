@@ -135,7 +135,7 @@ namespace PowerPane.UI
             var pinTo = new MenuItem { Header = rec.IsFile ? "Pin file to group" : "Pin folder to group" };
             if (App.Groups != null && !string.IsNullOrEmpty(pinTarget))
             {
-                foreach (var g in App.Groups.Groups)
+                foreach (var g in App.Groups.ShownGroups)
                 {
                     var dest = g;
                     pinTo.Items.Add(Item(g.Name, () => App.Groups.PostEdit(store => store.AddPin(dest, pinTarget))));

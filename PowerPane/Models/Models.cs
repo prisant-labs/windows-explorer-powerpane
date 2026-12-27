@@ -31,6 +31,7 @@ namespace PowerPane.Models
         public PinSortMode SortMode { get; set; }   // from the .pane-sort marker in the tab folder
         public string IconId { get; set; }          // from the .pane-style marker: a TabIcons id, or null for none (#369)
         public string ColorName { get; set; }       // from the .pane-style marker: a TabColors name, or null for none (#369)
+        public bool Hidden { get; set; }            // there is a .pane-hidden marker: the pane does not draw this tab (#420)
         public List<PinnedFolder> Items { get; set; } = new List<PinnedFolder>();
     }
 
@@ -42,9 +43,18 @@ namespace PowerPane.Models
         public string FolderPath { get; set; }      // full path of the group folder
         public int Order { get; set; }              // from the NN_ prefix
         public bool Expanded { get; set; } = true;
-        public int ActiveTab { get; set; }          // index of the visible tab
-        public List<PinnedTab> Tabs { get; set; } = new List<PinnedTab>();
+        public int ActiveTab { get; set; }          // index in Tabs of the tab chosen last; read Active for the one shown
+        public List<PinnedTab> Tabs { get; set; } = new List<PinnedTab>();   // every tab, hidden ones too
 
+        /// <summary>The tabs the pane draws, in order (#420). Everything that shows tabs reads this, and
+        /// everything that works on the folders, such as a reorder or a delete, reads Tabs.</summary>
+        public List<PinnedTab> VisibleTabs { get { return Tabs.FindAll(t => !t.Hidden); } }
+
+        /// <summary>True when the group has tabs and all are hidden, so the pane does not draw it (#420).</summary>
+        public bool AllTabsHidden { get { return Tabs.Count > 0 && Tabs.TrueForAll(t => t.Hidden); } }
+
+        /// <summary>The tab whose pins show: the one chosen last, or when that one is hidden the next
+        /// visible tab, or else the one before it. Null when no tab is visible (#420).</summary>
         public PinnedTab Active
         {
             get
@@ -53,7 +63,9 @@ namespace PowerPane.Models
                 int i = ActiveTab;
                 if (i < 0) i = 0;
                 if (i >= Tabs.Count) i = Tabs.Count - 1;
-                return Tabs[i];
+                int shown = Tabs.FindIndex(i, t => !t.Hidden);
+                if (shown < 0) shown = Tabs.FindLastIndex(i, t => !t.Hidden);
+                return shown < 0 ? null : Tabs[shown];
             }
         }
     }

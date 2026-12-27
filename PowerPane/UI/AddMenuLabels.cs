@@ -79,12 +79,12 @@ namespace PowerPane.UI
             return Shorten(label, MaxName);
         }
 
-        /// <summary>The words after "Add folder to" and "Add file to": the group's label for a group with
-        /// one tab, and the tab's own name for a group with several, so the target is the tab that
+        /// <summary>The words after "Add folder to" and "Add file to": the group's label for a group that
+        /// shows one tab, and the tab's own name for a group that shows several, so the target is the tab that
         /// receives the pin.</summary>
         internal static string TabTarget(PinnedGroup group, PinnedTab tab)
         {
-            if (group != null && group.Tabs.Count > 1 && tab != null && !string.IsNullOrWhiteSpace(tab.Name))
+            if (group != null && group.VisibleTabs.Count > 1 && tab != null && !string.IsNullOrWhiteSpace(tab.Name))
                 return "tab \"" + Shorten(tab.Name, MaxName) + "\"";
             return "\"" + GroupLabel(group) + "\"";
         }

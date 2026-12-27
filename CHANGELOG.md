@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- **Hide tab**, in a tab's right-click menu, takes a tab out of the pane without deleting it. Its pins stay as they are. **Groups & profiles** in Settings has a switch for each tab, which shows a hidden tab again. A group whose tabs are all hidden is not shown in the pane. The quick switcher and the "Add to PowerPane" window leave hidden tabs out, and a shortcut key for a pin in a hidden tab keeps working ([#420](https://github.com/prisant-labs/windows-explorer-powerpane/issues/420)).
 - **Duplicate tab** and **Duplicate group**, in the right-click menus of a tab and a group. The copy goes right after the original and keeps every pin, the order, the sort mode, the icon and the colour. It is named "Projects copy", then "Projects copy 2". A copied group with several tabs keeps their names, because the pane shows such a group by its tabs. A copy that fails partway leaves nothing behind ([#419](https://github.com/prisant-labs/windows-explorer-powerpane/issues/419)).
 
 ### Fixed

@@ -95,6 +95,24 @@ namespace PowerPane.UI
 
         private const int NamesShown = 3;
 
+        /// <summary>The groups the window lists: without hidden tabs, and without a group whose tabs are all
+        /// hidden (#420). A group with a hidden tab is a copy that holds only its visible ones, so the place
+        /// of a tab in the window's list is its place in the group. The store finds groups and tabs by
+        /// folder, so an edit made with the copy reaches the real group.</summary>
+        internal static List<PinnedGroup> Offered(IEnumerable<PinnedGroup> groups)
+        {
+            var list = new List<PinnedGroup>();
+            foreach (var g in groups ?? new PinnedGroup[0])
+            {
+                if (g.AllTabsHidden) continue;
+                list.Add(g.Tabs.TrueForAll(t => !t.Hidden) ? g : new PinnedGroup
+                {
+                    Name = g.Name, FolderPath = g.FolderPath, Order = g.Order, Expanded = g.Expanded, Tabs = g.VisibleTabs
+                });
+            }
+            return list;
+        }
+
         /// <summary>The remembered group and tab by folder path when both still exist. A remembered group
         /// that no longer exists, or a remembered tab that is gone from it, falls back to the first group
         /// or first tab. With no groups at all it is "New group...".</summary>
