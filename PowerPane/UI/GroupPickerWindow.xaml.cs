@@ -207,7 +207,7 @@ namespace PowerPane.UI
 
         private void BuildLists(PinMemory last)
         {
-            _groupSnapshot = _groups.Groups.ToList();
+            _groupSnapshot = PinPickerModel.Offered(_groups.Groups);
             var choice = PinPickerModel.DefaultChoice(_groupSnapshot, last);
 
             _building = true;

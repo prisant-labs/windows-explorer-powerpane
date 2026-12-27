@@ -46,6 +46,7 @@ namespace PowerPane.UI.Settings.Pages
         private const string GlyphRecents = "\uE823";       // Recent (clock-ish)
         private const string GlyphWidth = "\uE740";         // Width/column
         private const string GlyphAdd = "\uE710";           // Add
+        private const string GlyphTabs = "\uE890";          // View (an eye): which tabs the pane shows
         private const string AddProfileCardId = "add-profile";
 
         public override IEnumerable<SettingsSearchEntry> SearchEntries
@@ -450,8 +451,21 @@ namespace PowerPane.UI.Settings.Pages
             string root = ctx.Settings.ExpandedGroupsPathFor(p);
 
             var slot = new StackPanel();
+            // A switch for each tab. Open from the start when a tab is hidden, because this page is the
+            // only place that shows a hidden tab (#420).
+            var tabSwitches = new StackPanel { Margin = new Thickness(24, 0, 0, 0) };
+            if (listing.Folders.Any(t => t.Hidden)) FillTabSwitches(ctx, profileIndex, p, name, listing, tabSwitches);
 
             var actions = new StackPanel { Orientation = Orientation.Horizontal };
+
+            var showTabs = ctx.Cards.IconButton(GlyphTabs, "Show or hide the tabs of " + name, () =>
+            {
+                if (tabSwitches.Children.Count > 0) tabSwitches.Children.Clear();
+                else FillTabSwitches(ctx, profileIndex, p, name, listing, tabSwitches);
+            });
+            showTabs.IsEnabled = listing.Folders.Count > 0; // a new, empty group has no tab folder yet
+            showTabs.Margin = new Thickness(0, 0, 4, 0);
+            actions.Children.Add(showTabs);
 
             var up = ctx.Cards.IconButton("\uE70E", "Move " + name + " up", () =>
             {
@@ -515,8 +529,35 @@ namespace PowerPane.UI.Settings.Pages
 
             var host = new StackPanel();
             host.Children.Add(row);
+            host.Children.Add(tabSwitches);
             host.Children.Add(slot);
             return host;
+        }
+
+        /// <summary>One switch per tab of a group: on when the pane shows the tab (#420). The marker is
+        /// written on the work lane. When that fails, the page is built again from the disk, so a switch
+        /// never shows a state the tab does not have.</summary>
+        private void FillTabSwitches(SettingsPageContext ctx, int profileIndex, Profile p, string groupName,
+            GroupListing listing, StackPanel host)
+        {
+            foreach (var t in listing.Folders)
+            {
+                var tab = t;
+                string name = "Show tab " + tab.Name + " of " + groupName;
+                host.Children.Add(ctx.Cards.ChildRow(tab.Name, ctx.Cards.Toggle(!tab.Hidden, on =>
+                {
+                    tab.Hidden = !on; // for the next time the switches are opened
+                    WorkQueue.Post("tab-hide", () =>
+                    {
+                        bool done = GroupStore.SetTabFolderHidden(tab.FolderPath, !on);
+                        WorkQueue.PostUI(() =>
+                        {
+                            ReloadIfActive(ctx, profileIndex);
+                            if (!done && ctx.IsCurrent) ctx.OpenSubPage(p.Name, c => BuildProfile(c, profileIndex));
+                        });
+                    });
+                }, name), name));
+            }
         }
 
         private void CommitReorder(SettingsPageContext ctx, int profileIndex, Profile p, string root, List<string> newOrder)
@@ -671,7 +712,11 @@ namespace PowerPane.UI.Settings.Pages
             public string FolderName;
             public List<string> Tabs = new List<string>();
 
-            /// <summary>The pane's name for the group, built from its tabs.</summary>
+            /// <summary>The same tabs with their folders and whether each is hidden (#420).</summary>
+            public List<PinnedTab> Folders = new List<PinnedTab>();
+
+            /// <summary>The pane's name for the group, built from its tabs. Hidden tabs are named too,
+            /// because the group's row is where they are found (#420).</summary>
             public string Label { get { return GroupStore.DisplayName(Tabs, FolderName); } }
         }
 
@@ -680,7 +725,11 @@ namespace PowerPane.UI.Settings.Pages
         internal static List<GroupListing> ListWithTabs(string expandedRoot)
         {
             return GroupStore.ListGroups(expandedRoot)
-                .Select(g => new GroupListing { Folder = g.Item1, FolderName = g.Item2, Tabs = GroupStore.TabNames(g.Item1) })
+                .Select(g =>
+                {
+                    var tabs = GroupStore.ListTabs(g.Item1);
+                    return new GroupListing { Folder = g.Item1, FolderName = g.Item2, Tabs = tabs.Select(t => t.Name).ToList(), Folders = tabs };
+                })
                 .ToList();
         }
 

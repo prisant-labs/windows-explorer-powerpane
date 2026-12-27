@@ -152,7 +152,7 @@ namespace PowerPane.UI
             {
                 e.Effects = DragDropEffects.Link;
                 // The pin goes to the last group, so that is the group the hint outlines (#329).
-                var groups = App.Groups != null ? App.Groups.Groups : null;
+                var groups = App.Groups != null ? App.Groups.ShownGroups : null;
                 if (groups != null && groups.Count > 0) ShowGroupOutline(groups[groups.Count - 1]);
                 else FolderTreeNode.ClearDropHighlight();
             }
@@ -193,7 +193,7 @@ namespace PowerPane.UI
             {
                 try
                 {
-                    var groups = store.Groups;
+                    var groups = store.ShownGroups;
                     var last = groups.Count > 0 ? groups[groups.Count - 1] : store.CreateGroup("Pinned");
                     if (last == null) return;
                     store.AddPins(last.Active, paths.Where(PathIsReal).ToList());
@@ -238,7 +238,8 @@ namespace PowerPane.UI
             _outline = null; _outlineLayer = null; _outlined = null;
             if (App.Groups == null) return;
 
-            var groups = App.Groups.Groups;
+            // A group whose tabs are all hidden is not drawn; Settings still lists it (#420).
+            var groups = App.Groups.ShownGroups;
             long traced = PerfTrace.GroupBuildBegin(groups.Count);
             for (int i = 0; i < groups.Count; i++)
             {
@@ -256,7 +257,7 @@ namespace PowerPane.UI
             group.Expanded = UiState.GetExpanded("group:" + group.FolderPath, group.Expanded);
             var items = new StackPanel();
             RotateTransform chevron;
-            FrameworkElement header = group.Tabs.Count > 1
+            FrameworkElement header = group.VisibleTabs.Count > 1
                 ? BuildTabRow(group, items, out chevron)
                 : BuildSingleHeader(group, items, out chevron);
 
@@ -300,7 +301,7 @@ namespace PowerPane.UI
         // ---- single-tab header ----
         private FrameworkElement BuildSingleHeader(PinnedGroup group, StackPanel items, out RotateTransform chevron)
         {
-            var tab = group.Tabs[0];
+            var tab = group.Active; // the only one that shows, though others may be hidden (#420)
             TextBlock label;
             Grid header = null;
             string key = HeaderClicks.TargetKey(false, GroupsRoot(), group.FolderPath, null);
@@ -468,8 +469,9 @@ namespace PowerPane.UI
             grid.Children.Add(chevHit);
 
             var bar = new StackPanel { Orientation = Orientation.Horizontal };
+            // The index is the tab's place in Tabs, which SetActiveTab takes, so hidden tabs count (#420).
             for (int i = 0; i < group.Tabs.Count; i++)
-                bar.Children.Add(BuildTabButton(group, group.Tabs[i], i));
+                if (!group.Tabs[i].Hidden) bar.Children.Add(BuildTabButton(group, group.Tabs[i], i));
 
             var scroller = new ScrollViewer
             {
@@ -531,7 +533,7 @@ namespace PowerPane.UI
 
         private FrameworkElement BuildTabButton(PinnedGroup group, PinnedTab tab, int index)
         {
-            bool activeTab = index == group.ActiveTab;
+            bool activeTab = ReferenceEquals(tab, group.Active);
             var text = new TextBlock
             {
                 Text = tab.Name,
@@ -783,13 +785,10 @@ namespace PowerPane.UI
             if (src.Item2 == null) return;
             if (ReferenceEquals(src.Item1, destGroup))
             {
-                int from = destGroup.Tabs.IndexOf(src.Item2);
-                index = TabIndexWithoutSource(index, from);
-                if (index == from) return; // dropped where it was: nothing to rename or rebuild
-                var ordered = destGroup.Tabs.Where(t => !ReferenceEquals(t, src.Item2)).ToList();
-                if (index < 0) index = 0;
-                if (index > ordered.Count) index = ordered.Count;
-                ordered.Insert(index, src.Item2);
+                // The row measured only the tabs it draws, so the place is found among those (#420).
+                index = TabIndexWithoutSource(index, destGroup.VisibleTabs.IndexOf(src.Item2));
+                var ordered = GroupStore.PlaceAmongShown(destGroup.Tabs, src.Item2, index);
+                if (ordered == null) return; // dropped where it was: nothing to rename or rebuild
                 App.Groups.PostEdit(store => store.ReorderTabs(destGroup, ordered));
             }
             else
@@ -1124,18 +1123,19 @@ namespace PowerPane.UI
         private ContextMenu BuildGroupMenu(PinnedGroup group, PinnedTab activeTab, FrameworkElement owner)
         {
             var menu = new ContextMenu();
-            menu.Items.Add(Item("Rename", () => RenameGroupOrTab(group, group.Tabs.Count == 1 ? group.Tabs[0] : activeTab, owner)));
+            menu.Items.Add(Item("Rename", () => RenameGroupOrTab(group, activeTab, owner)));
             menu.Items.Add(BuildExpandItem(group, menu));
             menu.Items.Add(new Separator());
             // The same entries as the "+" button's menu, each naming its target. Prompts open next to
             // the control this menu belongs to, read when an entry is chosen.
             GroupAddMenu.AddGroupMenuEntries(menu, group, activeTab, owner);
-            // A group with one tab has no tab row, so this header menu is the only menu that tab has.
-            // With several tabs, sorting is chosen per tab from the tab's own menu.
-            if (group.Tabs.Count == 1)
+            // A group that shows one tab has no tab row, so this header menu is the only menu that tab
+            // has. With several tabs, sorting is chosen per tab from the tab's own menu. "Hide tab" is
+            // left out here, because it would hide the whole group in one step (#420).
+            if (group.VisibleTabs.Count == 1)
             {
-                menu.Items.Add(BuildSortMenu(group.Tabs[0]));
-                AddStyleMenus(menu, group.Tabs[0]);
+                menu.Items.Add(BuildSortMenu(group.Active));
+                AddStyleMenus(menu, group.Active);
             }
             menu.Items.Add(Item("Duplicate group", () => App.Groups.PostEdit(store => store.DuplicateGroup(group))));
             menu.Items.Add(Item("Move up", () => App.Groups.PostEdit(store => store.MoveGroup(group, -1))));
@@ -1180,6 +1180,10 @@ namespace PowerPane.UI
             menu.Items.Add(moveTo);
             menu.Items.Add(copyTo);
             menu.Items.Add(new Separator());
+            // The pane has no way back to a hidden tab, so the entry says where it can be shown again.
+            var hide = Item("Hide tab", () => App.Groups.PostEdit(store => store.SetTabHidden(group, tab, true)));
+            hide.ToolTip = "Show it again in Settings, under Groups & profiles";
+            menu.Items.Add(hide);
             menu.Items.Add(Item("Delete tab", () => ConfirmDeleteTab(group, tab)));
             return menu;
         }
@@ -1566,7 +1570,7 @@ namespace PowerPane.UI
             menu.Items.Add(new Separator());
 
             var moveTo = new MenuItem { Header = "Move to group" };
-            foreach (var g in App.Groups.Groups.Where(x => !ReferenceEquals(x, group)))
+            foreach (var g in App.Groups.ShownGroups.Where(x => !ReferenceEquals(x, group)))
             {
                 var dest = g;
                 moveTo.Items.Add(Item(GroupStore.DisplayName(g), () => App.Groups.PostEdit(store => store.MovePinToGroup(pin, dest))));
@@ -1621,11 +1625,20 @@ namespace PowerPane.UI
             if (count > 0)
             {
                 var r = WinForms.MessageBox.Show(
-                    "Delete this group and its " + count + " pin(s)?", "PowerPane",
+                    DeleteGroupQuestion(count, group.Tabs.Count(t => t.Hidden)), "PowerPane",
                     WinForms.MessageBoxButtons.YesNo, WinForms.MessageBoxIcon.Warning);
                 if (r != WinForms.DialogResult.Yes) return;
             }
             App.Groups.PostEdit(store => store.DeleteGroup(group));
+        }
+
+        /// <summary>Asks before a group is deleted. Hidden tabs go with it, and the pane does not show
+        /// them, so the question says so (#420).</summary>
+        internal static string DeleteGroupQuestion(int pins, int hiddenTabs)
+        {
+            var ask = "Delete this group and its " + pins + " pin(s)?";
+            if (hiddenTabs == 0) return ask;
+            return ask + " That includes " + (hiddenTabs == 1 ? "1 hidden tab." : hiddenTabs + " hidden tabs.");
         }
 
         private void ConfirmDeleteTab(PinnedGroup group, PinnedTab tab)
@@ -1643,7 +1656,7 @@ namespace PowerPane.UI
 
         private void RenameGroupOrTab(PinnedGroup group, PinnedTab tab, FrameworkElement owner)
         {
-            if (group.Tabs.Count == 1) RenameGroupSingle(group, owner);
+            if (group.VisibleTabs.Count == 1) RenameGroupSingle(group, owner);
             else RenameTab(group, tab, owner);
         }
 
@@ -1652,9 +1665,10 @@ namespace PowerPane.UI
             var v = AnchoredPrompt.Ask(owner, new PromptOptions
             {
                 Title = "Rename",
-                Initial = group.Tabs.Count == 1 ? group.Tabs[0].Name : GroupStore.DisplayName(group),
+                Initial = group.Active != null ? group.Active.Name : GroupStore.DisplayName(group),
                 InputName = "New group name",
-                Validate = text => TabNameRules.Validate(text, null)
+                // Only a hidden tab can hold a name already, because this group shows one tab (#420).
+                Validate = GroupAddMenu.RenameTabValidator(group, group.Active)
             });
             if (v == null) return;
             // The rename moves the group's folder, and its saved open state is keyed by that folder, so

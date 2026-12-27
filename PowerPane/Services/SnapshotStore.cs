@@ -585,7 +585,8 @@ namespace PowerPane.Services
         private static bool IsMarker(string name)
         {
             return string.Equals(name, PinSorter.MarkerFileName, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(name, TabStyle.MarkerFileName, StringComparison.OrdinalIgnoreCase);
+                || string.Equals(name, TabStyle.MarkerFileName, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, GroupStore.HiddenMarkerFileName, StringComparison.OrdinalIgnoreCase);
         }
 
         // Files that Windows adds by itself to a folder someone has opened, and what a crash in the middle
